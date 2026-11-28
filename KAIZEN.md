@@ -1277,4 +1277,10 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - A non-popping foam bubble under the lid differs sim vs firmware by 1-5 disc-edge px beyond 12/255 in a throwaway
   harness (the same on dd0e5bf; none with the lid off): probably the masked bubble's 1/4-px position against the bright
   tube back; not chased.
+- Foam's k rule under the lid (fizzLidK) still scales depth by the un-eroded z_R = sqrt(R^2 - y^2) while the lid's
+  height per row is now the thick-glass k (sB - sF): an approximation away from the centre row.
+- check_*.py --reference with a render.cpp older than the thick-glass lid needs that commit's lid_law.h beside it
+  (fizzSinCos moved into lid_law.h).
+- Exact foam optics not built: the image through the surface is an ellipse (axial semi-axis a r_b), and a bubble at the
+  front glass is seen through the wall, not the surface (below e ~34 deg at tau 13); one round disc and one pf for all.
 

@@ -118,7 +118,7 @@ function at(tab: Float32Array, u: number): number {
   const v = F(Math.max(0, Math.min(1, u)) * LID_N), i = Math.min(LID_N - 1, Math.trunc(v)), f = F(v - i);
   return F(tab[i] + F(F(tab[i + 1] - tab[i]) * f));
 }
-/** The liquid's opacity over the tube back at lid position u; q = the row's chord share z_R / R. */
+/** The liquid's opacity over the tube back at lid position u; q = the row's chord share (Z_F - Z_B) / 2r (the rows through the glass, lidRowsBuild). */
 export function lidOpacity(o: LidLaw, q: number, u: number): number {
   return F(at(o.keep, u) * F(1 - att8(F(F(o.k8 * q) * at(o.lam, u)))));
 }
@@ -131,4 +131,87 @@ export function lidGloss(o: LidLaw, u: number): number {
 export function lidWet(o: LidLaw, q: number, u: number): number {
   const l = F(q * at(o.lam, u));
   return Math.min(1, o.inv1t > 0 ? F(F(1 - att8(F(o.k8 * l))) * o.inv1t) : l);
+}
+
+/** sin / cos of φ ≥ 0 with float32 + − × only (firmware fizzSinCos, the same bits; |error| < 1e-6): the fizz's and the
+ *  foam's under the lid (lidFoamPf). */
+export function fizzSinCos32(phi: number): [number, number] {
+  const q = Math.floor(F(F(phi * F(0.636619772)) + 0.5)), k = q & 3;
+  const x = F(F(phi - F(q * F(1.57079637))) + F(q * F(4.37113883e-8))), x2 = F(x * x);
+  const sp = F(x + F(F(x * x2) * F(F(-0.166666667) + F(x2 * F(F(0.00833333333) + F(x2 * F(-0.000198412698)))))));
+  const cp = F(1 + F(x2 * F(-0.5 + F(x2 * F(F(0.0416666667) + F(x2 * F(F(-0.00138888889) + F(x2 * F(0.0000248015873)))))))));
+  return k === 0 ? [sp, cp] : k === 1 ? [cp, -sp] : k === 2 ? [-sp, -cp] : [-cp, sp];
+}
+/** sin / cos of a signed angle by fizzSinCos32 (the sine's sign the angle's). */
+function sinCosS32(a: number): [number, number] {
+  const [s, c] = fizzSinCos32(Math.abs(a));
+  return [a < 0 ? -s : s, c];
+}
+
+/** The lid's contact lines through the thick glass (docs/lid-fill/model.md "The lid through the thick glass";
+ *  astra-model2.md A). The tube's outer radius Ro (the rows' (H − 1) / 2), its bore r; a row at apparent offset b from
+ *  the axis is seen through the outer surface (refracted, n_g 1.5): its front contact line sF and, inside the bore
+ *  (b ≤ r), its back one sB, px relative to the contact ring, for the stand's tilt τ and the eye's δ (the law's pose key).
+ *  q: the row's chord share for the law, (Z_F − Z_B) / 2r. tg = tan τ + tan δ (the lid's slope at that pose, the drawn
+ *  slope's divisor), sB0 = sB at b = 0, sFr = sF at b = r (where the two lines meet). A thin wall (Ro = r) gives the
+ *  ellipse ±tg √(r² − b²). Float32, the firmware's order (lid_law.h lidRowsSamples). */
+export interface LidRows { sF: Float32Array; sB: Float32Array; q: Float32Array; tg: number; sB0: number; sFr: number }
+export const newLidRows = (n: number): LidRows => ({ sF: new Float32Array(n), sB: new Float32Array(n), q: new Float32Array(n), tg: 0, sB0: 0, sFr: 0 });
+export const LID_NG = 1.5;   // the glass
+/** One row at offset b ≥ 0: [sF, sB, q] (sB = sF past the bore: no lid there). The pose's terms: tanT, tanD, p = sin δ,
+ *  C = cos δ, G = √(n_g² − p²), pG = p / G, bG the glass's reach min(Ro, r G / C). */
+function lidRowAt(b: number, r: number, Ro: number, tanT: number, tanD: number, p: number, C: number, G: number, pG: number, bG: number): [number, number, number] {
+  const bb = Math.min(b, bG);
+  const q = F(F(C * bb) / G), u = F(bb / Ro), v = F(q / Ro);
+  const co = F(Math.sqrt(Math.max(0, F(1 - F(u * u))))), cg = F(Math.sqrt(Math.max(0, F(1 - F(v * v)))));
+  const sa = F(F(u * cg) - F(v * co)), ca = F(F(co * cg) + F(u * v));
+  const r2 = F(r * r), hg = F(Math.sqrt(Math.max(0, F(r2 - F(q * q))))), den = F(F(Ro * cg) + hg);
+  const lg = den > 0 ? F(F(F(Ro * Ro) - r2) / den) : 0;
+  const YF = F(F(q * ca) + F(hg * sa)), ZF = F(F(hg * ca) - F(q * sa));
+  const Ag = F(F(F(-Ro * co) * tanD) + F(pG * lg));
+  const sF = F(F(-ZF * tanT) + Ag);
+  if (!(b <= r)) return [sF, sF, 0];
+  const ha = F(Math.sqrt(Math.max(0, F(r2 - F(b * b))))), V = F(F(F(-ha * ZF) - F(b * YF)) / r2);
+  const ha2 = F(2 * ha), ZB = F(ZF + F(ha2 * V));
+  const sB = F(F(F(-ZB * tanT) + Ag) + F(ha2 * tanD));
+  const qr = F(F(ZF - ZB) / F(2 * r));
+  return [sF, sB, qr < 0 ? 0 : qr > 1 ? 1 : qr];
+}
+/** The rows from the pose's trig (tanT = tan τ, tanD = tan δ, p = sin δ, C = cos δ): the sample loop lidRowsBuild runs. */
+export function lidRowsSamples(o: LidRows, H: number, tanT: number, tanD: number, p: number, C: number, r: number, Ro: number): void {
+  o.tg = F(tanT + tanD);
+  if (!(r > 0) || !(C > 0)) { o.sF.fill(0, 0, H); o.sB.fill(0, 0, H); o.q.fill(0, 0, H); o.sB0 = o.sFr = 0; return; }
+  const R = Ro > r ? Ro : r;   // glassWall 0: no glass (l_g 0, the ellipse)
+  const G = F(Math.sqrt(F(F(LID_NG * LID_NG) - F(p * p)))), pG = F(p / G), bG = Math.min(R, F(F(r * G) / C));
+  const yc = F((H - 1) / 2);
+  for (let ry = 0; ry < H; ry++) {
+    const [sF, sB, q] = lidRowAt(F(Math.abs(F(ry - yc))), r, R, tanT, tanD, p, C, G, pG, bG);
+    o.sF[ry] = sF; o.sB[ry] = sB; o.q[ry] = q;
+  }
+  o.sB0 = lidRowAt(0, r, R, tanT, tanD, p, C, G, pG, bG)[1];
+  o.sFr = lidRowAt(r, r, R, tanT, tanD, p, C, G, pG, bG)[0];
+}
+/** One row at offset b from the pose's trig, as lidRowsSamples takes it (the checks' pins). */
+export function lidRowSample(b: number, tanT: number, tanD: number, p: number, C: number, r: number, Ro: number): [number, number, number] {
+  const R = Ro > r ? Ro : r, G = F(Math.sqrt(F(F(LID_NG * LID_NG) - F(p * p)))), pG = F(p / G), bG = Math.min(R, F(F(r * G) / C));
+  return lidRowAt(F(b), r, R, tanT, tanD, p, C, G, pG, bG);
+}
+/** tau / delta: the law's pose key (rad); r the bore, Ro the outer radius ((H − 1) / 2), H the tube's rows. Firmware
+ *  lidRowsBuild. */
+export function lidRowsBuild(o: LidRows, H: number, tau: number, delta: number, r: number, Ro: number): void {
+  lidRowsSamples(o, H, F(Math.tan(tau)), F(Math.tan(delta)), F(Math.sin(delta)), F(Math.cos(delta)), F(r), F(Ro));
+}
+
+/** Foam under the lid (model.md "Foam"; astra-model2.md B): the drawn disc's protrusion over the level line at its
+ *  centre's depth, pf r_b, for the stand's τ and the eye's δ (signed, clamped: lidAngles): through the flat surface a
+ *  bubble hanging under it images as an ellipse, centre D r_b under the line, axial semi-axis a r_b, e = τ + δ,
+ *  Q = √(n_l² − cos² e), K = sin e / cos δ, ρ = K cos e / Q, T = tan τ + tan δ, D = sin τ T + ρ, a = n_l sin e / (cos δ Q);
+ *  the round disc halfway between the image's centre and its top: pf = (1 + a) / 2 − D. Float32 by fizzSinCos32
+ *  (firmware lidFoamPf). */
+export const LID_NL = F(4 / 3);
+export function lidFoamPf(tau: number, delta: number): number {
+  const [st, ct] = sinCosS32(tau), [sd, cd] = sinCosS32(delta), [se, ce] = sinCosS32(F(tau + delta));
+  const Q = F(Math.sqrt(F(F(LID_NL * LID_NL) - F(ce * ce)))), K = F(se / cd), rho = F(F(K * ce) / Q);
+  const Tg = F(F(st / ct) + F(sd / cd)), D = F(F(st * Tg) + rho), a = F(F(LID_NL * se) / F(cd * Q));
+  return F(F(F(1 + a) * 0.5) - D);
 }

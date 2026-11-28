@@ -497,11 +497,14 @@ static inline float sqrtExact(float x) {
 #define LID_BACK_W 0.5f   // px: the lid's back contour, thinner than the front rim's 1 px (sim LID_BACK_W)
 // The desk-view lid's liquid per tube (sim lidLaws / lidLawKey / lidQs): the law, what it was built for (lidTau, lidDelta,
 // contactAngle, liquidTransparency; the angles as their steps, lidKey; NaN before the first build) and per row the
-// chord share q = z_R / R. PSRAM, one per tube
+// chord share q = (Z_F - Z_B) / 2r (lidRowsBuild). PSRAM, one per tube
 // (render_init): not in the Tube (internal RAM on the LCD), never file-static (the two tubes render at once).
 // pb: this frame's lidPb, rimW its back contact band's width px (lidRimW), gloss the light's colour (white through the
-// panel dimmer, sim lidGlossN), dens the lid's depth (sim lidDens): lidDraw and the foam veil (bandVeil) read them here (no capture)
-struct LidLawState { LidLaw law; float key[4]; float pb; float q[TUBE_HEIGHT_MAX]; float rimW; uint16_t gloss; float dens; };
+// panel dimmer, sim lidGlossN), dens the lid's depth (sim lidDens): lidDraw and the foam veil (bandVeil) read them here (no capture).
+// The rows through the thick glass (lid_law.h lidRowsBuild, sim lidRowsT): sF / sB / q per row and rk, for the law's pose
+// key; key[4..6] the bore, the outer radius and the rows they were built for. New fields last: the others' offsets kept.
+struct LidLawState { LidLaw law; float key[4]; float pb; float q[TUBE_HEIGHT_MAX]; float rimW; uint16_t gloss; float dens;
+                     float sF[TUBE_HEIGHT_MAX], sB[TUBE_HEIGHT_MAX]; LidRowsK rk; float keyG[3]; };
 struct BandVeil {
   float sR, sL, bR, bL, veilA, pullR, pullL;   // surface fronts, band widths, FOAM_VEIL x stroke opacity, pulls
   float pR, pL, hw, bkR, bkL, rmR, rmL, ivR, ivL;   // the band's profiles in the bubble's columns, its overlap into the body, blick / rim weights, 1 / (width + hw)
@@ -1444,10 +1447,10 @@ struct FizzBody { float y, z; uint8_t contact, rsv[3]; };
 static_assert(sizeof(FizzBody) == 12, "FizzBody: 12 B a slot");
 // Desk view (docs/tilted-fizz-deskview.md "Fizz"): the time edge's endpoint rule under the lid, derived from the frame's
 // T, tau, delta (fizzLidOf; drawTube publishes them with fizzSurf / strokeR). on: the lid is drawn (T > 0, vertical,
-// viewElevation > 0, not mirrored); R the un-eroded bore radius; pf = 1 / cos delta - 1 / cos tau (signed), the rim's
-// protrusion P = r pf over the level line at the bubble centre's depth (the drawn disc's top on the sphere's silhouette
-// top: the centre hangs r / cos tau under that line, the silhouette reaches r / cos delta above the centre; delta <=
-// LID_DELTA_MAX); tanT = tan tau, the level plane's slope (the drift's sigma_z = -tanT). Off: the band rule.
+// viewElevation > 0, not mirrored); R the un-eroded bore radius; pf (signed; lid_law.h lidFoamPf: the bubble seen through
+// the flat surface, the round disc halfway between its image's centre and top), the rim's protrusion P = r pf over the
+// level line at the bubble centre's depth (delta <= LID_DELTA_MAX); tanT = tan tau, the level plane's slope (the drift's
+// sigma_z = -tanT). Off: the band rule.
 struct FizzLid { bool on; float R, pf, tanT; };
 // Foam constants (mirror sim/src/render.ts): pop swell + fade time, slide speed along the surface as a
 // fraction of fizzSpeed per px/row of meniscus slope, lag rate behind an advancing surface (also how a caught
@@ -4074,15 +4077,7 @@ static inline float fizzRowBias(int k, float v, float bias0) {
 }
 static inline float fizzBias0(const Tube &t) { return FIZZ_ROW_BIAS * TUBE_PX_SCALE(t.idx); }
 static inline float fizzRowOf(int H, float y, float a, float bias) { return fizzYc(H) + clampf(y + bias, -a, a); }
-// sin / cos of phi >= 0 with float + - x only (no libm: the sim's float32 port gives the same bits; |error| < 1e-6):
-// the quadrant k of round(phi / (pi / 2)), x = phi - k pi / 2 in two parts, Taylor polynomials to x^7 / x^8.
-static inline void fizzSinCos(float phi, float &s, float &c) {
-  const float q = ffloor(phi * 0.636619772f + 0.5f); const int k = (int)q & 3;
-  const float x = (phi - q * 1.57079637f) + q * 4.37113883e-8f, x2 = x * x;
-  const float sp = x + x * x2 * (-0.166666667f + x2 * (0.00833333333f + x2 * -0.000198412698f));
-  const float cp = 1 + x2 * (-0.5f + x2 * (0.0416666667f + x2 * (-0.00138888889f + x2 * 0.0000248015873f)));
-  s = k == 0 ? sp : k == 1 ? cp : k == 2 ? -sp : -cp; c = k == 0 ? cp : k == 1 ? -sp : k == 2 ? -cp : sp;
-}
+// (fizzSinCos: lid_law.h, with the foam's pf under the lid)
 // A point uniform over the disc of radius a > 0 without rejection: rho = a sqrt(u), phi = 2 pi v (two draws).
 static void fizzDisc(float a, float &y, float &z) {
   const float rho = a * sqrtExact(frand()), phi = 6.28318531f * frand();
@@ -4172,7 +4167,7 @@ static inline float fizzEndK(float y, float z, float a, float r, float B0) {
   const float tt = clampf(1 - d / w, 0, 1);
   return tt * tt * (3 - 2 * tt);
 }
-// Desk view (docs/tilted-fizz-deskview.md "Fizz"): under the lid the time edge's S is the front contact line and B = 2 z_R T
+// Desk view (docs/tilted-fizz-deskview.md "Fizz"): under the lid the time edge's S is the front contact line and B (its rows through the glass)
 // the lid's height (S + B the back line), so L = S + k B with k = clamp((z_R - z) / 2 z_R, 0, 1), z_R = sqrt(R^2 - y^2) of
 // the un-eroded bore R, is the level line at the body's depth: 0 on the front glass, 1 on the back. P = r pf (FizzLid).
 static inline float fizzLidK(float y, float z, float R) {
@@ -4195,12 +4190,11 @@ static inline float fizzEndP(float r, float b, float inv2r, const FizzLid *lp) {
 #define FIZZ_END_SLACK 1e-2f
 static inline float fizzEndNegP(const FizzLid *l, int s, float r) { return l && l->on && s > 0 && l->pf < 0 ? -r * l->pf + FIZZ_END_SLACK : 0.0f; }
 // The lid's rule from the frame's T, tau (signed), delta (fizzSinCos: the sim's float32 port gives the same bits; once a
-// frame, two divisions).
+// frame): pf through the flat surface (lid_law.h lidFoamPf), tanT the level plane's slope.
 static FizzLid fizzLidOf(float T, float tau, float delta, float R) {
   if (!(T > 0)) return {false, 0, 0, 0};
-  float st, ct, sd, cd; fizzSinCos(fabsf(tau), st, ct); fizzSinCos(fabsf(delta), sd, cd);   // tau signed (< 0 forward); |delta| <= 75 deg
-  if (tau < 0) st = -st;
-  return {true, R, 1 / cd - 1 / ct, st / ct};
+  float st, ct; lidSinCosS(tau, st, ct);   // tau signed (< 0 forward); |delta| <= 75 deg
+  return {true, R, lidFoamPf(tau, delta), st / ct};
 }
 // Whole-disc support of a bubble of radius r at display row yr: uc = min over its rows of L - h (its rim reaches L: the
 // endpoint zone starts FOAM_CATCH short of it), ut = min of L + P - h (where its centre parks), h the footprint's axial
@@ -5691,20 +5685,25 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
   if (lidT > 0) { lidAngles(p, st.backTilt, lidTau, lidDelta); lidEnd = clampf((L - 0.5f - xe) / fmx(1, 2 * lidR * fabsf(tanf(lidTau))), 0, 1); }
   fizzLidT = lidT; fizzLidTau = lidT > 0 ? lidTau : 0; fizzLidDelta = lidT > 0 ? lidDelta : 0;   // the stepper's lid inputs (with strokeR)
   lid = fizzLidOf(fizzLidT, fizzLidTau, fizzLidDelta, boreR(p));
-  // The liquid under the lid (lid_law.h; docs/lid-fill/model.md): its law when the pose's step or the look changed, and per row
-  // the chord share q (sim lidQ: z / R, the root below).
+  // The liquid under the lid (lid_law.h; docs/lid-fill/model.md): its law when the pose's step or the look changed, and its
+  // rows through the thick glass (lidRowsBuild: front / back line and the chord share q per row) when the pose's step or
+  // the geometry changed. The drawn lid takes the rows' shape at the drawn slope, k = lidT / tg, about the ring xw - k sB0
+  // (the back line's centre apex where it was). Sim the lid block of step 1.
   float *const lidQ = lidT > 0 ? lidLaw->q : nullptr;
-  const float lidInvR = lidT > 0 ? 1 / lidR : 0.0f;
+  float lidK = 0;
   // the key light's colour: white through the panel dimmer (sim blickC / lidGlossN; the fizz's pinpoint, the lid's light)
   const uint16_t lightC = q({255 * p.brightness, 255 * p.brightness, 255 * p.brightness});
   if (lidT > 0) {
     // built for the pose's step (lidKey: held against the IMU's noise), the contact angle and the transparency
     LidLawState &ls = *lidLaw;
     const float kT = lidKey(lidTau, ls.key[0]), kD = lidKey(lidDelta, ls.key[1]);
-    if (!(ls.key[0] == kT && ls.key[1] == kD && ls.key[2] == p.contactAngle && ls.key[3] == p.liquidTransparency)) {
+    if (!(ls.key[0] == kT && ls.key[1] == kD && ls.key[2] == p.contactAngle && ls.key[3] == p.liquidTransparency))
       lidLawBuild(ls.law, kT, kD, p.contactAngle, p.liquidTransparency);
-      ls.key[0] = kT; ls.key[1] = kD; ls.key[2] = p.contactAngle; ls.key[3] = p.liquidTransparency;
-    }
+    if (!(ls.key[0] == kT && ls.key[1] == kD && ls.keyG[0] == lidR && ls.keyG[1] == lidYc && ls.keyG[2] == (float)H))
+      lidRowsBuild(ls.sF, ls.sB, ls.q, H, ls.rk, kT, kD, lidR, lidYc);
+    ls.key[0] = kT; ls.key[1] = kD; ls.key[2] = p.contactAngle; ls.key[3] = p.liquidTransparency;
+    ls.keyG[0] = lidR; ls.keyG[1] = lidYc; ls.keyG[2] = (float)H;
+    lidK = ls.rk.tg > 1e-6f ? lidT / ls.rk.tg : 0.0f;
     // the back contact band's width (by the meniscus rise) and the light's colour (sim lidRimPx / lidGlossN)
     ls.rimW = lidRimW(ls.law, lidR); ls.gloss = lightC;
   }
@@ -5712,11 +5711,15 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
     float ex;
     const float exL = p.freeLiquid ? edgeXL(ry, xs, tanL, capL) : 0;
     if (lidT > 0) {
-      const float dy = ry - lidYc, z2 = lidR * lidR - dy * dy, z = z2 > 0 ? sqrtf(z2) : 0.0f;
-      lidQ[ry] = z * lidInvR;   // sim z2 > 0 ? sqrt(z2) x (1 / R) : 0
-      const float xb = fmx(exL, wallX(ry, xe, tanR, capR) - capR.k * (capR.h - capR.cap) - lidT * lidR + lidT * z);   // the back line, never behind the home profile
-      const float w = fmn(2 * lidT * z * lidEnd, fmx(0, xb - exL));   // the lid: what is left of the body
-      ex = xb - w; strokeR[ry] = w;
+      const LidLawState &ls = *lidLaw;
+      const float xw = wallX(ry, xe, tanR, capR) - capR.k * (capR.h - capR.cap), ring = xw - lidK * ls.rk.sB0, sF = ls.sF[ry];
+      if (fabsf(ry - lidYc) <= lidR) {   // inside the bore: front and back line
+        const float xb = fmx(exL, ring + lidK * ls.sB[ry]);   // the back line, never behind the home profile
+        const float w = fmn((lidK * fmx(0, ls.sB[ry] - sF)) * lidEnd, fmx(0, xb - exL));   // the lid: what is left of the body
+        ex = xb - w; strokeR[ry] = w;
+      } else {   // past the bore (seen through the glass only): no lid, the body's edge the front line carried outward
+        ex = fmx(exL, ring + lidK * (ls.rk.sFr + (sF - ls.rk.sFr) * lidEnd)); strokeR[ry] = 0;
+      }
     } else ex = edgeX(ry, xe, tanR, capR);
     edges[ry] = ex; edgesL[ry] = exL;
     fizzSurf[ry] = ex - xs; fizzSurfL[ry] = exL - xs;   // surface fronts for stepFizz (foam parks on the profile)
@@ -7169,8 +7172,10 @@ bool render_init(bool fast) {
     tb.traceMemo = (TraceMemo *)heap_caps_malloc(sizeof(TraceMemo), MALLOC_CAP_SPIRAM);
     if (tb.traceMemo) tb.traceMemo->valid = false;
     tb.traceStreakTab = (float *)heap_caps_malloc(TUBE_LENGTH_PX * sizeof(float), MALLOC_CAP_SPIRAM);
-    if ((tb.lidLaw = (LidLawState *)heap_caps_malloc(sizeof(LidLawState), MALLOC_CAP_SPIRAM)))   // < 1 KB a tube
+    if ((tb.lidLaw = (LidLawState *)heap_caps_malloc(sizeof(LidLawState), MALLOC_CAP_SPIRAM))) {   // < 2.2 KB a tube
       for (float &k : tb.lidLaw->key) k = NAN;   // no law yet: the first build keys afresh (sim lidLawKey NaN)
+      for (float &k : tb.lidLaw->keyG) k = NAN;
+    }
     ok = ok && tb.lidLaw;
     if (tb.traceStreakTab) for (int x = 0; x < TUBE_LENGTH_PX; x++) tb.traceStreakTab[x] = traceStreak(x + (uint32_t)i * 6151u);
     ok = ok && tb.traceStreakTab;

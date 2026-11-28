@@ -133,7 +133,7 @@ static inline float lidAt(const float *tab, float u) {
   const float f = v - (float)i;
   return tab[i] + (tab[i + 1] - tab[i]) * f;
 }
-// The liquid's opacity over the tube back at lid position u; q = the row's chord share z_R / R.
+// The liquid's opacity over the tube back at lid position u; q = the row's chord share (Z_F - Z_B) / 2r (the rows through the glass, lidRowsBuild).
 static inline float lidOpacity(const LidLaw &o, float q, float u) {
   // lidAt(o.keep, u) x (1 - fizzAtt(o.k8 q, lidAt(o.lam, u))) with the place in the tables taken once (the same values)
   const float v = fizzMx(0, fizzMn(1, u)) * LID_N;
@@ -150,3 +150,81 @@ static inline float lidWet(const LidLaw &o, float q, float u) {
   const float l = q * lidAt(o.lam, u);
   return fizzMn(1, o.inv1t > 0 ? (1 - fizzAtt(o.k8, l)) * o.inv1t : l);
 }
+
+// The foam's and the lid's rows' code below keeps the sim's roundings everywhere it is inlined (the fizz's sincos was
+// in render.cpp's fp-contract=off region; it moved here with that option).
+#pragma GCC push_options
+#pragma GCC optimize("fp-contract=off")
+// sin / cos of phi >= 0 with float + - x only (no libm: the sim's float32 port fizzSinCos32 gives the same bits; |error| <
+// 1e-6): the quadrant k of round(phi / (pi / 2)), x = phi - k pi / 2 in two parts, Taylor polynomials to x^7 / x^8.
+static inline void fizzSinCos(float phi, float &s, float &c) {
+  const float q = lidFloor(phi * 0.636619772f + 0.5f); const int k = (int)q & 3;
+  const float x = (phi - q * 1.57079637f) + q * 4.37113883e-8f, x2 = x * x;
+  const float sp = x + x * x2 * (-0.166666667f + x2 * (0.00833333333f + x2 * -0.000198412698f));
+  const float cp = 1 + x2 * (-0.5f + x2 * (0.0416666667f + x2 * (-0.00138888889f + x2 * 0.0000248015873f)));
+  s = k == 0 ? sp : k == 1 ? cp : k == 2 ? -sp : -cp; c = k == 0 ? cp : k == 1 ? -sp : k == 2 ? -cp : sp;
+}
+// sin / cos of a signed angle by fizzSinCos (the sine's sign the angle's; sim sinCosS32).
+static inline void lidSinCosS(float a, float &s, float &c) { fizzSinCos(fabsf(a), s, c); if (a < 0) s = -s; }
+
+// The lid's contact lines through the thick glass (docs/lid-fill/model.md "The lid through the thick glass"; sim
+// LidRows): per row of offset b from the axis the front line sF and (b <= r) the back line sB, px from the contact ring,
+// and the law's chord share q = (Z_F - Z_B) / 2r; tg = tan tau + tan delta, sB0 = sB at b = 0, sFr = sF at b = r. A thin
+// wall (Ro = r) gives the ellipse +-tg sqrt(r^2 - b^2). Float32 in the sim's order (lidRowAt).
+#define LID_NG 1.5f
+struct LidRowsK { float tg, sB0, sFr; };
+static inline void lidRowAt(float b, float r, float Ro, float tanT, float tanD, float p, float C, float G, float pG, float bG,
+                            float &sFo, float &sBo, float &qo) {
+  const float bb = fizzMn(b, bG);
+  const float q = (C * bb) / G, u = bb / Ro, v = q / Ro;
+  const float co = LID_SQRT(fizzMx(0, 1 - u * u)), cg = LID_SQRT(fizzMx(0, 1 - v * v));
+  const float sa = u * cg - v * co, ca = co * cg + u * v;
+  const float r2 = r * r, hg = LID_SQRT(fizzMx(0, r2 - q * q)), den = Ro * cg + hg;
+  const float lg = den > 0 ? (Ro * Ro - r2) / den : 0.0f;
+  const float YF = q * ca + hg * sa, ZF = hg * ca - q * sa;
+  const float Ag = (-Ro * co) * tanD + pG * lg;
+  const float sF = (-ZF) * tanT + Ag;
+  sFo = sF;
+  if (!(b <= r)) { sBo = sF; qo = 0; return; }
+  const float ha = LID_SQRT(fizzMx(0, r2 - b * b)), V = ((-ha) * ZF - b * YF) / r2;
+  const float ha2 = 2 * ha, ZB = ZF + ha2 * V;
+  sBo = ((-ZB) * tanT + Ag) + ha2 * tanD;
+  qo = fizzMx(0, fizzMn(1, (ZF - ZB) / (2 * r)));
+}
+// The rows (sF, sB, q: H entries each) from the pose's trig (tanT = tan tau, tanD = tan delta, p = sin delta, C = cos
+// delta), r the bore, Ro the outer radius (the rows' (H - 1) / 2; Ro <= r: no glass, the ellipse). Sim lidRowsSamples.
+static inline void lidRowsSamples(float *sF, float *sB, float *q, int H, LidRowsK &k, float tanT, float tanD, float p, float C,
+                                  float r, float Ro) {
+  k.tg = tanT + tanD;
+  if (!(r > 0) || !(C > 0)) { for (int i = 0; i < H; i++) sF[i] = sB[i] = q[i] = 0; k.sB0 = k.sFr = 0; return; }
+  const float R = Ro > r ? Ro : r;
+  const float G = LID_SQRT(LID_NG * LID_NG - p * p), pG = p / G, bG = fizzMn(R, (r * G) / C);
+  const float yc = (H - 1) * 0.5f;
+  for (int ry = 0; ry < H; ry++) lidRowAt(fabsf(ry - yc), r, R, tanT, tanD, p, C, G, pG, bG, sF[ry], sB[ry], q[ry]);
+  float t0, t1;
+  lidRowAt(0, r, R, tanT, tanD, p, C, G, pG, bG, t0, k.sB0, t1);
+  lidRowAt(r, r, R, tanT, tanD, p, C, G, pG, bG, k.sFr, t0, t1);
+}
+// One row at offset b from the pose's trig, as lidRowsSamples takes it (the checks' pins; sim lidRowSample).
+static inline void lidRowSample(float b, float tanT, float tanD, float p, float C, float r, float Ro, float &sF, float &sB, float &q) {
+  const float R = Ro > r ? Ro : r, G = LID_SQRT(LID_NG * LID_NG - p * p), pG = p / G, bG = fizzMn(R, (r * G) / C);
+  lidRowAt(b, r, R, tanT, tanD, p, C, G, pG, bG, sF, sB, q);
+}
+// tau / delta: the law's pose key (rad). Float transcendentals (the sim's double ones rounded: an ulp apart at most;
+// check_lid_law.py feeds the sim's to lidRowsSamples). When the law's key or the geometry changes (flash, noinline).
+static void __attribute__((noinline)) lidRowsBuild(float *sF, float *sB, float *q, int H, LidRowsK &k, float tau, float delta,
+                                                   float r, float Ro) {
+  lidRowsSamples(sF, sB, q, H, k, tanf(tau), tanf(delta), sinf(delta), cosf(delta), r, Ro);
+}
+
+// Foam under the lid (model.md "Foam"; sim lidFoamPf): the drawn disc's protrusion over the level line at its centre's
+// depth, pf r_b: e = tau + delta, Q = sqrt(n_l^2 - cos^2 e), K = sin e / cos delta, rho = K cos e / Q, T = tan tau +
+// tan delta, D = sin tau T + rho, a = n_l sin e / (cos delta Q), pf = (1 + a) / 2 - D. tau / delta signed (lidAngles).
+#define LID_NL ((float)(4.0 / 3))
+static inline float lidFoamPf(float tau, float delta) {
+  float st, ct, sd, cd, se, ce; lidSinCosS(tau, st, ct); lidSinCosS(delta, sd, cd); lidSinCosS(tau + delta, se, ce);
+  const float Q = LID_SQRT(LID_NL * LID_NL - ce * ce), K = se / cd, rho = (K * ce) / Q;
+  const float Tg = st / ct + sd / cd, D = st * Tg + rho, a = (LID_NL * se) / (cd * Q);
+  return (1 + a) * 0.5f - D;
+}
+#pragma GCC pop_options

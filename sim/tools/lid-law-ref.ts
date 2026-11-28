@@ -2,26 +2,39 @@
 // Input lines: "W tau delta thetaDeg transparency" (a law), "P q u" (a point of the last law), "R radius" (lidRimW of the
 // last law), "K angle key" (lidKey); numbers as float32 bits in hex (the check's generator).
 // Output: per law "L tanT tanD sd cd cth k8 inv1t lam[LID_N + 1] keep[LID_N + 1] hm gl[LID_N + 1]", per point
-// "O lidOpacity lidWet lidGloss", per radius "M lidRimW", per key "Y lidKey": float32 bits in hex. tanT .. cth are lidLawBuild's own first lines (the inputs of its sample loop, which the native side can be
+// "O lidOpacity lidWet lidGloss", per radius "M lidRimW", per key "Y lidKey": float32 bits in hex. The lid's rows: "G r Ro H"
+// (after a law: its pose) -> "Rw tanT tanD p C tg sB0 sFr sF[H] sB[H] q[H]"; "S b r Ro" (the last law's pose) -> "Sr sF sB q";
+// the foam: "Q tau delta" -> "Pf lidFoamPf". tanT .. cth are lidLawBuild's own first lines (the inputs of its sample loop, which the native side can be
 // fed): if they drifted from lidLaw.ts the fed tables would stop matching the sim's bit for bit.
 const fs = require('fs'); declare const process: any; declare function require(m: string): any;
-import { LID_N, lidGloss, lidKey, lidLawBuild, lidOpacity, lidRimW, lidWet, newLidLaw } from '../src/lidLaw';
+import { LID_N, lidFoamPf, lidGloss, lidKey, lidLawBuild, lidOpacity, lidRimW, lidRowSample, lidRowsBuild, lidWet, newLidLaw, newLidRows } from '../src/lidLaw';
 const F = Math.fround;
 const buf = new DataView(new ArrayBuffer(4));
 const fromHex = (h: string): number => { buf.setUint32(0, parseInt(h, 16)); return buf.getFloat32(0); };
 const hex = (v: number): string => { buf.setFloat32(0, v); return buf.getUint32(0).toString(16).padStart(8, '0'); };
 const out: string[] = [];
-const law = newLidLaw(); let have = false;
+const law = newLidLaw(); let have = false, pose = [0, 0];
 for (const line of fs.readFileSync(process.argv[2], 'utf8').split('\n')) {
   const w = line.trim().split(/\s+/);
   if (w[0] === 'W') {
     const [tau, delta, thetaDeg, transparency] = w.slice(1).map(fromHex);
-    lidLawBuild(law, tau, delta, thetaDeg, transparency);
+    lidLawBuild(law, tau, delta, thetaDeg, transparency); pose = [tau, delta];
     const th = F(Math.max(20, Math.min(89, thetaDeg)) * F(Math.PI / 180));
     const trig = [F(Math.tan(tau)), F(Math.tan(delta)), F(Math.sin(delta)), F(Math.cos(delta)), F(Math.cos(th))];
     if (law.lam.length !== LID_N + 1 || law.gl.length !== LID_N + 1) throw new Error('LID_N');
     out.push(['L', ...trig.map(hex), hex(law.k8), hex(law.inv1t), ...Array.from(law.lam, hex), ...Array.from(law.keep, hex), hex(law.hm), ...Array.from(law.gl, hex)].join(' '));
     have = true;
+  } else if (w[0] === 'G' && have) {
+    const [r, Ro] = w.slice(1, 3).map(fromHex), H = +w[3], o = newLidRows(H);
+    lidRowsBuild(o, H, pose[0], pose[1], r, Ro);
+    const tr = [F(Math.tan(pose[0])), F(Math.tan(pose[1])), F(Math.sin(pose[1])), F(Math.cos(pose[1]))];
+    out.push(['Rw', ...tr.map(hex), hex(o.tg), hex(o.sB0), hex(o.sFr), ...Array.from(o.sF, hex), ...Array.from(o.sB, hex), ...Array.from(o.q, hex)].join(' '));
+  } else if (w[0] === 'S' && have) {
+    const [b, r, Ro] = w.slice(1).map(fromHex);
+    out.push(['Sr', ...lidRowSample(b, F(Math.tan(pose[0])), F(Math.tan(pose[1])), F(Math.sin(pose[1])), F(Math.cos(pose[1])), r, Ro).map(hex)].join(' '));
+  } else if (w[0] === 'Q') {
+    const [tau, delta] = w.slice(1).map(fromHex);
+    out.push('Pf ' + hex(lidFoamPf(tau, delta)));
   } else if (w[0] === 'K') {
     const [angle, key] = w.slice(1).map(fromHex);
     out.push('Y ' + hex(lidKey(angle, key)));

@@ -8,7 +8,7 @@ import {
 } from '@spec/layout';
 import type { Params } from './params';
 import { FIZZ_LIGHTS, FIZZ_RING_KEEP, fizzLightFrame, fizzLit, fizzTone, newFizzLit } from './fizzLight';
-import { type LidLaw, LID_BAND_FULL, LID_DENS, lidGloss, lidKey, lidLawBuild, lidOpacity, lidRimW, lidWet, newLidLaw } from './lidLaw';
+import { type LidLaw, type LidRows, LID_BAND_FULL, LID_DENS, fizzSinCos32, lidFoamPf, lidGloss, lidKey, lidLawBuild, lidOpacity, lidRimW, lidRowsBuild, lidWet, newLidLaw, newLidRows } from './lidLaw';
 import { BACK_TILT_MAX_DEG, boreR, columnLen, contactLeads, filmEta, filmFullPxS, mirrored, FILM_ETA_MAX, TRACE_FULL, type TubeState, type Pose } from './physics';
 
 export const fb = new Uint16Array(PANEL_W * PANEL_H);
@@ -866,7 +866,7 @@ export interface BandInfo {
   /** Desk view: the time edge's band is the lid (drawTube lid(): xm the front contact line, w the lid's height, fill
    *  its opacity a, not x surfaceFill: the marks' liquid path), rimB its back contour's weight per a x min(1, w / 2). */
   lid: boolean; rimB: number;
-  /** The lid's liquid (lidLaw.ts): its law, per row the chord share q = z_R / R (null without a lid) and surfaceBand's
+  /** The lid's liquid (lidLaw.ts): its law, per row the chord share q = (Z_F − Z_B) / 2r (lidRowsBuild; null without a lid) and surfaceBand's
    *  share of it (lidPb). */
   law: LidLaw | null; lidQ: Float32Array | null; lidPb: number;
   /** The lid's back contact band's width px (lidRimW); the light runs up to it (lidGloss). */
@@ -1215,8 +1215,12 @@ const fizzLitO = newFizzLit();   // drawTube's per-bubble scratch
 /** Per tube: the lid's liquid law (lidLaw.ts) and what it was built for (tau, delta, contactAngle, liquidTransparency);
  *  per row the chord share q (firmware Tube::lidLaw). */
 const lidLaws: LidLaw[] = Array.from({ length: TUBE_COUNT }, () => newLidLaw());
-const lidLawKey: number[][] = Array.from({ length: TUBE_COUNT }, () => [NaN, NaN, NaN, NaN]);
-const lidQs: Float32Array[] = Array.from({ length: TUBE_COUNT }, () => new Float32Array(TUBE_HEIGHT_MAX));
+// key: tau, delta (the pose's steps), contactAngle, liquidTransparency (the law), the bore r, the outer radius Ro, H (the rows)
+const lidLawKey: number[][] = Array.from({ length: TUBE_COUNT }, () => [NaN, NaN, NaN, NaN, NaN, NaN, NaN]);
+/** Per tube: the lid's contact lines through the thick glass (lidLaw.ts LidRows, for the law's pose key), its q the rows'
+ *  chord share (lidQs; firmware LidLawState sF / sB / q / rk). */
+const lidRowsT: LidRows[] = Array.from({ length: TUBE_COUNT }, () => newLidRows(TUBE_HEIGHT_MAX));
+const lidQs: Float32Array[] = lidRowsT.map((r) => r.q);
 const lastParams: (Params | null)[] = Array(TUBE_COUNT).fill(null);   // each tube's params at its last vertical step / ensureFizz
 const foamCand: Uint8Array[] = Array.from({ length: TUBE_COUNT }, () => new Uint8Array(FIZZ_POOL));   // touchesFoamV's candidates
 /** Tube i's stepped fizz state, read by the shared stepped-state jobs (tools/render-ref.ts, check_fizz_steps.py --sim). */
@@ -1233,6 +1237,9 @@ export function fizzTestState(i: number): FizzTestState {
     len: fizzLen[i], exposed: fizzExposed[i], shift: fizzShift[i], surf: fizzSurf[i], surfL: fizzSurfL[i], strokeR: fizzStrokeR[i], strokeL: fizzStrokeL[i],
     lid: [fizzLidT[i], fizzLidTau[i], fizzLidDelta[i]] };
 }
+/** Tube i's lid rows and the key they were built for (tau, delta steps, contactAngle, liquidTransparency, r, Ro, H): the
+ *  checks' (check-meniscus.cjs) view of the geometry the last frame drew. */
+export function lidTestRows(i: number): { rows: LidRows; key: readonly number[] } { return { rows: lidRowsT[i], key: lidLawKey[i] }; }
 /** Replaces tube i's stepped fizz state and the frame's surfaces it steps on (the lockstep jobs: each step starts from
  *  the firmware's). */
 export function fizzTestLoad(i: number, s: FizzTestState): void {
@@ -1375,14 +1382,6 @@ function fizzRowBias32(k: number, v: number, bias0: number): number {
 }
 const fizzBias032 = (i: number): number => F(FIZZ_ROW_BIAS * F(TUBE_PX_SCALE[i]));
 const fizzRowOf32 = (H: number, y: number, a: number, bias: number): number => F(F((H - 1) * 0.5) + clamp32(F(y + bias), -a, a));
-/** sin / cos of φ ≥ 0 with float32 + − × only (firmware fizzSinCos, the same bits; |error| < 1e-6). */
-function fizzSinCos32(phi: number): [number, number] {
-  const q = Math.floor(F(F(phi * F(0.636619772)) + 0.5)), k = q & 3;
-  const x = F(F(phi - F(q * F(1.57079637))) + F(q * F(4.37113883e-8))), x2 = F(x * x);
-  const sp = F(x + F(F(x * x2) * F(F(-0.166666667) + F(x2 * F(F(0.00833333333) + F(x2 * F(-0.000198412698)))))));
-  const cp = F(1 + F(x2 * F(-0.5 + F(x2 * F(F(0.0416666667) + F(x2 * F(F(-0.00138888889) + F(x2 * F(0.0000248015873)))))))));
-  return k === 0 ? [sp, cp] : k === 1 ? [cp, -sp] : k === 2 ? [-sp, -cp] : [-cp, sp];
-}
 /** A point uniform over the disc of radius a > 0 without rejection: ρ = a√u, φ = 2πv (two draws). */
 function fizzDisc32(a: number): [number, number] {
   const rho = F(a * F(Math.sqrt(Math.random()))), phi = F(F(6.28318531) * Math.random());
@@ -1454,17 +1453,17 @@ function fizzEndSupportE32(S: Float32Array, B: Float32Array, H: number, s: numbe
 const fizzEndSupport32 = (S: Float32Array, B: Float32Array, H: number, s: number, yr: number, r: number, k: number, lp: FizzLid | null = null): [number, number] =>
   fizzEndSupportE32(S, B, H, s, yr, r, r, 1, k, lp);
 /** Desk view (docs/tilted-fizz-deskview.md "Fizz"; firmware FizzLid / fizzLidK / fizzEndKS / fizzEndLp / fizzLidOf): under the
- *  lid the time edge's S is the front contact line, B = 2 z_R T the lid's height, so L = S + k B with k = clamp((z_R − z) /
+ *  lid the time edge's S is the front contact line, B the lid's height (its rows through the glass), so L = S + k B with k = clamp((z_R − z) /
  *  2 z_R, 0, 1), z_R = √(R² − y²) of the un-eroded bore, is the level line at the body's depth (0 front glass, 1 back);
- *  P = r pf, pf = 1 / cos δ − 1 / cos τ (signed; δ ≤ 75°): the drawn disc's top on the sphere's silhouette top over the level
- *  line at the bubble centre's depth (the centre hangs r / cos τ under it, the silhouette reaches r / cos δ above the
- *  centre); the drift's σ_z = −tan τ (the level plane). Once a frame (two divisions). */
+ *  P = r pf (signed; δ ≤ 75°; lidLaw.ts lidFoamPf: the bubble seen through the flat surface, the round disc halfway between
+ *  its image's centre and top) over the level line at the bubble centre's depth; the drift's σ_z = −tan τ (the level
+ *  plane). Once a frame. */
 interface FizzLid { on: boolean; R: number; pf: number; tanT: number }
 function fizzLidOf32(T: number, tau: number, delta: number, R: number): FizzLid {
   if (!(T > 0)) return { on: false, R: 0, pf: 0, tanT: 0 };
-  const [st0, ct] = fizzSinCos32(Math.abs(tau)), [, cd] = fizzSinCos32(Math.abs(delta));
+  const [st0, ct] = fizzSinCos32(Math.abs(tau));
   const st = tau < 0 ? -st0 : st0;   // τ signed (< 0 forward)
-  return { on: true, R, pf: F(F(1 / cd) - F(1 / ct)), tanT: F(st / ct) };
+  return { on: true, R, pf: lidFoamPf(tau, delta), tanT: F(st / ct) };
 }
 function fizzLidK32(y: number, z: number, R: number): number {
   const zR = F(Math.sqrt(Math.max(0, F(F(R * R) - F(y * y)))));
@@ -2405,15 +2404,37 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
   const [lidTau, lidDelta] = lidT > 0 ? lidAngles(p, state.backTilt) : [0, 0];
   const lidEnd = lidT > 0 ? clamp32(F(F(F(L - 0.5) - F(xe)) / Math.max(1, F(F(2 * lidR) * Math.abs(F(Math.tan(lidTau)))))), 0, 1) : 1;
   fizzLidT[idx] = lidT; fizzLidTau[idx] = lidTau; fizzLidDelta[idx] = lidDelta;   // the stepper's lid inputs (with the strokes)
+  // The lid's liquid (lidLaw.ts; docs/lid-fill/model.md) and its rows through the thick glass (LidRows), built for the
+  // pose's step (lidKey: held against the IMU's noise), the contact angle and the transparency (the law), the bore, the
+  // outer radius and the rows (the rows). The drawn lid takes the rows' shape at the drawn slope: k = lidT / tg (lidT the
+  // presentation's slope, faded and gained; tg the key pose's tan τ + tan δ), about the ring, the back line's centre
+  // apex where the old one was (the ring xw less k sB0).
+  const lidRw = lidRowsT[idx];
+  let lidK = 0;
+  if (lidT > 0) {
+    const key = lidLawKey[idx], kT = lidKey(lidTau, key[0]), kD = lidKey(lidDelta, key[1]);
+    if (!(key[0] === kT && key[1] === kD && key[2] === p.contactAngle && key[3] === p.liquidTransparency))
+      lidLawBuild(lidLaws[idx], kT, kD, p.contactAngle, p.liquidTransparency);
+    if (!(key[0] === kT && key[1] === kD && key[4] === lidR && key[5] === lidYc && key[6] === H))
+      lidRowsBuild(lidRw, H, kT, kD, lidR, lidYc);
+    key[0] = kT; key[1] = kD; key[2] = p.contactAngle; key[3] = p.liquidTransparency; key[4] = lidR; key[5] = lidYc; key[6] = H;
+    lidK = lidRw.tg > F(1e-6) ? F(lidT / lidRw.tg) : 0;
+  }
   for (let ry = 0; ry < H; ry++) {
     let ex: number, exS: number;   // exS: the home profile the stepper's surfL takes (the lid's: float32, as the front line's bound)
     const exL = p.freeLiquid ? edgeXL(ry, xs, tanL, p, capL, capKL) : 0;
     if (lidT > 0) {
-      const dy = F(ry - lidYc), z2 = F(F(lidR * lidR) - F(dy * dy)), z = z2 > 0 ? F(Math.sqrt(z2)) : 0, exL32 = exS = F(exL);
+      const exL32 = exS = F(exL);
       const xw = F(F(wallX(ry, xe, tanR, p, capR, capK)) - F(F(capK) * F(F(capR.h) - F(capR.cap))));
-      const xb = Math.max(exL32, F(F(xw - F(lidT * lidR)) + F(lidT * z)));   // the back line, never behind the home profile
-      const w = Math.min(F(F(F(2 * lidT) * z) * lidEnd), Math.max(0, F(xb - exL32)));   // the lid: what is left of the body
-      ex = F(xb - w); lidH[ry] = w;
+      const ring = F(xw - F(lidK * lidRw.sB0)), sF = lidRw.sF[ry];
+      if (F(Math.abs(F(ry - lidYc))) <= lidR) {   // inside the bore: front and back line
+        const xb = Math.max(exL32, F(ring + F(lidK * lidRw.sB[ry])));   // the back line, never behind the home profile
+        const w = Math.min(F(F(lidK * Math.max(0, F(lidRw.sB[ry] - sF))) * lidEnd), Math.max(0, F(xb - exL32)));   // the lid: what is left of the body
+        ex = F(xb - w); lidH[ry] = w;
+      } else {   // past the bore (seen through the glass only): no lid, the body's edge the front line carried outward
+        ex = Math.max(exL32, F(ring + F(lidK * F(lidRw.sFr + F(F(sF - lidRw.sFr) * lidEnd)))));
+        lidH[ry] = 0;
+      }
     } else { ex = edgeX(ry, xe, tanR, p, capR, capK); exS = exL; }
     edges[ry] = ex; edgesL[ry] = exL;
     surf[ry] = ex - xs; surfL[ry] = exS - xs;
@@ -2862,17 +2883,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
     lidRimB = p.surfaceRim * (1 - pullR);
     // The liquid under the lid (lidLaw.ts; docs/lid-fill/model.md): its opacity by the absorption along the refracted
     // path to the back wall, deepened by surfaceFill (lidDens) and surfaceBand's share of it (lidPb).
-    const lidLaw = lidLaws[idx], lidQ = lidQs[idx];
-    if (lidT > 0) {
-      // built for the pose's step (lidKey: held against the IMU's noise), the contact angle and the transparency
-      const key = lidLawKey[idx], kT = lidKey(lidTau, key[0]), kD = lidKey(lidDelta, key[1]);
-      if (!(key[0] === kT && key[1] === kD && key[2] === p.contactAngle && key[3] === p.liquidTransparency)) {
-        lidLawBuild(lidLaw, kT, kD, p.contactAngle, p.liquidTransparency);
-        key[0] = kT; key[1] = kD; key[2] = p.contactAngle; key[3] = p.liquidTransparency;
-      }
-      const invR = F(1 / lidR);
-      for (let ry = 0; ry < H; ry++) { const dy = F(ry - lidYc), z2 = F(F(lidR * lidR) - F(dy * dy)); lidQ[ry] = z2 > 0 ? F(F(Math.sqrt(z2)) * invR) : 0; }
-    }
+    const lidLaw = lidLaws[idx], lidQ = lidQs[idx];   // (built with the lid's rows: the lid block of step 1)
     const lidPb = Math.min(1, strokeA / LID_BAND_FULL);   // surfaceBand's share of the absorption (1 from 0.1 on)
     // surfaceFill is the lid's body: the liquid's optical depth under it x lidDens (0: the liquid's own; 1: opaque to the rim)
     if (lidT > 0) lidDens = 1 + LID_DENS * strokeA * fill;

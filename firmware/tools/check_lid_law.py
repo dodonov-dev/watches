@@ -35,6 +35,15 @@ band's clamps: contactAngle 20 (the front-wall law) at R 20 -> 3 (LID_RIM_MAX), 
 (LID_RIM_MIN), on both sides.
 Pinned light laws (the board pose, contactAngle 64 / 45 / 85): gl at the back contact line (the last entry) 0.829 within
 2e-3 / 1 / 0, on both sides (docs/lid-fill/model.md "Dense lid").
+The lid's rows through the thick glass (lidRowsSamples / lidRowsBuild, sim lidRowsBuild), every law at the geometries
+GEOMS (bore r, outer radius Ro, rows H; Ro <= r the thin wall): fed the sim's trig bit for bit, own trig bit for bit where
+the trig agrees, else within 1e-3 px / 1e-4 in q; finite, q in [0, 1]. The stand pose law (STAND9: tau 13, delta 9 deg),
+every geometry: sB >= sF on the lid's rows, sF non-decreasing in |b| from the centre outward. Pins (lidRowSample):
+r 16.5, Ro 25: b / r 0 / .5 / 1 / 1.2 / 1.33723 -> sF -6.878 / -6.237 / -3.997 / -2.327 / -0.639, sB 5.968 / 4.872 /
+-3.997 within 5e-3; thin wall (Ro = r): sF = -T sqrt(r^2 - b^2), sB = +T sqrt(r^2 - b^2) within 1e-4.
+The foam's pf (lidFoamPf, sim lidFoamPf): a grid of tau -0.5..0.6, delta -0.5..1.3 rad bit for bit; pins tau 13 deg,
+delta 9 deg -> 0.309 within 3e-3 (and a double model's D 0.455 / a 0.528 within 2e-3), tau 0 / e 10 -> 0.44 and
+tau 25 / e 22 -> 0.22 within 1e-2.
 Also a native run under ASan / UBSan (--no-asan skips it). Exits 1 on any failure.
 """
 import argparse, math, os, random, struct, subprocess, sys, tempfile
@@ -69,18 +78,39 @@ static bool readLaw(FILE *f, float *trig, LidLaw &L) {
   }
   return false;
 }
+#define RMAX 64
+// "Rw tanT tanD p C ..." of the sim's output (fed mode): its trig
+static bool readRows(FILE *f, float *tr) {
+  static char line[16384]; char *w[8];
+  while (fgets(line, sizeof line, f)) {
+    if (strncmp(line, "Rw ", 3)) continue;
+    if (words(line, w, 5) != 5) return false;
+    for (int i = 0; i < 4; i++) tr[i] = fh(w[i + 1]);
+    return true;
+  }
+  return false;
+}
+static void printRows(const float *tr, float r, float Ro, int H) {
+  static float sF[RMAX], sB[RMAX], q[RMAX]; LidRowsK k;
+  lidRowsSamples(sF, sB, q, H, k, tr[0], tr[1], tr[2], tr[3], r, Ro);
+  printf("Rw"); for (int i = 0; i < 4; i++) ph(tr[i]); ph(k.tg); ph(k.sB0); ph(k.sFr);
+  for (int i = 0; i < H; i++) { ph(sF[i]); }
+  for (int i = 0; i < H; i++) { ph(sB[i]); }
+  for (int i = 0; i < H; i++) { ph(q[i]); }
+  printf("\n");
+}
 int main(int argc, char **argv) {
   if (argc < 3) return 2;
   const bool nudge = !strcmp(argv[1], "nudge"), fedMode = nudge || !strcmp(argv[1], "fed");
   FILE *job = fopen(argv[2], "r"); if (!job) return 2;
-  FILE *fed = fedMode ? fopen(argv[3], "r") : nullptr;
-  if (fedMode && !fed) return 2;
-  char line[1024]; char *w[8]; LidLaw L{}, S{}; bool have = false;
+  FILE *fed = fedMode ? fopen(argv[3], "r") : nullptr, *fedR = fedMode ? fopen(argv[3], "r") : nullptr;
+  if (fedMode && !(fed && fedR)) return 2;
+  char line[1024]; char *w[8]; LidLaw L{}, S{}; bool have = false; float tauW = 0, deltaW = 0, trigW[5] = {0, 0, 0, 0, 0};
   while (fgets(line, sizeof line, job)) {
     const int n = words(line, w, 8);
     if (n == 5 && !strcmp(w[0], "W")) {
       const float tau = fh(w[1]), delta = fh(w[2]), th = fh(w[3]), tr = fh(w[4]);
-      float trig[5];
+      float trig[5]; tauW = tau; deltaW = delta;
       if (fedMode) {   // the sample loop from the sim's trig; the points on the sim's own tables
         if (!readLaw(fed, trig, S)) { fprintf(stderr, "fed: sim law missing\n"); return 3; }
         lidLawSamples(L, trig[0], trig[1], trig[2], trig[3], trig[4]); L.k8 = S.k8; L.inv1t = S.inv1t;   // S.hm: the sim's
@@ -98,8 +128,31 @@ int main(int argc, char **argv) {
         trig[0] = tanf(tau); trig[1] = tanf(delta); trig[2] = sinf(delta); trig[3] = cosf(delta); trig[4] = cosf(thr);
         S = L;
       }
+      memcpy(trigW, trig, sizeof trigW);
       printf("L"); for (float v : trig) ph(v); ph(L.k8); ph(L.inv1t); for (float v : L.lam) ph(v); for (float v : L.keep) ph(v); ph(L.hm); for (float v : L.gl) ph(v); printf("\n");
       have = true;
+    } else if (n == 4 && !strcmp(w[0], "G") && have && !nudge) {   // the lid's rows (fed: the sim's trig of them)
+      const float r = fh(w[1]), Ro = fh(w[2]); const int H = atoi(w[3]); if (H > RMAX) return 4;
+      float tr[4];
+      if (fedMode) { if (!readRows(fedR, tr)) { fprintf(stderr, "fed: sim rows missing\n"); return 3; } }
+      else {   // lidRowsBuild itself, and its trig printed
+        static float sF[RMAX], sB[RMAX], q[RMAX]; LidRowsK k; lidRowsBuild(sF, sB, q, H, k, tauW, deltaW, r, Ro);
+        tr[0] = tanf(tauW); tr[1] = tanf(deltaW); tr[2] = sinf(deltaW); tr[3] = cosf(deltaW);
+        printf("Rw"); for (int i = 0; i < 4; i++) ph(tr[i]); ph(k.tg); ph(k.sB0); ph(k.sFr);
+        for (int i = 0; i < H; i++) { ph(sF[i]); }
+  for (int i = 0; i < H; i++) { ph(sB[i]); }
+  for (int i = 0; i < H; i++) { ph(q[i]); }
+  printf("\n");
+        continue;
+      }
+      printRows(tr, r, Ro, H);
+    } else if (n == 4 && !strcmp(w[0], "S") && have && !nudge) {   // one row at b (the law's trig: fed the sim's, else its own)
+      const float b = fh(w[1]), r = fh(w[2]), Ro = fh(w[3]);
+      const float tr[4] = {fedMode ? trigW[0] : tanf(tauW), fedMode ? trigW[1] : tanf(deltaW), fedMode ? trigW[2] : sinf(deltaW), fedMode ? trigW[3] : cosf(deltaW)};
+      float sF, sB, q; lidRowSample(b, tr[0], tr[1], tr[2], tr[3], r, Ro, sF, sB, q);
+      printf("Sr"); ph(sF); ph(sB); ph(q); printf("\n");
+    } else if (n == 3 && !strcmp(w[0], "Q") && !nudge) {   // the foam's pf (no libm: the same on both modes)
+      printf("Pf"); ph(lidFoamPf(fh(w[1]), fh(w[2]))); printf("\n");
     } else if (n == 3 && !strcmp(w[0], "K") && !nudge) {
       printf("Y"); ph(lidKey(fh(w[1]), fh(w[2]))); printf("\n");
     } else if (n == 2 && !strcmp(w[0], "R") && have && !nudge) {   // the back contact band on S's hm (fed: the sim's)
@@ -132,6 +185,12 @@ PIN_F = [(8, 0.109), (16, 0.057)]                                            # 1
 TH89 = (0, math.radians(11), 89, 0.08)   # the back contact band's floor (lidRimW 0.5 at R 20)
 RADII = [4, 4.5, 5, 6, 7.25, 8, 10, 12.5, 15, 17.75, 20, 22, 26.5, 30, 33.3, 40, 47.1, 52, 60]   # lidRimW's R, px
 PIN_HM, PIN_RIM, R_PIN = 0.1763, 1.234, RADII.index(20)
+# the lid's rows: (r, Ro, H) per law; the stand pose of model.md (tau 13, delta 9 deg) and its pins
+GEOMS = [(16.5, 25, 51), (16.5, 16.5, 34), (10, 13, 27), (20.25, 26.5, 54), (4, 7.5, 16), (1, 1.5, 4), (8, 6, 13), (19.5, 26.5, 54)]
+STAND9 = (math.radians(13), math.radians(9), 70, 0.08)
+ROW_PINS = [(0, -6.878, 5.968), (0.5, -6.237, 4.872), (1.0, -3.997, -3.997), (1.2, -2.327, None), (1.33723, -0.639, None)]
+THIN_B = [0, 0.25, 0.5, 0.75, 0.9, 1.0]
+PF_PINS = [((math.radians(13), math.radians(9)), 0.309, 3e-3), ((0.0, math.radians(10)), 0.44, 1e-2), ((math.radians(25), math.radians(-3)), 0.22, 1e-2)]
 # the light on the lid: gl at the back contact line on the board pose for contactAngle 64 / 45 / 85 (docs/lid-fill/model.md)
 GL_PINS = [((math.radians(13), math.radians(11), 64, 0.08), 0.829, 2e-3), ((math.radians(13), math.radians(11), 45, 0.08), 1.0, 0.0),
            ((math.radians(13), math.radians(11), 85, 0.08), 0.0, 0.0)]
@@ -149,6 +208,7 @@ def make_job(laws, points, seed):
             else: u = rnd.uniform(-0.1, 1.1)
             lines.append('P ' + hx(q) + ' ' + hx(u))
         lines.extend('R ' + hx(r) for r in RADII)   # no rnd: the key job below keeps its draws
+        lines.extend(f'G {hx(r)} {hx(ro)} {h}' for r, ro, h in GEOMS)
     for _ in range(laws):
         tau = pick([0, -0.5, 0.6, math.radians(13)], -0.5, 0.6)
         delta = pick([0, 1.3, math.radians(11)], 0, 1.3)
@@ -159,6 +219,10 @@ def make_job(laws, points, seed):
     for w, _, _ in GL_PINS:   # (no rnd in pts' fixed part: the draws of the laws above and the key job keep theirs)
         lines.append('W ' + ' '.join(hx(v) for v in w))
         pts()
+    lines.append('W ' + ' '.join(hx(v) for v in STAND9))
+    pts()
+    lines.extend(f'S {hx(b * 16.5)} {hx(16.5)} {hx(25)}' for b, _, _ in ROW_PINS)
+    lines.extend(f'S {hx(b * 16.5)} {hx(16.5)} {hx(16.5)}' for b in THIN_B)
     lines.append('W ' + ' '.join(hx(v) for v in TH89))
     pts()
     for w in FRONT_LOW:
@@ -169,6 +233,8 @@ def make_job(laws, points, seed):
     lines.append('W ' + ' '.join(hx(v) for v in PIN))
     pts()
     lines += key_job(rnd)
+    lines.extend(f'Q {hx(t)} {hx(d)}' for (t, d), _, _ in PF_PINS)
+    lines.extend(f'Q {hx(-0.5 + 0.02 * i)} {hx(-0.5 + 0.02 * j)}' for i in range(56) for j in range(91))
     return '\n'.join(lines) + '\n'
 
 def nextf(v, n):   # the float n ulps from float v (finite, n may be negative)
@@ -198,8 +264,9 @@ def key_job(rnd):
     K(0.0, NAN_HEX); K(-0.0, NAN_HEX); K(0.0, -0.0); K(-0.5 / STEPS, NAN_HEX); K(0.5 / STEPS, NAN_HEX)
     return out
 
-def parse(text):
-    L = []; O = []; Y = []; M = []
+EXTRA = {}
+def parse(text, tag=None):
+    L = []; O = []; Y = []; M = []; X = {'Rw': [], 'Sr': [], 'Pf': []}
     for line in text.split('\n'):
         w = line.split()
         if not w: continue
@@ -207,6 +274,8 @@ def parse(text):
         elif w[0] == 'O': O.append(w[1:])
         elif w[0] == 'Y': Y.append(w[1])
         elif w[0] == 'M': M.append(w[1])
+        elif w[0] in X: X[w[0]].append(w[1:])
+    if tag: EXTRA[tag] = X
     return L, O, Y, M
 
 N1 = 33
@@ -245,6 +314,79 @@ def sane(L, O, side):
             if bad <= 3: print(f'{side} point {i}: out of range {v}')
     return bad
 
+def check_rows(X, nl, iStand, fails):
+    """The lid's rows, the row pins and the foam's pf (see the docstring); returns the report lines."""
+    out = []
+    S, N, Fd = X['sim'], X['own'], X['fed']
+    ng = len(GEOMS)
+    if not (len(S['Rw']) == len(N['Rw']) == len(Fd['Rw']) == nl * ng):
+        fails.append('rows (counts)'); return [f'rows: counts {len(S["Rw"])} / {len(N["Rw"])} / {len(Fd["Rw"])}, want {nl * ng}']
+    fedDiff = sum(1 for s_, f in zip(S['Rw'], Fd['Rw']) for x, y in zip(s_[4:], f[4:]) if x != y)
+    if fedDiff: fails.append('rows (sim trig, bits)')
+    nv = 0; eq = 0; worstPx = 0.0; worstQ = 0.0; over = 0; trigEq = 0; bad = 0
+    for li in range(nl):
+        for gi, (r, ro, H) in enumerate(GEOMS):
+            s_, n = S['Rw'][li * ng + gi], N['Rw'][li * ng + gi]
+            same = s_[:4] == n[:4]; trigEq += same
+            for k, (x, y) in enumerate(zip(s_[4:], n[4:])):
+                nv += 1; eq += x == y
+                u, v = fl(x), fl(y); isQ = k >= 3 + 2 * H
+                if not (math.isfinite(u) and math.isfinite(v)) or (isQ and not (0 <= u <= 1 and 0 <= v <= 1)): bad += 1
+                d = abs(u - v)
+                if isQ: worstQ = max(worstQ, d)
+                else: worstPx = max(worstPx, d)
+                if (same and x != y) or d > (1e-4 if isQ else 1e-3): over += 1
+    if over: fails.append('rows (own trig)')
+    if bad: fails.append('rows (ranges)')
+    out.append(f'lid rows: {nl} laws x {ng} geometries, the sim\'s trig: {fedDiff} values differ in a bit; own trig: {eq}/{nv} bit-identical '
+               f'(trig bit-identical on {trigEq}/{nl * ng}), worst {worstPx:.3g} px / {worstQ:.3g} in q, {over} over (bits where the trig agrees, else 1e-3 px / 1e-4); {bad} non-finite or q out of [0, 1]')
+    # the stand pose: sB >= sF on the lid's rows, sF non-decreasing in |b| outward (both halves), on every side and geometry
+    stand = 0
+    for side, X_ in (('sim', S), ('native', N), ('native fed', Fd)):
+        for gi, (r, ro, H) in enumerate(GEOMS):
+            w = X_['Rw'][iStand * ng + gi]; sF = [fl(h) for h in w[7:7 + H]]; sB = [fl(h) for h in w[7 + H:7 + 2 * H]]
+            yc = (H - 1) / 2; rr = min(r, max(ro, r))
+            ok1 = all(sB[i] >= sF[i] for i in range(H) if abs(i - yc) <= r)
+            up = [i for i in range(H) if i >= yc]; dn = [i for i in range(H) if i <= yc][::-1]
+            ok2 = all(sF[a] <= sF[b] for seq in (up, dn) for a, b in zip(seq, seq[1:]))
+            if not (ok1 and ok2):
+                stand += 1
+                if stand <= 4: out.append(f'stand pose ({side}) r {r} Ro {ro} H {H}: sB >= sF {ok1}, sF non-decreasing outward {ok2}')
+    if stand: fails.append('rows (stand pose order)')
+    out.append(f'lid rows, stand pose (tau 13, delta 9 deg), {ng} geometries x 3 sides: sB >= sF on the lid rows and sF non-decreasing in |b|: {"ok" if not stand else f"{stand} FAILED"}')
+    # pins
+    T = math.tan(math.radians(13)) + math.tan(math.radians(9))
+    pinBad = 0
+    for side, X_ in (('sim', S), ('native', N), ('native fed', Fd)):
+        sr = [[fl(h) for h in w] for w in X_['Sr']]
+        got = []
+        for (b, wF, wB), v in zip(ROW_PINS, sr[:len(ROW_PINS)]):
+            ok = abs(v[0] - wF) <= 5e-3 and (wB is None or abs(v[1] - wB) <= 5e-3); pinBad += not ok
+            got.append(f'{b:g}: {v[0]:.4f}' + (f' / {v[1]:.4f}' if wB is not None else ''))
+        thin = []
+        for b, v in zip(THIN_B, sr[len(ROW_PINS):]):
+            e = T * math.sqrt(max(0, 16.5 ** 2 - (b * 16.5) ** 2))
+            ok = abs(v[0] + e) <= 1e-4 and abs(v[1] - e) <= 1e-4; pinBad += not ok
+            thin.append(max(abs(v[0] + e), abs(v[1] - e)))
+        out.append(f'row pins ({side}), r 16.5 Ro 25, b / r: sF / sB ' + ', '.join(got) + f'; thin wall: worst |s -+ T sqrt(r^2 - b^2)| {max(thin):.2g}')
+    out.append(f'row pins: want sF ' + ' / '.join(f'{x[1]}' for x in ROW_PINS) + ', sB ' + ' / '.join(f'{x[2]}' for x in ROW_PINS if x[2] is not None) + f' within 5e-3, thin 1e-4: {"ok" if not pinBad else "MOVED"}')
+    if pinBad: fails.append('row pins')
+    # pf
+    pS, pN, pF = ([w[0] for w in X_['Pf']] for X_ in (S, N, Fd))
+    pfDiff = sum(1 for x, y, z in zip(pS, pN, pF) if not (x == y == z)) + abs(len(pS) - len(pN))
+    if pfDiff or not pS: fails.append('foam pf (bits)')
+    def model(t, d):
+        n = 4 / 3; e = t + d; Q = math.sqrt(n * n - math.cos(e) ** 2); K = math.sin(e) / math.cos(d); rho = K * math.cos(e) / Q
+        D = math.sin(t) * (math.tan(t) + math.tan(d)) + rho; aa = n * math.sin(e) / (math.cos(d) * Q); return D, aa, (1 + aa) / 2 - D
+    pfBad = 0; got = []
+    for ((t, d), want, tol), h in zip(PF_PINS, pS):
+        v = fl(h); D, aa, pm = model(t, d); pfBad += abs(v - want) > tol or abs(v - pm) > 1e-5
+        got.append(f'tau {math.degrees(t):.0f} delta {math.degrees(d):.0f}: {v:.4f} (model {pm:.4f}, D {D:.3f}, a {aa:.3f})')
+    D, aa, _ = model(*PF_PINS[0][0]); pfBad += abs(D - 0.455) > 2e-3 or abs(aa - 0.528) > 2e-3
+    if pfBad: fails.append('foam pf pins')
+    out.append(f'foam pf: {len(pS)} (tau, delta), sim vs native {pfDiff} differ in a bit; ' + '; '.join(got) + f'; want 0.309 / 0.44 / 0.22: {"ok" if not pfBad else "MOVED"}')
+    return out
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--laws', type=int, default=300)
@@ -275,8 +417,9 @@ def main():
             r2 = subprocess.run([str(tmp / 'da'), 'fed', str(tmp / 'job.txt'), str(tmp / 'sim.txt')], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             if not (r1.returncode == 0 and r2.returncode == 0 and r1.stdout.decode() == own and r2.stdout.decode() == fed):
                 fails.append('ASan / UBSan'); print(r1.stderr.decode()[-2000:], r2.stderr.decode()[-2000:])
-    sL, sO, sY, sM = parse(simOut); nL, nO, nY, nM = parse(own); fL, fO, fY, fM = parse(fed)
-    nl = a.laws + len(GL_PINS) + len(FRONT_LOW) + 3; npt = nl * a.points; nR = len(RADII)
+    sL, sO, sY, sM = parse(simOut, 'sim'); nL, nO, nY, nM = parse(own, 'own'); fL, fO, fY, fM = parse(fed, 'fed')
+    nl = a.laws + len(GL_PINS) + 1 + len(FRONT_LOW) + 3; npt = nl * a.points; nR = len(RADII)
+    rowsReport = check_rows(EXTRA, nl, a.laws + len(GL_PINS), fails)
     if not (len(sM) == len(nM) == len(fM) == nl * nR): sys.exit(f'counts: lidRimW {len(sM)} / {len(nM)} / {len(fM)}')
     if not (len(sY) == len(nY) == len(fY) > 0): sys.exit(f'counts: lidKey {len(sY)} / {len(nY)} / {len(fY)}')
     keyDiff = [i for i, (x, y, z) in enumerate(zip(sY, nY, fY)) if not (x == y == z)]
@@ -424,6 +567,7 @@ def main():
     print('front wall (tau 0, delta 75 deg, contactAngle 20, t 0.08): ' + '; '.join(f'{side} lam(1/16) {l2:.3f}, non-increasing {mono}, no 0 before the last {pos}' for side, (l2, mono, pos) in zip(('sim', 'native', 'native fed'), front))
           + f': {"ok" if frontOk else "FAILED"}')
     print(f'ranges (finite, lam in [0, 4] and non-increasing, gl in [0, 1] and non-decreasing, keep / opacity / wet / gloss in [0, 1]): sim {badS}, native {badN} out' + ('' if a.no_asan else f'; ASan / UBSan {"clean" if "ASan / UBSan" not in fails else "FAILED"}'))
+    for l in rowsReport: print(l)
     print('lid law parity: ' + ('ok' if not fails else 'FAILED: ' + ', '.join(fails)))
     sys.exit(1 if fails else 0)
 

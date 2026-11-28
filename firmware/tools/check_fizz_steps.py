@@ -830,7 +830,11 @@ static int lidSelftest() {
   }
   t.surfH = H; t.bodyH = H; t.bodyR = R; t.bodySize = p.fizzSize; t.bodyVar = p.fizzSizeVar;
   t.fizzLidT = T; t.fizzLidTau = tau; t.fizzLidDelta = delta; t.lid = fizzLidOf(T, tau, delta, R);
-  const float pf = 1 / cosf(delta) - 1 / cosf(tau);   // signed: < 0 here (tau > delta)
+  // through the flat surface (lid_law.h lidFoamPf), in double: e = tau + delta, the disc halfway between the image's
+  // centre (D r under the level line) and top (a r above that centre): pf = (1 + a) / 2 - D (> 0 here)
+  const double e = (double)tau + delta, nl = 4.0 / 3, Q = sqrt(nl * nl - cos(e) * cos(e)), rho = sin(e) / cos(delta) * cos(e) / Q;
+  const double Dd = sin(tau) * (tan(tau) + tan(delta)) + rho, ad = nl * sin(e) / (cos(delta) * Q);
+  const float pf = (float)((1 + ad) / 2 - Dd);
   if (!t.lid.on || fabsf(t.lid.pf - pf) > 1e-5f || fabsf(t.lid.tanT - tanf(tau)) > 1e-5f) fail("fizzLidOf pf", t.lid.pf, pf);
   const float Z[3] = {a, 0, -a}; float end[3] = {0, 0, 0};
   t.fizzN = 3; t.foam->nOrder = 0;
@@ -1037,10 +1041,10 @@ SIM_JOBS = {
     'lid back 15': (LID_OVER, [_run(100, UP), _run(250, _tilt(15))]),
     'lid across + back': (LID_OVER, [_run(100, UP), _run(250, _tilt(15, 0.3))]),
     'lid upright, shaking': (LID_OVER, [_run(80, UP), *_shake(200), _run(70, UP)]),
-    # signed P (P / r = 1 / cos delta - 1 / cos tau): far back < 0, forward > 0
-    'lid back 35': (LID_OVER, [_run(100, UP), _run(250, _tilt(35))]),   # e 20: P -0.185 r (the lid faded to 26 %)
-    'lid forward 30': (LID_OVER, [_run(100, UP), _run(250, _tilt(-30))]),   # e 20: P +0.401 r
-    'lid e 45, back 40': ({**LID_OVER, 'viewElevation': 45}, [_run(100, UP), _run(250, _tilt(40))]),   # P -0.302 r
+    # signed P (P / r = pf, lid_law.h lidFoamPf, through the flat surface): far back < 0 at a high eye, forward larger
+    'lid back 35': (LID_OVER, [_run(100, UP), _run(250, _tilt(35))]),   # e 20: P +0.150 r (the lid faded to 26 %)
+    'lid forward 30': (LID_OVER, [_run(100, UP), _run(250, _tilt(-30))]),   # e 20: P +0.654 r
+    'lid e 45, back 40': ({**LID_OVER, 'viewElevation': 45}, [_run(100, UP), _run(250, _tilt(40))]),   # P -0.121 r
     # the drain (docs/tilted-fizz-surface-model.md "Drain"; the board's hour wrap, 2026-11-23): the user's look at the stand,
     # a full column's clock wraps; stranded foam and the bubbles the surface leaves burst, the empty tube clears
     'wrap retract, minutes': (LID_OVER, _wrap([1])),
