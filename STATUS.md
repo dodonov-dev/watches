@@ -1,6 +1,6 @@
 # Liquid Watch — STATUS
 
-_Last update: 2026-11-28 (lid: dense body + slope light on the board, review 4 fixed; the thick-glass lid shape and foam lift in work)_
+_Last update: 2026-11-28 (lid: dense body + slope light on the board, review 4 fixed; the thick-glass lid shape and foam lift on the board; Astra's review of them owed)_
 
 ## Lid fill (2026-11-27), branch `fizz-light`: the desk-view lid's liquid by absorption; on the board (lcd316@320w8-8)
 
@@ -53,16 +53,29 @@ _Last update: 2026-11-28 (lid: dense body + slope light on the board, review 4 f
 - Astra review 4 (d41f12f..dd0e5bf): no critical / high, two medium, fixed in 9c46fdc: the foam veil's lid branch still
   drew the removed linear fill and crescent (a popping bubble faded toward the old lid); check-meniscus forced
   surfaceFill 0, so the density was untested (now scenes at 0.5, lidDens asserted, mutation fails). Not flashed yet.
-- In work (2026-11-28, a transparent preset on the board): the user: the surface is too narrow against the column and
-  does not follow the wall wetting; "a little narrower and foggier is fine, but it should warp near the walls to almost
-  reach the front liquid"; foam should sit more on the surface by the view elevation. Model settled with Astra
-  (brief2.md, astra-model2.md, model.md last section): both contact lines imaged through the thick glass (they meet
-  4 px under the ring's height at the bore's edge on the stand; the body's top edge carries on outward to the ring's
-  height), foam's disc lifted to pf = (1 + a) / 2 - D (+0.31 r on the stand). Implementation with the Opus agent.
+- 2026-11-28, a transparent look on the board (docs/lid-fill/board-look-3.json): the user: the surface is too narrow
+  against the column and does not follow the wall wetting; "a little narrower and foggier is fine, but it should warp
+  near the walls to almost reach the front liquid"; foam should sit more on the surface by the view elevation.
+  3d6981e (maths: brief2.md, astra-model2.md; model.md last section): both contact lines imaged through the thick
+  glass (lidRowsBuild: per-row s_F / s_B and chord share, keyed on pose + geometry); on the stand they meet ~4 px under
+  the ring's height at the bore's edge, and past the bore the body's top edge carries on outward to the ring's height
+  (held past the water's own reach). Foam's disc lifted to pf = (1 + a) / 2 - D (+0.31 r on the stand, was -0.014): a
+  taste midpoint, not the full optics (KAIZEN). Picture lid-thick-glass.png.
+- Review 5 (dd0e5bf..3d6981e): Astra could not run (Codex workspace out of credits; the proxy lane's token expired); a
+  fresh Opus agent stood in (review5-standin.md): no critical / high; two medium, fixed: the front line past the
+  water's reach; a dead frame-step assertion in check-meniscus' tau sweep (now live: 16.45/255 of 17). Astra's review
+  of this range is owed.
+- Checks: check_lid_law (rows bit for bit on the sim's trig, pins, water reach, pf grid); check_meniscus 564 frames, max
+  9/255; test_compare_device default / board looks 5 / 14 / 15 / 19 px off, 0 > 12/255; check_fizz_steps --sim 27 of
+  27, --free 25 of 25; lid off: check_render_frames vs 9c46fdc byte-identical; check_board_render 75 of 77.
+  Build: IRAM +36 B, flash +2.0 KB against 9c46fdc.
+- Board: flashed; the user's look with the surface tuned (board-look-3-tuned.json: contactAngle 77 -> 60, surfaceBlick
+  0.1 -> 0.45, surfaceFill 0.45 -> 0.9, surfaceRim 0.65 -> 0.75; board-look-3.json is the look as found). Steady state
+  ~44 fps, render 21.1 ms (86 + 91 bubbles); no A/B against 9c46fdc (KAIZEN).
 - Process (the user, 2026-11-28): implementation by an Opus subagent, review by Astra via the codex CLI, Fable keeps
   taste and concept.
-- Open: the thick-glass lid + foam lift (build, review, flash, look check); tuning the transparent preset's surface
-  params (needs the port); refraction of rear marks under the lid (KAIZEN); lidRow's per-pixel cost.
+- Open: the user's look check (shape, foam lift, the tuned surface); Astra's review of dd0e5bf.. when credits are back;
+  a board A/B; refraction of rear marks under the lid (KAIZEN); lidRow's per-pixel cost.
 
 ## Fizz light (2026-11-25 / 26), branch `fizz-light` on edge-ends 41121d2: fizzPhys; board-benched (lcd316@320w8-8), look check pending
 

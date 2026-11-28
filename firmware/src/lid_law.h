@@ -173,9 +173,15 @@ static inline void lidSinCosS(float a, float &s, float &c) { fizzSinCos(fabsf(a)
 // wall (Ro = r) gives the ellipse +-tg sqrt(r^2 - b^2). Float32 in the sim's order (lidRowAt).
 #define LID_NG 1.5f
 struct LidRowsK { float tg, sB0, sFr; };
-static inline void lidRowAt(float b, float r, float Ro, float tanT, float tanD, float p, float C, float G, float pG, float bG,
+// The water's own reach across the rows, min(Ro, r W / C), W = sqrt(n_l^2 - p^2) (LID_NW): past it the wet wall totally
+// reflects too, the front line held at its value there (W < G: within the glass's reach). Sim lidReachL.
+static inline float lidReachL(float r, float R, float p, float C) {
+  const float W = LID_SQRT(fizzMx(0, LID_NW * LID_NW - p * p));
+  return fizzMn(R, (r * W) / C);
+}
+static inline void lidRowAt(float b, float r, float Ro, float tanT, float tanD, float p, float C, float G, float pG, float bL,
                             float &sFo, float &sBo, float &qo) {
-  const float bb = fizzMn(b, bG);
+  const float bb = fizzMn(b, bL);
   const float q = (C * bb) / G, u = bb / Ro, v = q / Ro;
   const float co = LID_SQRT(fizzMx(0, 1 - u * u)), cg = LID_SQRT(fizzMx(0, 1 - v * v));
   const float sa = u * cg - v * co, ca = co * cg + u * v;
@@ -198,17 +204,17 @@ static inline void lidRowsSamples(float *sF, float *sB, float *q, int H, LidRows
   k.tg = tanT + tanD;
   if (!(r > 0) || !(C > 0)) { for (int i = 0; i < H; i++) sF[i] = sB[i] = q[i] = 0; k.sB0 = k.sFr = 0; return; }
   const float R = Ro > r ? Ro : r;
-  const float G = LID_SQRT(LID_NG * LID_NG - p * p), pG = p / G, bG = fizzMn(R, (r * G) / C);
+  const float G = LID_SQRT(LID_NG * LID_NG - p * p), pG = p / G, bL = lidReachL(r, R, p, C);
   const float yc = (H - 1) * 0.5f;
-  for (int ry = 0; ry < H; ry++) lidRowAt(fabsf(ry - yc), r, R, tanT, tanD, p, C, G, pG, bG, sF[ry], sB[ry], q[ry]);
+  for (int ry = 0; ry < H; ry++) lidRowAt(fabsf(ry - yc), r, R, tanT, tanD, p, C, G, pG, bL, sF[ry], sB[ry], q[ry]);
   float t0, t1;
-  lidRowAt(0, r, R, tanT, tanD, p, C, G, pG, bG, t0, k.sB0, t1);
-  lidRowAt(r, r, R, tanT, tanD, p, C, G, pG, bG, k.sFr, t0, t1);
+  lidRowAt(0, r, R, tanT, tanD, p, C, G, pG, bL, t0, k.sB0, t1);
+  lidRowAt(r, r, R, tanT, tanD, p, C, G, pG, bL, k.sFr, t0, t1);
 }
 // One row at offset b from the pose's trig, as lidRowsSamples takes it (the checks' pins; sim lidRowSample).
 static inline void lidRowSample(float b, float tanT, float tanD, float p, float C, float r, float Ro, float &sF, float &sB, float &q) {
-  const float R = Ro > r ? Ro : r, G = LID_SQRT(LID_NG * LID_NG - p * p), pG = p / G, bG = fizzMn(R, (r * G) / C);
-  lidRowAt(b, r, R, tanT, tanD, p, C, G, pG, bG, sF, sB, q);
+  const float R = Ro > r ? Ro : r, G = LID_SQRT(LID_NG * LID_NG - p * p), pG = p / G, bL = lidReachL(r, R, p, C);
+  lidRowAt(b, r, R, tanT, tanD, p, C, G, pG, bL, sF, sB, q);
 }
 // tau / delta: the law's pose key (rad). Float transcendentals (the sim's double ones rounded: an ulp apart at most;
 // check_lid_law.py feeds the sim's to lidRowsSamples). When the law's key or the geometry changes (flash, noinline).

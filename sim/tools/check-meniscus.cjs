@@ -592,12 +592,12 @@ for (const cap of [-4, 4]) for (const fillVel of [0, 10, -10]) {
     const H = R.tubeLayout({ ...base, ...lidBase }).H, w = R.markBounds[0].band.w[0][30], wT = lidHk(lidT(e, tau), lidRowsNow(Rb, H, `sweep ${q}`), 30);   // a lid under 1/255 opacity draws nothing (render lid())
     const wX = Math.min(1, 1.6 * { ...base, ...lidBase }.surfaceBand) * Math.min(1, wT) < 1 / 255 ? 0 : wT;
     assert.ok(Math.abs(w - wX) < 1e-3, `lid height off T(tau) at ${(tau / DEG).toFixed(2)} deg: ${w} vs ${wX}`);
-    if (prev) { worstW = Math.max(worstW, Math.abs(w - prevW)); const dd = Math.abs(w - prevW) <= 0.2 ? delta(prev, f) : 0; if (dd > worstD) {   // (steeper steps: the front line itself moves; its height is checked above) worstD = dd; worstAt = tau / DEG;
+    if (prev) { worstW = Math.max(worstW, Math.abs(w - prevW)); const dd = Math.abs(w - prevW) <= 0.2 ? delta(prev, f) : 0; if (dd > worstD) { worstD = dd; worstAt = tau / DEG;   // (steeper steps: the front line itself moves; its height is checked above)
       let k = 0; for (let i = 0; i < f.length; i++) if (delta([f[i]], [prev[i]]) === dd) { k = i; break; } worstPx = [k % 536, Math.floor(k / 536), w]; } }
     prev = f; prevW = w;
   }
   assert.ok(worstD <= 17, `lid frame jumps while tau sweeps: ${worstD}/255 in a 0.05 deg step moving the lid <= 0.2 px, at ${worstAt.toFixed(2)} deg, px ${worstPx}`);
-  console.log(`Desk-view lid tilt (e ${e}): ${rows.join(', ')}; sweep -45..45 deg in 0.05 deg: height = k (sB - sF) throughout, worst step ${worstW.toFixed(3)} px, frame step <= ${worstD}/255 where the lid moves <= 0.2 px.`);
+  console.log(`Desk-view lid tilt (e ${e}): ${rows.join(', ')}; sweep -45..45 deg in 0.05 deg: height = k (sB - sF) throughout, worst step ${worstW.toFixed(3)} px, frame step <= ${worstD.toFixed(2)}/255 where the lid moves <= 0.2 px (at ${worstAt.toFixed(2)} deg, px ${worstPx}).`);
 }
 console.log(`Desk-view lid budget: ${lidBudget} scenes (short slugs, empty / full / closed, remaining, +-cap still and moving) passed.`);
 // parity scenes: the user's look ingredients (light back, see-through wash, blick, bitmap rear digits, residue, a receding

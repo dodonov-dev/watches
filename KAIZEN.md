@@ -1283,4 +1283,10 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
   (fizzSinCos moved into lid_law.h).
 - Exact foam optics not built: the image through the surface is an ellipse (axial semi-axis a r_b), and a bubble at the
   front glass is seen through the wall, not the surface (below e ~34 deg at tau 13); one round disc and one pf for all.
+- Thick-glass lid, the silhouette row (b = Ro, the outer surface grazed): its front line steps against the next row by
+  ~Ro c_o tan delta (1 px on the stand; 27 px at delta 75 deg, i.e. a near top view with wallWet ~1). Sample the row
+  inside its pixel (b <= Ro - 0.5) or average over it. check_lid_law prints the delta 75 deg step, no limit.
+- check-meniscus' tau sweep: worst frame step 16.45/255 against the 17 limit (tau -44.95 deg, e 20): 0.55 of margin.
+- Board A/B of the thick-glass lid against 9c46fdc not measured (the agent's baseline flash was not permitted);
+  steady state on the user's transparent look, new build: ~44 fps, render 21.1 ms, 86 + 91 bubbles.
 

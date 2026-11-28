@@ -3,11 +3,11 @@
 // last law), "K angle key" (lidKey); numbers as float32 bits in hex (the check's generator).
 // Output: per law "L tanT tanD sd cd cth k8 inv1t lam[LID_N + 1] keep[LID_N + 1] hm gl[LID_N + 1]", per point
 // "O lidOpacity lidWet lidGloss", per radius "M lidRimW", per key "Y lidKey": float32 bits in hex. The lid's rows: "G r Ro H"
-// (after a law: its pose) -> "Rw tanT tanD p C tg sB0 sFr sF[H] sB[H] q[H]"; "S b r Ro" (the last law's pose) -> "Sr sF sB q";
+// (after a law: its pose) -> "Rw tanT tanD p C tg sB0 sFr sF[H] sB[H] q[H]" and "Rl sF at the water's reach"; "S b r Ro" (the last law's pose) -> "Sr sF sB q";
 // the foam: "Q tau delta" -> "Pf lidFoamPf". tanT .. cth are lidLawBuild's own first lines (the inputs of its sample loop, which the native side can be
 // fed): if they drifted from lidLaw.ts the fed tables would stop matching the sim's bit for bit.
 const fs = require('fs'); declare const process: any; declare function require(m: string): any;
-import { LID_N, lidFoamPf, lidGloss, lidKey, lidLawBuild, lidOpacity, lidRimW, lidRowSample, lidRowsBuild, lidWet, newLidLaw, newLidRows } from '../src/lidLaw';
+import { LID_N, lidFoamPf, lidGloss, lidKey, lidLawBuild, lidOpacity, lidReachL, lidRimW, lidRowSample, lidRowsBuild, lidWet, newLidLaw, newLidRows } from '../src/lidLaw';
 const F = Math.fround;
 const buf = new DataView(new ArrayBuffer(4));
 const fromHex = (h: string): number => { buf.setUint32(0, parseInt(h, 16)); return buf.getFloat32(0); };
@@ -29,6 +29,8 @@ for (const line of fs.readFileSync(process.argv[2], 'utf8').split('\n')) {
     lidRowsBuild(o, H, pose[0], pose[1], r, Ro);
     const tr = [F(Math.tan(pose[0])), F(Math.tan(pose[1])), F(Math.sin(pose[1])), F(Math.cos(pose[1]))];
     out.push(['Rw', ...tr.map(hex), hex(o.tg), hex(o.sB0), hex(o.sFr), ...Array.from(o.sF, hex), ...Array.from(o.sB, hex), ...Array.from(o.q, hex)].join(' '));
+    // the front line at the water's own reach (lidReachL): no row above it
+    out.push('Rl ' + hex(lidRowSample(lidReachL(F(r), F(Ro) > F(r) ? F(Ro) : F(r), tr[2], tr[3]), tr[0], tr[1], tr[2], tr[3], F(r), F(Ro))[0]));
   } else if (w[0] === 'S' && have) {
     const [b, r, Ro] = w.slice(1).map(fromHex);
     out.push(['Sr', ...lidRowSample(b, F(Math.tan(pose[0])), F(Math.tan(pose[1])), F(Math.sin(pose[1])), F(Math.cos(pose[1])), r, Ro).map(hex)].join(' '));

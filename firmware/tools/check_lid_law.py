@@ -44,6 +44,9 @@ r 16.5, Ro 25: b / r 0 / .5 / 1 / 1.2 / 1.33723 -> sF -6.878 / -6.237 / -3.997 /
 The foam's pf (lidFoamPf, sim lidFoamPf): a grid of tau -0.5..0.6, delta -0.5..1.3 rad bit for bit; pins tau 13 deg,
 delta 9 deg -> 0.309 within 3e-3 (and a double model's D 0.455 / a 0.528 within 2e-3), tau 0 / e 10 -> 0.44 and
 tau 25 / e 22 -> 0.22 within 1e-2.
+The water's reach (lidReachL, b_L = min(Ro, r W / C), W = sqrt(n_l^2 - p^2), n_l 4/3): every row past it holds b_L's
+front line (bits); tables with tau >= 0: no row above it; pin r 16.5, Ro 25, stand: b 22.1205 / 23 / 24 / 25 -> -0.5877
+within 5e-3, all equal. The eye at the 75 deg clamp (D75): the largest row-to-row front-line step, printed (r 16.5, Ro 25).
 Also a native run under ASan / UBSan (--no-asan skips it). Exits 1 on any failure.
 """
 import argparse, math, os, random, struct, subprocess, sys, tempfile
@@ -90,6 +93,10 @@ static bool readRows(FILE *f, float *tr) {
   }
   return false;
 }
+static void printReach(const float *tr, float r, float Ro) {   // "Rl": the front line at the water's own reach
+  float sF, sB, q; lidRowSample(lidReachL(r, Ro > r ? Ro : r, tr[2], tr[3]), tr[0], tr[1], tr[2], tr[3], r, Ro, sF, sB, q);
+  printf("Rl"); ph(sF); printf("\n");
+}
 static void printRows(const float *tr, float r, float Ro, int H) {
   static float sF[RMAX], sB[RMAX], q[RMAX]; LidRowsK k;
   lidRowsSamples(sF, sB, q, H, k, tr[0], tr[1], tr[2], tr[3], r, Ro);
@@ -98,6 +105,7 @@ static void printRows(const float *tr, float r, float Ro, int H) {
   for (int i = 0; i < H; i++) { ph(sB[i]); }
   for (int i = 0; i < H; i++) { ph(q[i]); }
   printf("\n");
+  printReach(tr, r, Ro);
 }
 int main(int argc, char **argv) {
   if (argc < 3) return 2;
@@ -143,6 +151,7 @@ int main(int argc, char **argv) {
   for (int i = 0; i < H; i++) { ph(sB[i]); }
   for (int i = 0; i < H; i++) { ph(q[i]); }
   printf("\n");
+        printReach(tr, r, Ro);
         continue;
       }
       printRows(tr, r, Ro, H);
@@ -190,6 +199,10 @@ GEOMS = [(16.5, 25, 51), (16.5, 16.5, 34), (10, 13, 27), (20.25, 26.5, 54), (4, 
 STAND9 = (math.radians(13), math.radians(9), 70, 0.08)
 ROW_PINS = [(0, -6.878, 5.968), (0.5, -6.237, 4.872), (1.0, -3.997, -3.997), (1.2, -2.327, None), (1.33723, -0.639, None)]
 THIN_B = [0, 0.25, 0.5, 0.75, 0.9, 1.0]
+# past the water's own reach b_L = r W / C (W = sqrt(n_l^2 - p^2), n_l 4/3: 22.1204 px at the stand) the front line is held
+# at its value there: rows b 23 / 24 / 25 (Ro) equal b_L's (22.1205: just past it, clamped to it)
+WATER_B, WATER_SF = [22.1205, 23, 24, 25], -0.5877
+D75 = (math.radians(13), math.radians(75), 70, 0.08)   # the eye at the clamp (lidAngles' 75 deg): the row-to-row step
 PF_PINS = [((math.radians(13), math.radians(9)), 0.309, 3e-3), ((0.0, math.radians(10)), 0.44, 1e-2), ((math.radians(25), math.radians(-3)), 0.22, 1e-2)]
 # the light on the lid: gl at the back contact line on the board pose for contactAngle 64 / 45 / 85 (docs/lid-fill/model.md)
 GL_PINS = [((math.radians(13), math.radians(11), 64, 0.08), 0.829, 2e-3), ((math.radians(13), math.radians(11), 45, 0.08), 1.0, 0.0),
@@ -223,6 +236,9 @@ def make_job(laws, points, seed):
     pts()
     lines.extend(f'S {hx(b * 16.5)} {hx(16.5)} {hx(25)}' for b, _, _ in ROW_PINS)
     lines.extend(f'S {hx(b * 16.5)} {hx(16.5)} {hx(16.5)}' for b in THIN_B)
+    lines.extend(f'S {hx(b)} {hx(16.5)} {hx(25)}' for b in WATER_B)
+    lines.append('W ' + ' '.join(hx(v) for v in D75))
+    pts()
     lines.append('W ' + ' '.join(hx(v) for v in TH89))
     pts()
     for w in FRONT_LOW:
@@ -266,7 +282,7 @@ def key_job(rnd):
 
 EXTRA = {}
 def parse(text, tag=None):
-    L = []; O = []; Y = []; M = []; X = {'Rw': [], 'Sr': [], 'Pf': []}
+    L = []; O = []; Y = []; M = []; X = {'Rw': [], 'Sr': [], 'Pf': [], 'Rl': []}
     for line in text.split('\n'):
         w = line.split()
         if not w: continue
@@ -370,6 +386,36 @@ def check_rows(X, nl, iStand, fails):
             thin.append(max(abs(v[0] + e), abs(v[1] - e)))
         out.append(f'row pins ({side}), r 16.5 Ro 25, b / r: sF / sB ' + ', '.join(got) + f'; thin wall: worst |s -+ T sqrt(r^2 - b^2)| {max(thin):.2g}')
     out.append(f'row pins: want sF ' + ' / '.join(f'{x[1]}' for x in ROW_PINS) + ', sB ' + ' / '.join(f'{x[2]}' for x in ROW_PINS if x[2] is not None) + f' within 5e-3, thin 1e-4: {"ok" if not pinBad else "MOVED"}')
+    # the water's reach: b_L and past it the same front line (bits), at its pinned value; no row of any law above it
+    wBad = 0
+    for side, X_ in (('sim', S), ('native', N), ('native fed', Fd)):
+        ws = [X_['Sr'][len(ROW_PINS) + len(THIN_B) + k][0] for k in range(len(WATER_B))]
+        v = fl(ws[0]); ok = len(set(ws)) == 1 and abs(v - WATER_SF) <= 5e-3; wBad += not ok
+        out.append(f'water reach ({side}), r 16.5 Ro 25 stand: sF at b ' + ' / '.join(f'{b:g}' for b in WATER_B) + ' = ' + ' / '.join(f'{fl(h):.4f}' for h in ws) + f' (want {WATER_SF} within 5e-3, all equal): {"ok" if ok else "MOVED"}')
+    if len(S['Rl']) != nl * ng or len(N['Rl']) != nl * ng or S['Rl'] != Fd['Rl']: wBad += 1; out.append(f'water reach: Rl counts {len(S["Rl"])} / {len(N["Rl"])}, fed equal {S["Rl"] == Fd["Rl"]}')
+    # every row past b_L takes b_L's front line (bits); with the stand tilted back (tau >= 0) no row is above it (tipped
+    # forward, tan tau < 0, the front line peaks on the centre row: -Z_F tan tau is largest there, a real shape)
+    above = 0; worstAbove = -1e30; held = 0; heldN = 0; nBack = 0
+    for X_ in (S, N, Fd):
+        for li in range(nl):
+            for gi, (r, ro, H) in enumerate(GEOMS):
+                w = X_['Rw'][li * ng + gi]; topH = X_['Rl'][li * ng + gi][0]; top = fl(topH)
+                p_, C_ = fl(w[2]), fl(w[3]); R_ = max(ro, r)
+                bL = min(R_, r * math.sqrt(max(0, (4 / 3) ** 2 - p_ * p_)) / C_) if C_ > 0 and r > 0 else R_
+                for i in range(H):
+                    if abs(i - (H - 1) / 2) >= bL + 1e-3 and r > 0 and C_ > 0: heldN += 1; held += w[7 + i] != topH
+                if fl(w[0]) >= 0:
+                    nBack += 1; m = max(fl(h) for h in w[7:7 + H]) - top; worstAbove = max(worstAbove, m)
+                    if m > 1e-4: above += 1
+    if above or held: wBad += 1
+    out.append(f'water reach: rows past b_L hold its front line: {held} of {heldN} rows differ in a bit; tau >= 0: no row above it, {nBack} tables, {above} over (worst {worstAbove:+.3g} px); the sim\'s trig: Rl {"bit-identical" if S["Rl"] == Fd["Rl"] else "DIFFERS"}')
+    # the eye at the 75 deg clamp: the largest row-to-row step of the front line (r 16.5, Ro 25, H 51)
+    iD = iStand + 1; gi = GEOMS.index((16.5, 25, 51))
+    for side, X_ in (('sim', S), ('native', N)):
+        sF = [fl(h) for h in X_['Rw'][iD * ng + gi][7:7 + 51]]
+        steps = [abs(sF[i + 1] - sF[i]) for i in range(50)]; k = max(range(50), key=lambda i: steps[i])
+        out.append(f'delta 75 deg ({side}), r 16.5 Ro 25: largest row-to-row front-line step {steps[k]:.3f} px (rows {k} -> {k + 1}, b {abs(k - 25)} -> {abs(k + 1 - 25)}), third largest {sorted(steps)[-3]:.3f} px')
+    if wBad: fails.append('water reach')
     if pinBad: fails.append('row pins')
     # pf
     pS, pN, pF = ([w[0] for w in X_['Pf']] for X_ in (S, N, Fd))
@@ -418,7 +464,7 @@ def main():
             if not (r1.returncode == 0 and r2.returncode == 0 and r1.stdout.decode() == own and r2.stdout.decode() == fed):
                 fails.append('ASan / UBSan'); print(r1.stderr.decode()[-2000:], r2.stderr.decode()[-2000:])
     sL, sO, sY, sM = parse(simOut, 'sim'); nL, nO, nY, nM = parse(own, 'own'); fL, fO, fY, fM = parse(fed, 'fed')
-    nl = a.laws + len(GL_PINS) + 1 + len(FRONT_LOW) + 3; npt = nl * a.points; nR = len(RADII)
+    nl = a.laws + len(GL_PINS) + 2 + len(FRONT_LOW) + 3; npt = nl * a.points; nR = len(RADII)
     rowsReport = check_rows(EXTRA, nl, a.laws + len(GL_PINS), fails)
     if not (len(sM) == len(nM) == len(fM) == nl * nR): sys.exit(f'counts: lidRimW {len(sM)} / {len(nM)} / {len(fM)}')
     if not (len(sY) == len(nY) == len(fY) > 0): sys.exit(f'counts: lidKey {len(sY)} / {len(nY)} / {len(fY)}')

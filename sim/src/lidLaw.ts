@@ -158,10 +158,17 @@ function sinCosS32(a: number): [number, number] {
 export interface LidRows { sF: Float32Array; sB: Float32Array; q: Float32Array; tg: number; sB0: number; sFr: number }
 export const newLidRows = (n: number): LidRows => ({ sF: new Float32Array(n), sB: new Float32Array(n), q: new Float32Array(n), tg: 0, sB0: 0, sFr: 0 });
 export const LID_NG = 1.5;   // the glass
+/** The water's own reach across the rows, min(Ro, r W / C), W = √(n_l² − p²) (NW, the law's water): R = the outer radius
+ *  (≥ r), p = sin δ, C = cos δ. Firmware lidReachL. */
+export function lidReachL(r: number, R: number, p: number, C: number): number {
+  const W = F(Math.sqrt(Math.max(0, F(F(NW * NW) - F(p * p)))));
+  return Math.min(R, F(F(r * W) / C));
+}
 /** One row at offset b ≥ 0: [sF, sB, q] (sB = sF past the bore: no lid there). The pose's terms: tanT, tanD, p = sin δ,
- *  C = cos δ, G = √(n_g² − p²), pG = p / G, bG the glass's reach min(Ro, r G / C). */
-function lidRowAt(b: number, r: number, Ro: number, tanT: number, tanD: number, p: number, C: number, G: number, pG: number, bG: number): [number, number, number] {
-  const bb = Math.min(b, bG);
+ *  C = cos δ, G = √(n_g² − p²), pG = p / G, bL the water's own reach min(Ro, r W / C), W = √(n_l² − p²) (< G: within the
+ *  glass's): past it the wet wall totally reflects too, the front line held at its value there. */
+function lidRowAt(b: number, r: number, Ro: number, tanT: number, tanD: number, p: number, C: number, G: number, pG: number, bL: number): [number, number, number] {
+  const bb = Math.min(b, bL);
   const q = F(F(C * bb) / G), u = F(bb / Ro), v = F(q / Ro);
   const co = F(Math.sqrt(Math.max(0, F(1 - F(u * u))))), cg = F(Math.sqrt(Math.max(0, F(1 - F(v * v)))));
   const sa = F(F(u * cg) - F(v * co)), ca = F(F(co * cg) + F(u * v));
@@ -182,19 +189,19 @@ export function lidRowsSamples(o: LidRows, H: number, tanT: number, tanD: number
   o.tg = F(tanT + tanD);
   if (!(r > 0) || !(C > 0)) { o.sF.fill(0, 0, H); o.sB.fill(0, 0, H); o.q.fill(0, 0, H); o.sB0 = o.sFr = 0; return; }
   const R = Ro > r ? Ro : r;   // glassWall 0: no glass (l_g 0, the ellipse)
-  const G = F(Math.sqrt(F(F(LID_NG * LID_NG) - F(p * p)))), pG = F(p / G), bG = Math.min(R, F(F(r * G) / C));
+  const G = F(Math.sqrt(F(F(LID_NG * LID_NG) - F(p * p)))), pG = F(p / G), bL = lidReachL(r, R, p, C);
   const yc = F((H - 1) / 2);
   for (let ry = 0; ry < H; ry++) {
-    const [sF, sB, q] = lidRowAt(F(Math.abs(F(ry - yc))), r, R, tanT, tanD, p, C, G, pG, bG);
+    const [sF, sB, q] = lidRowAt(F(Math.abs(F(ry - yc))), r, R, tanT, tanD, p, C, G, pG, bL);
     o.sF[ry] = sF; o.sB[ry] = sB; o.q[ry] = q;
   }
-  o.sB0 = lidRowAt(0, r, R, tanT, tanD, p, C, G, pG, bG)[1];
-  o.sFr = lidRowAt(r, r, R, tanT, tanD, p, C, G, pG, bG)[0];
+  o.sB0 = lidRowAt(0, r, R, tanT, tanD, p, C, G, pG, bL)[1];
+  o.sFr = lidRowAt(r, r, R, tanT, tanD, p, C, G, pG, bL)[0];
 }
 /** One row at offset b from the pose's trig, as lidRowsSamples takes it (the checks' pins). */
 export function lidRowSample(b: number, tanT: number, tanD: number, p: number, C: number, r: number, Ro: number): [number, number, number] {
-  const R = Ro > r ? Ro : r, G = F(Math.sqrt(F(F(LID_NG * LID_NG) - F(p * p)))), pG = F(p / G), bG = Math.min(R, F(F(r * G) / C));
-  return lidRowAt(F(b), r, R, tanT, tanD, p, C, G, pG, bG);
+  const R = Ro > r ? Ro : r, G = F(Math.sqrt(F(F(LID_NG * LID_NG) - F(p * p)))), pG = F(p / G), bL = lidReachL(r, R, p, C);
+  return lidRowAt(F(b), r, R, tanT, tanD, p, C, G, pG, bL);
 }
 /** tau / delta: the law's pose key (rad); r the bore, Ro the outer radius ((H − 1) / 2), H the tube's rows. Firmware
  *  lidRowsBuild. */
