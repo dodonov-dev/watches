@@ -495,11 +495,18 @@ static inline float sqrtExact(float x) {
 // further toward the composed band, x [1 - C_B (1 - a)]. kV: the endpoint coefficient's front exemption from the veil
 // (tilted-fizz point 7: every vertical bubble, veil opacity x (1 - k); k a while popping; fizzVeilK). See sim step 5.
 #define LID_BACK_W 0.5f   // px: the lid's back contour, thinner than the front rim's 1 px (sim LID_BACK_W)
+// The desk-view lid's liquid per tube (sim lidLaws / lidLawKey / lidQs): the law, what it was built for (lidTau, lidDelta,
+// contactAngle, liquidTransparency; the angles as their steps, lidKey; NaN before the first build) and per row the
+// chord share q = z_R / R. PSRAM, one per tube
+// (render_init): not in the Tube (internal RAM on the LCD), never file-static (the two tubes render at once).
+// pb: this frame's lidPb, rimW its back contact band's width px (lidRimW), gloss the light's colour (white through the
+// panel dimmer, sim lidGlossN), dens the lid's depth (sim lidDens): lidDraw and the foam veil (bandVeil) read them here (no capture)
+struct LidLawState { LidLaw law; float key[4]; float pb; float q[TUBE_HEIGHT_MAX]; float rimW; uint16_t gloss; float dens; };
 struct BandVeil {
   float sR, sL, bR, bL, veilA, pullR, pullL;   // surface fronts, band widths, FOAM_VEIL x stroke opacity, pulls
   float pR, pL, hw, bkR, bkL, rmR, rmL, ivR, ivL;   // the band's profiles in the bubble's columns, its overlap into the body, blick / rim weights, 1 / (width + hw)
   float popA, kV;
-  bool lidR; float lfR, lbR;                    // desk view: the time edge's band is the lid (lidRow's layers), its fill a x surfaceFill and back contour weight
+  const LidLawState *lidR; float lqR, lbR;     // desk view: the time edge's band is the lid (lidRow's layers; null: none), the row's chord share x the lid's depth, its back contour weight
 };
 struct DiscRow {
   float fx, dy, r, in2, out2, offX, offY, kc, core2Lo, core2Hi, wallT;
@@ -528,14 +535,19 @@ static float __attribute__((noinline)) bandVeil(int ix, const BandVeil &v, float
     if (a1 > a0) { const float q = (v.sL - (a0 + a1) / 2) / v.bL; fL = 1 - v.veilA * (a1 - a0) * (1 - q) * (1 - v.pullL * q); } }
   // blick and rim over the band's footprint [-hw, width] (t outward from the profile), and that footprint's coverage
   float keep = 1, cB = 0;
-  auto layers = [&](float t, float w, float bk, float rm, float iv, bool lid) __attribute__((always_inline)) {
+  auto layers = [&](float t, float w, float bk, float rm, float iv, const LidLawState *lid) __attribute__((always_inline)) {
     const float lo = fmx(t - 0.5f, -v.hw), hi = fmn(t + 0.5f, w), c = hi - lo;
     if (!(c > 0)) return;
     cB += c;
-    if (lid) {   // the lid as lidRow draws it: fill, blick, the front rim on the front line, the back contour on the back line
-      const float u = clampf(((lo + hi) * 0.5f + v.hw) * iv, 0, 1), us = u * u * (3 - 2 * u);
-      const float af = fmn(1, v.lfR * c * (1 - u) * (1 - v.pullR * us)), ab = fmn(1, bk * c * 4 * u * (1 - u));
-      const float arF = fmn(1, rm * fmx(0, fmn(hi, 0.5f) - fmx(lo, -0.5f))), arB = fmn(1, v.lbR * fmx(0, hi - fmx(lo, w - LID_BACK_W)));
+    if (lid) {   // the lid as lidRow draws it: the liquid's fill (its law at the law's own coordinate up), the light up to the
+      // back contact band (lidGloss), the front rim on the front line, the back contact band (rw at most w / 3). up: a
+      // division per veiled lid pixel (the side view's fill wedge above pays one too; veilRow is inlined into IRAM kernels)
+      const LidLawState &ls = *v.lidR;
+      const float u = clampf(((lo + hi) * 0.5f + v.hw) * iv, 0, 1), us = u * u * (3 - 2 * u), up = (lo + hi) / (2 * w);
+      const float rw = fmn(ls.rimW, w * (1.0f / 3));
+      const float af = fmn(1, ls.pb * fmn(1, w) * lidOpacity(ls.law, v.lqR, up) * c * (1 - v.pullR * us));
+      const float ab = fmn(1, bk * lidGloss(ls.law, up) * fmx(0, fmn(hi, w - rw) - lo));
+      const float arF = fmn(1, rm * fmx(0, fmn(hi, 0.5f) - fmx(lo, -0.5f))), arB = fmn(1, v.lbR * fmx(0, hi - fmx(lo, w - rw)));
       keep *= (1 - af) * (1 - ab) * (1 - arF) * (1 - arB);
     } else if (bk > 0 || rm > 0) {
       const float u = clampf(((lo + hi) * 0.5f + v.hw) * iv, 0, 1);
@@ -544,7 +556,7 @@ static float __attribute__((noinline)) bandVeil(int ix, const BandVeil &v, float
     }
   };
   if (v.bR > 0) layers(ix + 0.5f - v.pR, v.bR, v.bkR, v.rmR, v.ivR, v.lidR);
-  if (v.bL > 0) layers(v.pL - (ix + 0.5f), v.bL, v.bkL, v.rmL, v.ivL, false);
+  if (v.bL > 0) layers(v.pL - (ix + 0.5f), v.bL, v.bkL, v.rmL, v.ivL, nullptr);
   if (v.kV > 0) cov *= 1 - (1 - v.kV) * (1 - fR * fL * keep);   // the front exemption (tilted-fizz points 5, 7)
   else { cov *= fR; cov *= fL; cov *= keep; }
   if (v.popA < 1) cov *= 1 - fmn(1, cB) * (1 - v.popA);   // a vertical pop fades toward the composed band
@@ -1219,13 +1231,6 @@ static inline uint16_t throughLiquid(uint16_t bg, uint16_t mark, int T, int C, i
 // the hot kernels' offsets of the others unchanged.
 struct BandInfo { const float *xm[2], *w[2], *fill[2], *blick[2], *rim[2]; float pull[2], hw; bool mirror; int L; bool lid; float rimB;
                   const LidLaw *law; const float *lidQ; float lidPb; float lidRimW; float lidDens; };
-// The desk-view lid's liquid per tube (sim lidLaws / lidLawKey / lidQs): the law, what it was built for (lidTau, lidDelta,
-// contactAngle, liquidTransparency; the angles as their steps, lidKey; NaN before the first build) and per row the
-// chord share q = z_R / R. PSRAM, one per tube
-// (render_init): not in the Tube (internal RAM on the LCD), never file-static (the two tubes render at once).
-// pb: this frame's lidPb, rimW its back contact band's width px (lidRimW), gloss the light's colour (white through the
-// panel dimmer, sim lidGlossN), dens the lid's depth (sim lidDens): lidDraw reads them here (no capture)
-struct LidLawState { LidLaw law; float key[4]; float pb; float q[TUBE_HEIGHT_MAX]; float rimW; uint16_t gloss; float dens; };
 // Liquid body bounds per tube row (panel frame) plus, when drawn, the surface band past them.
 struct Edges { const float *lo, *hi; const BandInfo *band = nullptr; };
 struct Mark {
@@ -1680,7 +1685,7 @@ struct Tube {
   // The fizz's per-frame constants (planFizz, read per bubble row): surface band veil opacity, receding pulls,
   // fizzBlick, the mirrored liquid frame's x map; per row the veil bounds (DiscRow veilLo / veilHi).
   float fzVeilA = 0, fzPullR = 0, fzPullL = 0; int fzXsI = 0, fzL = 0; bool fzMir = false;
-  bool fzLid = false; float fzLidFill = 0, fzLidRimB = 0;   // desk view: the time edge's band is the lid (bandVeil), surfaceFill, the back contour's weight per a x min(1, w / 2)   // per row: FizzLook veilLo / veilHi
+  bool fzLid = false; float fzLidUnused = 0, fzLidRimB = 0;   // desk view: the time edge's band is the lid (bandVeil), (no longer read: kept, the Tube's layout and with it the IRAM kernels' code), the back contour's weight per a x min(1, w / 2)   // per row: FizzLook veilLo / veilHi
   float fzBandDx = 0, fzBandHw = 0;   // the band's profile in the bubbles' columns: fizzSurf + fzBandDx (xs - xsI); its overlap into the body (edgeSoft / 2)
   // Panel rows [rowLo, rowHi) the pixel helpers may touch (inStrip, hspan): the strip, or the band being drawn (step 9:
   // the marks run band by band, each stage clipped to the band's rows; on the tiled LCD the band is a tile slot).
@@ -5916,7 +5921,7 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
                        lightC,                  // sim blickC
                        mir};
     fzBandDx = xs - xsI; fzBandHw = softW * 0.5f;   // the band's footprint for the foam veil (bandVeil)
-    fzLid = lidT > 0; fzLidFill = fill; fzLidRimB = lidT > 0 ? lidRimB : 0.0f;
+    fzLid = lidT > 0; fzLidRimB = lidT > 0 ? lidRimB : 0.0f;
     planFizz(p, ff, st.light);
     FZ_ADD(fizzProf, FZ_CYC, fz0);
   }
@@ -6840,7 +6845,7 @@ inline void Tube::veilRow(BandVeil &v, int iy) const {
   v.veilA = fzVeilA; v.pullR = fzPullR; v.pullL = fzPullL;
   v.pR = v.sR + fzBandDx; v.pL = v.sL + fzBandDx; v.hw = fzBandHw;
   v.bkR = bandBlick[0][iy]; v.bkL = bandBlick[1][iy]; v.rmR = bandRim[0][iy]; v.rmL = bandRim[1][iy];
-  v.lidR = fzLid; v.lfR = fzLid ? bandFill[0][iy] * fzLidFill : 0; v.lbR = fzLid ? bandFill[0][iy] * fmn(1, v.bR / 2) * fzLidRimB : 0;
+  v.lidR = fzLid ? lidLaw : nullptr; v.lqR = fzLid ? lidLaw->q[iy] * lidLaw->dens : 0; v.lbR = fzLid ? bandFill[0][iy] * fmn(1, v.bR / 2) * fzLidRimB : 0;
   v.ivR = v.bR > 0 && (v.lidR || v.bkR > 0 || v.rmR > 0) ? 1 / (v.bR + v.hw) : 0;   // a division per veiled bubble row, not per pixel
   v.ivL = v.bL > 0 && (v.bkL > 0 || v.rmL > 0) ? 1 / (v.bL + v.hw) : 0;
 }

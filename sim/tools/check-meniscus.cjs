@@ -469,34 +469,48 @@ for (const e of [20, 30]) {
   const t1 = render(`lid-tau-b-${e}`, { ...lidBase, viewElevation: e }, { backTilt: 0.252 }); jobs.pop();
   assert.ok(delta(t0, t1) <= 17, `lid height must follow the stand without a jump (e ${e})`);
 }
-// rear marks under the lid (opaque liquid, contrast 0, black full-height ticks; no fill wash, rim or blick): hidden
-// like the body just past the front line, shown at the back line; rim and contour drawn over a black mark
-for (const e of [20, 30]) {
+// rear marks under the lid (opaque liquid, contrast 0, black full-height ticks; no rim or blick): hidden like the body
+// just past the front line, shown at the back line; rim and contour drawn over a black mark. surfaceFill 0 (the
+// liquid's own depth) and 0.5 (the lid's depth x 1 + LID_DENS strokeA surfaceFill = 3: near the back line, where the
+// path thins out, the wet share stays below 1 and the depth shows: a mark there is hidden more than at surfaceFill 0)
+const LID_DENS_T = 4;   // lidLaw.ts LID_DENS, restated: the check's own expectation of lidDens
+for (const fillT of [0, 0.5]) for (const e of [20, 30]) {
   // ticks 30 px wide from one wall (the hours ladder's pitch is ~45 px: no overlaps, each pixel a mark at most once)
-  const scene = { ...markScene, ...lidBase, viewElevation: e, surfaceFill: 0, surfaceRim: 0, surfaceBlick: 0, tickMinorWidthH: 30, tickMajorWidthH: 30, tickPosH: 0 };
-  const f = render(`lid-marks-${e}`, scene, { backTilt: 0.26 }), b = R.markBounds[0].band, xm = b.xm[0][30], w = b.w[0][30], hw = b.hw;
-  const g = render(`lid-marks-noticks-${e}`, { ...scene, ticksH: false }, { backTilt: 0.26 });
+  const scene = { ...markScene, ...lidBase, viewElevation: e, surfaceFill: fillT, surfaceRim: 0, surfaceBlick: 0, tickMinorWidthH: 30, tickMajorWidthH: 30, tickPosH: 0 };
+  const tag = `e ${e}, surfaceFill ${fillT}`, sfx = fillT ? `-fill${fillT}` : '';
+  const f = render(`lid-marks-${e}${sfx}`, scene, { backTilt: 0.26 }), b = R.markBounds[0].band, xm = b.xm[0][30], w = b.w[0][30], hw = b.hw;
+  const g = render(`lid-marks-noticks-${e}${sfx}`, { ...scene, ticksH: false }, { backTilt: 0.26 });
   // dry past the body: a band below visible opacity (strokeA < 1/255: no lid layers; surfaceBand 0 has no lid at all)
   const d = render('lid-marks-dry', { ...scene, surfaceBand: 0.002 }, { backTilt: 0.26 }); jobs.pop();
   const at = (fr, x) => fr[30 * 536 + x];
+  // the lid's depth, independently of the renderer: 1 + LID_DENS x stroke opacity x surfaceFill
+  const densT = 1 + LID_DENS_T * Math.min(1, 1.6 * { ...base, ...scene }.surfaceBand) * Math.max(0, Math.min(1, fillT));
+  assert.ok(Math.abs(b.lidDens - densT) < 1e-12, `the lid's depth (${tag}: ${b.lidDens} vs ${densT})`);
   // under the lid (full pixel past the body ramp) the mark shows the dry share of what it shows dry: 1 - wet, wet the
   // liquid over the rear wall there, the absorption along the refracted path at the lid's depth (lidLaw.ts lidWet on
-  // q x lidDens, 1 at surfaceFill 0: this liquid is opaque, so a mark is hidden from the front line until the path thins
-  // out near the back line); u = 0 at the body's ramp, 1 at the back line
-  let n = 0, shown = 0, hidden = 0;
-  assert.ok(b.law && b.lidQ, `the lid publishes its law (e ${e})`);
+  // q x densT: this liquid is opaque, so a mark is hidden from the front line until the path thins out near the back
+  // line); u = 0 at the body's ramp, 1 at the back line
+  let n = 0, shown = 0, hidden = 0, deep = 0;
+  assert.ok(b.law && b.lidQ, `the lid publishes its law (${tag})`);
   for (let x = Math.ceil(xm + hw); x + 1 <= xm + w; x++) {
     const dry = delta([at(d, x)], [at(g, x)]);
     if (dry < 150) continue;   // no mark there
     const u = (x + 0.5 - xm + hw) / (w + hw), seen = delta([at(f, x)], [at(g, x)]);
     // (the law's own coordinate: 0 at the front line itself; surfaceBand's share of it, lidPb)
-    const wet = Math.min(1, b.lidPb * Math.min(1, w) * lidWet(b.law, b.lidQ[30] * b.lidDens, (x + 0.5 - xm) / w));
-    assert.ok(Math.abs(seen - dry * (1 - wet)) <= 20, `mark under the lid seen through the liquid path (e ${e}, x ${x}: ${seen} vs ${dry} x ${(1 - wet).toFixed(3)})`);
-    if (u < 0.45) { assert.ok(seen <= 0.5 * dry, `an opaque liquid hides a mark under the lid's front part (e ${e}, x ${x}, u ${u.toFixed(2)}: ${seen} of ${dry})`); hidden++; }
-    if (u > 0.92) { assert.ok(seen >= 0.5 * dry, `the mark shows again where the liquid thins out at the back line (e ${e}, x ${x}, u ${u.toFixed(2)}: ${seen} of ${dry})`); shown++; }
+    const wet = Math.min(1, b.lidPb * Math.min(1, w) * lidWet(b.law, b.lidQ[30] * densT, (x + 0.5 - xm) / w));
+    assert.ok(Math.abs(seen - dry * (1 - wet)) <= 20, `mark under the lid seen through the liquid path (${tag}, x ${x}: ${seen} vs ${dry} x ${(1 - wet).toFixed(3)})`);
+    if (u < 0.45) { assert.ok(seen <= 0.5 * dry, `an opaque liquid hides a mark under the lid's front part (${tag}, x ${x}, u ${u.toFixed(2)}: ${seen} of ${dry})`); hidden++; }
+    if (u > 0.92 && fillT === 0) { assert.ok(seen >= 0.5 * dry, `the mark shows again where the liquid thins out at the back line (${tag}, x ${x}, u ${u.toFixed(2)}: ${seen} of ${dry})`); shown++; }
+    // where the depth matters: the wet share at the liquid's own depth differs from the lid's by more than the tolerance
+    const wet1 = Math.min(1, b.lidPb * Math.min(1, w) * lidWet(b.law, b.lidQ[30], (x + 0.5 - xm) / w));
+    if (dry * (wet - wet1) > 40) deep++;
     n++;
   }
-  assert.ok(n >= 4 && hidden + shown >= 1, `test scene must put a mark under the lid (e ${e}: ${n} px, ${hidden} in its front part, ${shown} at the back line)`);
+  // (surfaceFill 0.5: the dense lid's front part is near the mark's own black, so the test skips it as "no mark there")
+  assert.ok(n >= 4 && (fillT > 0 || hidden + shown >= 1), `test scene must put a mark under the lid (${tag}: ${n} px, ${hidden} in its front part, ${shown} at the back line)`);
+  if (fillT > 0) console.log(`Desk-view lid marks (${tag}): lidDens ${b.lidDens}, ${n} mark px under the lid, ${deep} where the depth moves the mark by > 40/255`);
+  if (fillT > 0) assert.ok(deep >= 1, `test scene must show the lid's depth (${tag}: ${deep} px where it moves the mark by more than twice the tolerance)`);
+  if (fillT > 0) continue;
   const r = render(`lid-marks-rim-${e}`, { ...scene, surfaceRim: 1 }, { backTilt: 0.26 }), rn = render(`lid-marks-rim-noticks-${e}`, { ...scene, surfaceRim: 1, ticksH: false }, { backTilt: 0.26 });
   const fl = Math.floor(xm);   // the pixel the front line crosses
   assert.ok(delta([at(r, fl)], [at(rn, fl)]) < delta([at(rn, fl)], [black]), `front rim kept over a black mark (e ${e})`);

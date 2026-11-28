@@ -102,3 +102,39 @@ Concept (Fable; picture lid-dense-slope.png, the sim on the board look: surfaceF
   (Stylised: it treats the tube as open to the room's light from above; strictly, mirror rays off a shallow dish meet
   the tube's own back wall.)
 - The back contact band stays (0.35 of the meniscus rise).
+
+## The lid through the thick glass; foam through the surface (2026-11-28; maths: astra-model2.md)
+The user, on a transparent preset: the surface is too narrow against the liquid column and does not follow the wall
+wetting; "it might be a little narrower and definitely foggier, but it should then warp near the walls to almost reach
+the front liquid"; and foam should sit slightly more on the surface, by the view elevation.
+
+### Geometry (Astra's closed forms, checked against 10,000 3D Snell traces)
+The tube is thick walled (outer radius Ro = (H - 1) / 2, bore r = Ro - glassWall) and every sight line bends at the outer
+surface. For a row at apparent lateral offset b, with p = sin delta, C = cos delta, G = sqrt(n_g^2 - p^2), n_g = 1.5:
+  q = C b / G, u = b / Ro, v = q / Ro, c_o = sqrt(1 - u^2), c_g = sqrt(1 - v^2),
+  s_a = u c_g - v c_o, c_a = c_o c_g + u v, h_g = sqrt(r^2 - q^2), l_g = (Ro^2 - r^2) / (Ro c_g + h_g),
+  Y_F = q c_a + h_g s_a, Z_F = h_g c_a - q s_a            (the bore-wall point the ray meets),
+  A_g = -Ro c_o tan delta + (p / G) l_g,
+  s_F = -Z_F tan tau + A_g                                 (the front contact line, relative to the ring),
+and for |b| <= r (the dry bore's own view), h_a = sqrt(r^2 - b^2),
+  V = (-h_a Z_F - b Y_F) / r^2, Z_B = Z_F + 2 h_a V,
+  s_B = -Z_B tan tau + A_g + 2 h_a tan delta               (the back contact line).
+Valid for |b| <= b_glass = min(Ro, r G / C); beyond it the row takes the value at b_glass.
+Stand pose (e 22, tau 13, r 16.5, Ro 25), px from the ring: b / r 0: s_F -6.88, s_B +5.97; 0.5: -6.24, +4.87;
+1.0: -4.00 = -4.00 (the two lines meet 4 px under the ring's height: the lid's tips droop to the front liquid);
+1.2: s_F -2.33; 1.337 (water's own edge): -0.64. So: the lid is the dry bore's width, its far edge comes down to its
+near edge at the walls, and the liquid's top edge carries on outward and up to the ring's height at the column's edge.
+A thin wall (glassWall 0) gives today's ellipse back.
+What is drawn: per row front = ring + k s_F, back = ring + k s_B (|b| <= r; else no lid: the body ends at the front
+line), k = lidT / T_geo(key) (the presentation's fade / gain, about the ring), the ring placed so the back line's apex
+stays on the time edge; lidEnd and the home-profile budget as before. The rows' tables are built with the law, for its
+pose key. The law's chord share of a row is (Z_F - Z_B) / 2r.
+
+### Foam
+Through the flat surface a bubble hanging under it (depth d = r_b) images as an ellipse: centre D r_b under the level
+line at its depth, axial semi-axis a r_b, with e = tau + delta, Q = sqrt(n_l^2 - cos^2 e), K = sin e / cos delta,
+rho = K cos e / Q, T_geo = tan tau + tan delta, D = sin tau T_geo + rho, a = n_l sin e / (cos delta Q)
+(stand: D 0.456, a 0.529; unrefracted: 1.03 and 1). The disc stays round; it is centred halfway between the image's
+centre and the place that keeps its top on the image's top: pf = (1 + a) / 2 - D (stand +0.31 r_b, was -0.014), in
+fizzLidOf. Taste, not the full optics: a bubble against the front glass is really seen through the wall (the surface
+route opens for it only from e ~34 deg at tau 13) and would not rise; one pf for all foam keeps the stepper's rule.

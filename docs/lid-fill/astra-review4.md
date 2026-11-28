@@ -1,0 +1,7 @@
+Critical: none. High: none.
+
+- **Medium — [render.ts:3012](/home/aadod/_PROJECTS/watches/sim/src/render.ts:3012), [render.cpp:537](/home/aadod/_PROJECTS/watches/firmware/src/render.cpp:537): the retained foam veil visibly applies nonexistent layers.** Repro: elevation 24°, tilt 13°, contactAngle 85°, transparency 1, surfaceBand 1, rim/blick 0; an 8 px centre-row bubble with 0.18 s until popping. Changing surfaceFill 0→1 leaves the lid background byte-identical but changes bubble pixels by **33/255** through the removed linear floor. Likewise, surfaceBlick still veils the bubble although `gl=0`. **Smallest fix:** make the veil’s lid branch use the drawn density-based absorption, `lidGloss`, and capped back-band coverage.
+
+- **Medium — [check-meniscus.cjs:476](/home/aadod/_PROJECTS/watches/sim/tools/check-meniscus.cjs:476): the marks assertion does not test density.** Both scenes force `surfaceFill=0`, hence `lidDens=1`. Removing density from the marks’ wet-share calculation leaves this assertion unchanged; multiplying its expected value by `b.lidDens` adds no coverage. **Smallest fix:** add a nonzero-fill scene, independently assert the expected density, and sample marks where wet share remains unsaturated so omitting density fails.
+
+All four supplied checks passed. Additional law checks through `q×dens=5` passed; 180 lid-off frames were byte-identical to d41f12f. Repository untouched.

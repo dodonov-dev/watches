@@ -2994,7 +2994,8 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
     // composed band, x [1 - C_B (1 - a)]. kV: the endpoint coefficient's front exemption from the veil (vertical, every
     // bubble: veil opacity x (1 - k), k a while popping; fizzVeilK).
     const bandDx = xs - xsI, bandHw = softW / 2;   // the band's profile in the bubbles' columns: surf + bandDx
-    const lidV = lidT > 0, lidFillV = Math.max(0, Math.min(1, p.surfaceFill));   // the time edge's band is the lid (its layers veil)
+    const lidV = lidT > 0;   // the time edge's band is the lid (its layers veil, as lid() draws them: its law, depth, share, band width)
+    const lawV = lidLaws[idx], lidQV = lidQs[idx], lidPbV = Math.min(1, strokeA / LID_BAND_FULL), lidRimV = lidV ? lidRimW(lawV, lidR) : LID_BACK_W;
     const bandVeil = (ix: number, iy: number, cov: number, popA: number, kV: number): number => {
       const sR = surf[iy], sL = surfL[iy], bR = strokeR[iy], bL = strokeL[iy];   // stroke widths: 0 where no band is drawn
       let fR = 1, fL = 1;   // the fill's wedge, per edge
@@ -3007,11 +3008,14 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         const lo = Math.max(t - 0.5, -bandHw), hi = Math.min(t + 0.5, w), c = hi - lo;
         if (!(c > 0)) return;
         cB += c;
-        if (lidA >= 0) {   // the lid as lid() draws it: fill, blick, front rim on the front line, back contour on the back line
-          const u = Math.max(0, Math.min(1, ((lo + hi) / 2 + bandHw) * (1 / (w + bandHw)))), us = u * u * (3 - 2 * u);
-          const af = Math.min(1, lidA * lidFillV * c * (1 - u) * (1 - pullR * us)), ab = Math.min(1, bk * c * 4 * u * (1 - u));
+        if (lidA >= 0) {   // the lid as lid() draws it: the liquid's fill (its law at the law's own coordinate up, at the lid's
+          // depth), the light up to the back contact band (lidGloss), the front rim on the front line, the back contact band
+          const u = Math.max(0, Math.min(1, ((lo + hi) / 2 + bandHw) * (1 / (w + bandHw)))), us = u * u * (3 - 2 * u), up = (lo + hi) / (2 * w);
+          const rw = Math.min(lidRimV, w / 3);   // (at most a third of the lid's height on this row, as lid())
+          const af = Math.min(1, lidPbV * Math.min(1, w) * lidOpacity(lawV, lidQV[iy] * lidDens, up) * c * (1 - pullR * us));
+          const ab = Math.min(1, bk * lidGloss(lawV, up) * Math.max(0, Math.min(hi, w - rw) - lo));
           const arF = Math.min(1, rm * Math.max(0, Math.min(hi, 0.5) - Math.max(lo, -0.5)));
-          const arB = Math.min(1, lidA * Math.min(1, w / 2) * lidRimB * Math.max(0, hi - Math.max(lo, w - LID_BACK_W)));
+          const arB = Math.min(1, lidA * Math.min(1, w / 2) * lidRimB * Math.max(0, hi - Math.max(lo, w - rw)));
           keep *= (1 - af) * (1 - ab) * (1 - arF) * (1 - arB);
         } else if (bk > 0 || rm > 0) {
           const u = Math.max(0, Math.min(1, ((lo + hi) / 2 + bandHw) * (1 / (w + bandHw))));

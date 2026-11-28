@@ -1270,4 +1270,11 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
   version or rename ours.
 - Lid 2026-11-28: LID_GL_INV is 2.771412 (1 / (sin 30 - sin 8 deg)); the brief's 2.7714329 was a typo. bandMark grew by
   60 B of flash (one more division, the law's coordinate); two rearrangements to avoid it moved IRAM kernels instead.
+- render.cpp's codegen is order-sensitive at the object level: one unused 3-line function near the top changes 21
+  function sizes (IRAM kernels by +-1..16 B); the same function at the end changes none. "IRAM byte-identical" is not a
+  usable acceptance test for an edit; callee sets and section totals are. Tube::fzLidUnused is a dead member kept
+  because removing it shifted the Tube's layout (IRAM +60 B, stepFizzTubeK +68 B).
+- A non-popping foam bubble under the lid differs sim vs firmware by 1-5 disc-edge px beyond 12/255 in a throwaway
+  harness (the same on dd0e5bf; none with the lid off): probably the masked bubble's 1/4-px position against the bright
+  tube back; not chased.
 
