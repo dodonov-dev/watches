@@ -480,9 +480,9 @@ for (const e of [20, 30]) {
   const d = render('lid-marks-dry', { ...scene, surfaceBand: 0.002 }, { backTilt: 0.26 }); jobs.pop();
   const at = (fr, x) => fr[30 * 536 + x];
   // under the lid (full pixel past the body ramp) the mark shows the dry share of what it shows dry: 1 - wet, wet the
-  // liquid over the rear wall there, the larger of the stroke's a (1 - u) and the absorption along the refracted path
-  // (lidLaw.ts lidWet: this liquid is opaque, so a mark is hidden from the front line until the path thins out near the
-  // back line); u = 0 at the body's ramp, 1 at the back line
+  // liquid over the rear wall there, the absorption along the refracted path at the lid's depth (lidLaw.ts lidWet on
+  // q x lidDens, 1 at surfaceFill 0: this liquid is opaque, so a mark is hidden from the front line until the path thins
+  // out near the back line); u = 0 at the body's ramp, 1 at the back line
   let n = 0, shown = 0, hidden = 0;
   assert.ok(b.law && b.lidQ, `the lid publishes its law (e ${e})`);
   for (let x = Math.ceil(xm + hw); x + 1 <= xm + w; x++) {
@@ -490,7 +490,7 @@ for (const e of [20, 30]) {
     if (dry < 150) continue;   // no mark there
     const u = (x + 0.5 - xm + hw) / (w + hw), seen = delta([at(f, x)], [at(g, x)]);
     // (the law's own coordinate: 0 at the front line itself; surfaceBand's share of it, lidPb)
-    const wet = Math.min(1, Math.max(b.fill[0][30] * (1 - u), b.lidPb * Math.min(1, w) * lidWet(b.law, b.lidQ[30], (x + 0.5 - xm) / w)));
+    const wet = Math.min(1, b.lidPb * Math.min(1, w) * lidWet(b.law, b.lidQ[30] * b.lidDens, (x + 0.5 - xm) / w));
     assert.ok(Math.abs(seen - dry * (1 - wet)) <= 20, `mark under the lid seen through the liquid path (e ${e}, x ${x}: ${seen} vs ${dry} x ${(1 - wet).toFixed(3)})`);
     if (u < 0.45) { assert.ok(seen <= 0.5 * dry, `an opaque liquid hides a mark under the lid's front part (e ${e}, x ${x}, u ${u.toFixed(2)}: ${seen} of ${dry})`); hidden++; }
     if (u > 0.92) { assert.ok(seen >= 0.5 * dry, `the mark shows again where the liquid thins out at the back line (e ${e}, x ${x}, u ${u.toFixed(2)}: ${seen} of ${dry})`); shown++; }

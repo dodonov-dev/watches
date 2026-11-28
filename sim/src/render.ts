@@ -8,7 +8,7 @@ import {
 } from '@spec/layout';
 import type { Params } from './params';
 import { FIZZ_LIGHTS, FIZZ_RING_KEEP, fizzLightFrame, fizzLit, fizzTone, newFizzLit } from './fizzLight';
-import { type LidLaw, LID_BAND_FULL, lidKey, lidLawBuild, lidOpacity, lidRimW, lidWet, newLidLaw } from './lidLaw';
+import { type LidLaw, LID_BAND_FULL, LID_DENS, lidGloss, lidKey, lidLawBuild, lidOpacity, lidRimW, lidWet, newLidLaw } from './lidLaw';
 import { BACK_TILT_MAX_DEG, boreR, columnLen, contactLeads, filmEta, filmFullPxS, mirrored, FILM_ETA_MAX, TRACE_FULL, type TubeState, type Pose } from './physics';
 
 export const fb = new Uint16Array(PANEL_W * PANEL_H);
@@ -624,17 +624,18 @@ function markFn(y0: number, edges: Edges, p: Params, onTop: boolean, contrast: n
             const u = Math.max(0, Math.min(1, ((lo + hi) / 2 + hw) / (wEff + hw))), us = u * u * (3 - 2 * u);
             let ab = Math.min(1, band.blick[side][ry] * coverage * 4 * u * (1 - u));
             if (band.lid && side === 0) {
-              // the lid's light is a crescent just in front of its back contact band (lid()), not the band's mid-dish patch
-              const rw = Math.min(band.lidRimW, wEff / 3);   // (at most a third of the lid's height there, as lid())
-              ab = Math.min(1, band.blick[0][ry] * Math.max(0, Math.min(hi, wEff - rw) - Math.max(lo, wEff - 2 * rw)));
+              // the lid's light runs up to its back contact band, weighted by the dish's slope toward the viewer (lid(),
+              // lidGloss at the law's own coordinate), not the band's mid-dish patch
+              const rw = Math.min(band.lidRimW, wEff / 3), upM = (lo + hi) / (2 * wEff);   // (rw at most a third of the lid's height there, as lid())
+              ab = Math.min(1, band.blick[0][ry] * lidGloss(band.law!, upM) * Math.max(0, Math.min(hi, wEff - rw) - lo));
               // the lid (drawTube lid()): the front rim on the front line, the back contour, and past the body the rear
               // wall seen through the liquid under the lid, its path thinning from the front line to 0 at the back line
               const arF = Math.min(1, band.rim[0][ry] * Math.max(0, Math.min(hi, 0.5) - Math.max(lo, -0.5)));
               const arB = Math.min(1, band.fill[0][ry] * Math.min(1, wEff / 2) * band.rimB * Math.max(0, hi - Math.max(lo, wEff - rw)));
               through = (1 - ab) * (1 - arF) * (1 - arB);
-              // the liquid over the rear wall there: at least the lid's own absorption path (lidWet), whatever surfaceBand
-              // (the law's own coordinate: 0 at the front line itself, not hw inside it)
-              if (!inside) { wet = Math.min(1, Math.max(band.fill[0][ry] * (1 - u), band.law ? band.lidPb * Math.min(1, wEff) * lidWet(band.law, band.lidQ![ry], (lo + hi) / (2 * wEff)) : 0) * coverage * (1 - band.pull[0] * us)); under = true; }
+              // the liquid over the rear wall there: the lid's absorption path (lidWet) at the lid's depth (lidDens), surfaceBand's
+              // share of it (the law's own coordinate: 0 at the front line itself, not hw inside it)
+              if (!inside) { wet = Math.min(1, (band.law ? band.lidPb * Math.min(1, wEff) * lidWet(band.law, band.lidQ![ry] * band.lidDens, upM) : 0) * coverage * (1 - band.pull[0] * us)); under = true; }
             } else {
               const ar = Math.min(1, band.rim[side][ry] * Math.max(0, hi - Math.max(lo, Math.max(0, wEff - 1))));
               through = (1 - ab) * (1 - ar);
@@ -868,8 +869,10 @@ export interface BandInfo {
   /** The lid's liquid (lidLaw.ts): its law, per row the chord share q = z_R / R (null without a lid) and surfaceBand's
    *  share of it (lidPb). */
   law: LidLaw | null; lidQ: Float32Array | null; lidPb: number;
-  /** The lid's back contact band's width px (lidRimW); the light's crescent, as wide, sits just in front of it. */
+  /** The lid's back contact band's width px (lidRimW); the light runs up to it (lidGloss). */
   lidRimW: number;
+  /** The lid's optical depth factor 1 + LID_DENS x strokeA x surfaceFill (1 without a lid). */
+  lidDens: number;
 }
 /** Liquid body bounds per tube row (panel frame) plus, when drawn, the surface band past them. */
 export interface Edges { lo: Float32Array; hi: Float32Array; band?: BandInfo; }
@@ -2750,7 +2753,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
   const bandFill: [Float32Array, Float32Array] = [new Float32Array(H), new Float32Array(H)];
   const bandBlick: [Float32Array, Float32Array] = [new Float32Array(H), new Float32Array(H)];
   const bandRim: [Float32Array, Float32Array] = [new Float32Array(H), new Float32Array(H)];
-  let strokeA = 0, pullR = 0, pullL = 0, veilA = 0, lidRimB = 0;   // the stroke's opacity; receding pull per edge; foam veil opacity; the lid's back contour weight
+  let strokeA = 0, pullR = 0, pullL = 0, veilA = 0, lidRimB = 0, lidDens = 1;   // the stroke's opacity; receding pull per edge; foam veil opacity; the lid's back contour weight; its depth
   if (hasLiquid && p.surfaceBand > 0) {
     const hw = softW / 2, transK = Math.max(0, Math.min(1, p.liquidTransparency));
     // Opaque from surfaceBand ~0.6 whatever the light (the edge lit by the opposite tilt gets a
@@ -2858,7 +2861,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
     // back contour's weight from BandInfo (markFn).
     lidRimB = p.surfaceRim * (1 - pullR);
     // The liquid under the lid (lidLaw.ts; docs/lid-fill/model.md): its opacity by the absorption along the refracted
-    // path to the back wall, whatever surfaceBand / surfaceFill say (they add the shaded fill on top, as before).
+    // path to the back wall, deepened by surfaceFill (lidDens) and surfaceBand's share of it (lidPb).
     const lidLaw = lidLaws[idx], lidQ = lidQs[idx];
     if (lidT > 0) {
       // built for the pose's step (lidKey: held against the IMU's noise), the contact angle and the transparency
@@ -2871,10 +2874,13 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
       for (let ry = 0; ry < H; ry++) { const dy = F(ry - lidYc), z2 = F(F(lidR * lidR) - F(dy * dy)); lidQ[ry] = z2 > 0 ? F(F(Math.sqrt(z2)) * invR) : 0; }
     }
     const lidPb = Math.min(1, strokeA / LID_BAND_FULL);   // surfaceBand's share of the absorption (1 from 0.1 on)
-    // The back contact band (the meniscus on the back wall, wider the more the liquid wets: lidRimW) and, just in front of
-    // it, the key light mirrored in the meniscus: a crescent of the same width on the blick's rows, the light's own
-    // colour (white through the panel dimmer, as the fizz's pinpoint), surfaceBlick its strength. The side view's blick
-    // (a patch mid-dish at liquidHi's luma) is not drawn on the lid.
+    // surfaceFill is the lid's body: the liquid's optical depth under it x lidDens (0: the liquid's own; 1: opaque to the rim)
+    if (lidT > 0) lidDens = 1 + LID_DENS * strokeA * fill;
+    // The back contact band (the meniscus on the back wall, wider the more the liquid wets: lidRimW) and in front of it
+    // the key light mirrored in the dish: weighted by how far the surface tilts toward the viewer (lidGloss: by the
+    // contact angle, none on a flat one), on the blick's rows, the light's own colour (white through the panel dimmer, as
+    // the fizz's pinpoint), surfaceBlick its strength. The side view's blick (a patch mid-dish at liquidHi's luma) is
+    // not drawn on the lid.
     const lidRimPx = lidT > 0 ? lidRimW(lidLaw, lidR) : LID_BACK_W, lidGlossN = q(scale([255, 255, 255], p.brightness));
     const lid = (ry: number, xm: number, w: number, lk: number, xlo: number, xhi: number): number => {
       if (!(w > 0)) return 0;
@@ -2890,8 +2896,8 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
       const rimC = shadeRow(blend565(hiC, blend565(pal.rows[ry], darkC, 0.75), backK), ry);
       const rimBK = lidRimB * Math.min(1, w / 2), rimBC = shadeRow(blend565(pal.rows[ry], darkC, 0.75), ry);
       bandFill[0][ry] = a; bandBlick[0][ry] = a * blickK; bandRim[0][ry] = a * rimK;
-      // (band and crescent each at most a third of the lid's height on this row: the lid pinches to nothing at the walls)
-      const rimPx = Math.min(lidRimPx, w / 3), bLo = w - rimPx, gLo = bLo - rimPx, liq = bRows[ry], blickC = shadeRow(lidGlossN, ry);
+      // (the band at most a third of the lid's height on this row: the lid pinches to nothing at the walls)
+      const rimPx = Math.min(lidRimPx, w / 3), bLo = w - rimPx, liq = bRows[ry], blickC = shadeRow(lidGlossN, ry), qD = lidQ[ry] * lidDens;
       for (let x = Math.max(xlo, Math.floor(xm - hw)), xb = Math.min(xhi, Math.ceil(xm + w)); x < xb; x++) {
         const t = x + 0.5 - xm;
         const lo = Math.max(t - 0.5, -hw), hi = Math.min(t + 0.5, w);
@@ -2901,8 +2907,9 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         const us = u * u * (3 - 2 * u);
         const c = blend565T(inner, outer, opacityT(us));
         // the law's own coordinate: 0 at the front line itself (u starts hw inside it, the stroke's overlap into the body)
-        const af = Math.max(a * fill * (1 - u), lidPb * Math.min(1, w) * lidOpacity(lidLaw, lidQ[ry], (lo + hi) * invW2)) * coverage * (1 - pull * us);
-        const ab = a * blickK * Math.max(0, Math.min(hi, bLo) - Math.max(lo, gLo));
+        const up = (lo + hi) * invW2;
+        const af = lidPb * Math.min(1, w) * lidOpacity(lidLaw, qD, up) * coverage * (1 - pull * us);
+        const ab = a * blickK * lidGloss(lidLaw, up) * Math.max(0, Math.min(hi, bLo) - lo);
         const arF = a * rimK * Math.max(0, Math.min(hi, 0.5) - Math.max(lo, -0.5));
         const arB = a * rimBK * Math.max(0, hi - Math.max(lo, bLo));
         nL = 0; A = 0; P[0] = P[1] = P[2] = 0;
@@ -2929,7 +2936,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
   const bounds: Edges = markBounds[idx] = { lo: new Float32Array(H), hi: new Float32Array(H) };
   if (hasLiquid && p.surfaceBand > 0)
     bounds.band = { xm: [edges, edgesL], w: [strokeR, strokeL], fill: bandFill, blick: bandBlick, rim: bandRim, pull: [pullR, pullL], hw: softW / 2, mirror: mir, L,
-      lid: lidT > 0, rimB: lidT > 0 ? lidRimB : 0, law: lidT > 0 ? lidLaws[idx] : null, lidQ: lidT > 0 ? lidQs[idx] : null, lidPb: Math.min(1, strokeA / LID_BAND_FULL), lidRimW: lidT > 0 ? lidRimW(lidLaws[idx], lidR) : LID_BACK_W };
+      lid: lidT > 0, rimB: lidT > 0 ? lidRimB : 0, law: lidT > 0 ? lidLaws[idx] : null, lidQ: lidT > 0 ? lidQs[idx] : null, lidPb: Math.min(1, strokeA / LID_BAND_FULL), lidRimW: lidT > 0 ? lidRimW(lidLaws[idx], lidR) : LID_BACK_W, lidDens };
   fizzStrokeR[idx] = strokeR; fizzStrokeL[idx] = strokeL;   // with fizzSurf / fizzSurfL: the vertical step's endpoint rule
   for (let ry = 0; ry < H; ry++) {
     const lo = edgesL[ry], hi = edges[ry];

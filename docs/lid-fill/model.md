@@ -84,3 +84,21 @@ Picture: lid-rim-gloss.png (before | band, surfaceBlick 0 | surfaceBlick 0.6 | c
 check_lid_law.py (tables bit for bit on the sim's trig, lidOpacity / lidWet, lidKey, the board pose's numbers);
 test_compare_device.py on the lid look and the board's ink looks (sim vs native pixels); check_meniscus.py (560 lid /
 meniscus scenes, sim vs native, and rear marks under the lid against the law); lid off: check_render_frames byte-identical.
+
+## Dense lid, light by the meniscus slope (2026-11-28, the user's board photo: "pretty good, but too light in the back,
+## and it does not respect wall wetting / contact angle, so losing some of the 3d-ish-ness")
+Concept (Fable; picture lid-dense-slope.png, the sim on the board look: surfaceFill 0 = before | 0.4, contactAngle 64 | 45 | 85):
+- The pale back is the physical thin wedge of a liquid that lets 1.5-7 % through a bore diameter. The user reads the
+  liquid as ink: its transparency is there for the ghost of the rear marks in the body, not as its real density. So
+  surfaceFill becomes the surface's body: the lid's optical depth is x (1 + LID_DENS strokeA surfaceFill), LID_DENS 4
+  (fill 0: the liquid's own absorption, as before; 0.4: dark with a slightly lighter back; 1: opaque to the rim). It
+  replaces the old linear floor a fill (1 - u), which a clear liquid's lid comes out close to (t 0.8, fill 0.7: 0.86 /
+  0.38 / 0.19 at u 0 / .5 / .75 against 0.7 / 0.35 / 0.18). Rear marks under the lid take the same depth.
+- The light on the lid follows the dish: its weight at a lid position is how far the surface there tilts toward the
+  viewer, gl = clamp((sin phi - sin 8 deg) / (sin 30 deg - sin 8 deg), 0, 1), sin phi = -z cos theta on the cap (z the
+  dish point, bore radius 1). A flat surface (theta >= 82 deg) has none, theta 64 a sweep over the back quarter rising
+  to 0.83 at the rim, theta 45 a broad full one: the contact angle is what shapes it. It replaces the fixed crescent
+  band; still on the blick's rows, white through the panel dimmer, surfaceBlick its strength, under the back band.
+  (Stylised: it treats the tube as open to the room's light from above; strictly, mirror rays off a shallow dish meet
+  the tube's own back wall.)
+- The back contact band stays (0.35 of the meniscus rise).

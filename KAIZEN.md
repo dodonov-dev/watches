@@ -1265,4 +1265,9 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - Lid: refraction of rear marks under it is not drawn (a mark on the back wall is seen ~0.6x compressed along the tube
   through the surface, kinked at the back contact line); the foam veil's lid branch still uses the old 0.5 px contour and
   the mid-dish blick.
+- A clean firmware build (fresh .pio/libdeps) pulls NimBLE-Arduino 2.6.0 (platformio.ini `^2.2.3`), which defines
+  `bleInUse` as src/ble.cpp does: the link fails. The working tree builds only because its libdeps hold 2.5.2. Pin the
+  version or rename ours.
+- Lid 2026-11-28: LID_GL_INV is 2.771412 (1 / (sin 30 - sin 8 deg)); the brief's 2.7714329 was a typo. bandMark grew by
+  60 B of flash (one more division, the law's coordinate); two rearrangements to avoid it moved IRAM kernels instead.
 

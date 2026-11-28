@@ -31,23 +31,31 @@
 #define LID_BAND_FULL ((float)0.16)
 
 // lam[i]: the liquid path / 2R under lid position u = i / LID_N on the centre row; keep[i]: 1 - the share the surface
-// mirrors of the dry tube back; k8: -8 ln t; inv1t: 1 / (1 - t), 0 for t ~ 1; hm: the meniscus rise at the wall / R
-// (sim LidLaw).
-struct LidLaw { float lam[LID_N + 1], keep[LID_N + 1]; float k8, inv1t; float hm; };
+// mirrors of the dry tube back; k8: -8 ln t; inv1t: 1 / (1 - t), 0 for t ~ 1; hm: the meniscus rise at the wall / R;
+// gl[i]: the light's weight (lidGloss) (sim LidLaw). gl last: the others' offsets unchanged.
+struct LidLaw { float lam[LID_N + 1], keep[LID_N + 1]; float k8, inv1t; float hm; float gl[LID_N + 1]; };
+// The lid's body: surfaceFill multiplies the liquid's optical depth under the lid by 1 + LID_DENS x stroke opacity x
+// surfaceFill (sim LID_DENS).
+#define LID_DENS 4.0f
+// The light on the lid (surfaceBlick): gl[i] = clamp((sin phi - sin 8 deg) / (sin 30 deg - sin 8 deg), 0, 1), sin phi =
+// -z cos theta on the cap: how far the dish tilts toward the viewer (sim LID_GL_S0 / LID_GL_INV, double literals: as
+// Math.fround'd).
+#define LID_GL_S0 ((float)0.1391731)
+#define LID_GL_INV ((float)2.771412)
 // The back contact band (the meniscus climbing the back wall, seen from above): LID_RIM_K of the meniscus rise hm R px,
-// LID_RIM_MIN .. LID_RIM_MAX; the key light's crescent (surfaceBlick) is as wide, just in front of it (sim lidRimW).
+// LID_RIM_MIN .. LID_RIM_MAX; the key light on the lid (surfaceBlick, lidGloss) runs up to it (sim lidRimW).
 #define LID_RIM_K 0.35f
 #define LID_RIM_MIN 0.5f
 #define LID_RIM_MAX 3.0f
 static inline float lidRimW(const LidLaw &o, float R) { return fizzMx(LID_RIM_MIN, fizzMn(LID_RIM_MAX, (o.hm * R) * LID_RIM_K)); }
 
-// The sample loop from the pose's trig (tanT = tan tau, tanD = tan delta, sd / cd = sin / cos delta) and the cap's radius
-// A = 1 / cos theta (bore radius 1). The sim's double literals as float tests that answer the same for every float:
+// The sample loop from the pose's trig (tanT = tan tau, tanD = tan delta, sd / cd = sin / cos delta) and cth = cos theta
+// (the cap's radius A = 1 / cth, bore radius 1). The sim's double literals as float tests that answer the same for every float:
 // (float)1e-3 is the first float above 1e-3, so x < -1e-3 (double) is x <= -1e-3f; (float)1e-6 is the last float below
 // 1e-6, so max(1e-6, x) and fizzMx(1e-6f, x) differ only below 1e-6f, where both roots round to the same float (1e-3f;
 // A^2 - z^2 >= A^2 - 1 > 0.13 here anyway).
-static inline void lidLawSamples(LidLaw &o, float tanT, float tanD, float sd, float cd, float A) {
-  const float T = tanT + tanD;
+static inline void lidLawSamples(LidLaw &o, float tanT, float tanD, float sd, float cd, float cth) {
+  const float T = tanT + tanD, A = 1 / cth;
   const float A2 = A * A, hm = A - LID_SQRT(A2 - 1);
   o.hm = hm;
   const float xF = hm - T, W = 2 * T;           // the front line's screen x, the lid's height
@@ -63,6 +71,7 @@ static inline void lidLawSamples(LidLaw &o, float tanT, float tanD, float sd, fl
     if (disc >= 0) { const float zz = (bT - LID_SQRT(disc)) / a; z = fizzMx(-1, fizzMn(1, zz)); }
     if (z > zPrev) z = zPrev;                   // monotone toward the back
     zPrev = z;
+    o.gl[i] = fizzMx(0, fizzMn(1, ((-z) * cth - LID_GL_S0) * LID_GL_INV));   // the light's weight (lidGloss)
     const float s = LID_SQRT(fizzMx(1e-6f, A2 - z * z));
     const float x = (A - s) - z * tanT;         // the surface point (tube frame)
     const float fp = z / s - tanT, nn = 1 / LID_SQRT(1 + fp * fp), nx = nn, nz = -fp * nn;
@@ -102,8 +111,7 @@ static void __attribute__((noinline, optimize("fp-contract=off"))) lidLawBuild(L
   const float t = fizzMx(0.01f, fizzMn(1, transparency));
   o.k8 = -8 * logf(t); o.inv1t = t < 0.999f ? 1 / (1 - t) : 0;
   const float th = fizzMx(20, fizzMn(89, thetaDeg)) * (float)(M_PI / 180);   // concave dishes; 90 = flat
-  const float A = 1 / cosf(th);
-  lidLawSamples(o, tanf(tau), tanf(delta), sinf(delta), cosf(delta), A);
+  lidLawSamples(o, tanf(tau), tanf(delta), sinf(delta), cosf(delta), cosf(th));
 }
 // floor without the libm call (render.cpp ffloor): |x| >= 2^23 is already integral (or inf / NaN)
 static inline float lidFloor(float x) {
@@ -134,6 +142,8 @@ static inline float lidOpacity(const LidLaw &o, float q, float u) {
   const float keep = o.keep[i] + (o.keep[i + 1] - o.keep[i]) * f, lam = o.lam[i] + (o.lam[i + 1] - o.lam[i]) * f;
   return keep * (1 - fizzAtt(o.k8 * q, lam));
 }
+// The light's weight on the lid at u: the dish's slope toward the viewer (sim lidGloss).
+static inline float lidGloss(const LidLaw &o, float u) { return lidAt(o.gl, u); }
 // The share of "seen through the whole liquid" a rear mark takes under the lid at u: (1 - t^lam) / (1 - t), the path
 // itself for a clear liquid.
 static inline float lidWet(const LidLaw &o, float q, float u) {

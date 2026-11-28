@@ -35,12 +35,21 @@ function att8(v: number): number {
 /** lam[i]: the liquid path / 2R under lid position u = i / LID_N on the centre row; keep[i]: 1 - the share the surface
  *  mirrors of the dry tube back above the liquid (the same colour as what the liquid lets through, so it only thins the
  *  liquid's opacity); k8: 8 x the optical depth of a bore diameter, -8 ln t; inv1t: 1 / (1 - t), 0 for t ~ 1. */
-export interface LidLaw { lam: Float32Array; keep: Float32Array; k8: number; inv1t: number; hm: number }   // hm: the meniscus rise at the wall / R
-export const newLidLaw = (): LidLaw => ({ lam: new Float32Array(LID_N + 1), keep: new Float32Array(LID_N + 1), k8: 0, inv1t: 0, hm: 0 });
+export interface LidLaw { lam: Float32Array; keep: Float32Array; k8: number; inv1t: number; hm: number; gl: Float32Array }   // hm: the meniscus rise at the wall / R; gl: lidGloss
+export const newLidLaw = (): LidLaw => ({ lam: new Float32Array(LID_N + 1), keep: new Float32Array(LID_N + 1), k8: 0, inv1t: 0, hm: 0, gl: new Float32Array(LID_N + 1) });
+/** The lid's body: surfaceFill multiplies the liquid's optical depth under the lid by 1 + LID_DENS x stroke opacity x
+ *  surfaceFill (0: the liquid's own absorption; 1: opaque to the rim). Firmware LID_DENS. */
+export const LID_DENS = 4;
+/** The light on the lid (surfaceBlick): gl[i], its weight at lid position u = i / LID_N, is how far the dish there tilts
+ *  toward the viewer, sin phi = -z cos theta on the cap (z the dish point, bore radius 1), from sin 8 deg (none) to
+ *  sin 30 deg (full): a flat surface (theta >= ~82 deg) has none, a strongly wetting one a broad sweep. Firmware
+ *  LID_GL_S0 / LID_GL_INV. */
+export const LID_GL_S0 = 0.1391731, LID_GL_INV = 2.771412;   // sin 8 deg, 1 / (sin 30 deg - sin 8 deg)
+const GL_S0 = F(LID_GL_S0), GL_INV = F(LID_GL_INV);
 /** The back contact band: the meniscus climbing the back wall, seen from above. Its width px is LID_RIM_K of the
  *  meniscus rise hm R (R tan(45 deg - theta / 2): 3.5 px at theta 70 on a 20 px bore, so 1.2 px; more wetting, a taller
- *  meniscus, a wider band), between LID_RIM_MIN (the old hairline) and LID_RIM_MAX. The key light's reflection on the
- *  meniscus (surfaceBlick) is a crescent of the same width just in front of it. Firmware lidRimW. */
+ *  meniscus, a wider band), between LID_RIM_MIN (the old hairline) and LID_RIM_MAX. The key light on the lid
+ *  (surfaceBlick) runs up to its front edge, weighted by lidGloss. Firmware lidRimW. */
 export const LID_RIM_K = 0.35, LID_RIM_MIN = 0.5, LID_RIM_MAX = 3;
 export function lidRimW(o: LidLaw, R: number): number {
   return Math.max(LID_RIM_MIN, Math.min(LID_RIM_MAX, F(F(o.hm * F(R)) * F(LID_RIM_K))));
@@ -54,7 +63,7 @@ export function lidLawBuild(o: LidLaw, tau: number, delta: number, thetaDeg: num
   const tanT = F(Math.tan(tau)), tanD = F(Math.tan(delta)), T = F(tanT + tanD);
   const sd = F(Math.sin(delta)), cd = F(Math.cos(delta));
   // bore radius 1: the cap's radius A = 1 / cos theta, its rise at the wall hm = A - sqrt(A^2 - 1)
-  const A = F(1 / F(Math.cos(th))), A2 = F(A * A), hm = F(A - F(Math.sqrt(F(A2 - 1))));
+  const cth = F(Math.cos(th)), A = F(1 / cth), A2 = F(A * A), hm = F(A - F(Math.sqrt(F(A2 - 1))));
   o.hm = hm;
   const xF = F(hm - T), W = F(2 * T);                 // the front line's screen x, the lid's height
   const xRing = F(hm + tanT);                         // the back contact ring on the back wall (tube x)
@@ -70,6 +79,7 @@ export function lidLawBuild(o: LidLaw, tau: number, delta: number, thetaDeg: num
     if (disc >= 0) { const zz = F(F(bT - F(Math.sqrt(disc))) / a); z = Math.max(-1, Math.min(1, zz)); }
     if (z > zPrev) z = zPrev;                         // monotone toward the back (a folded dish: the last one seen)
     zPrev = z;
+    o.gl[i] = Math.max(0, Math.min(1, F(F(F(F(-z) * cth) - GL_S0) * GL_INV)));   // the light's weight (lidGloss)
     const s = F(Math.sqrt(Math.max(1e-6, F(A2 - F(z * z)))));
     const x = F(F(A - s) - F(z * tanT));              // the surface point (tube frame)
     // its normal into the air, n ~ (1, -f'), f' = z / s - tan tau
@@ -111,6 +121,10 @@ function at(tab: Float32Array, u: number): number {
 /** The liquid's opacity over the tube back at lid position u; q = the row's chord share z_R / R. */
 export function lidOpacity(o: LidLaw, q: number, u: number): number {
   return F(at(o.keep, u) * F(1 - att8(F(F(o.k8 * q) * at(o.lam, u)))));
+}
+/** The light's weight on the lid at u (the dish's slope toward the viewer, gl). */
+export function lidGloss(o: LidLaw, u: number): number {
+  return at(o.gl, u);
 }
 /** The share of "seen through the whole liquid" a rear mark takes under the lid at u (0 dry .. 1 as behind the body):
  *  (1 - t^lam) / (1 - t), the path itself for a clear liquid. */

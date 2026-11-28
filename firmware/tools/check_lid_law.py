@@ -8,8 +8,9 @@ liquidTransparency 0..1 (0, 0.08, 0.8, 1 included), each with points q 0..1, u -
 the law's own coordinate (lo + hi) / 2w (negative by up to hw / w on a thin row), u -6..3; and lidKey on (angle, key)
 pairs: angles on and an ulp or two around the step boundaries (n + 0.5) / 1024 and the hold edges key +- 0.6 / 1024, keys
 NaN / the angle's step / a neighbour step / random. Every input is a float32 (hex bits) both sides read. Compared (float32 bits from both, -ffp-contract=off):
-  - the tables with the native sample loop fed the sim's tanT / tanD / sd / cd / A (and its k8 / inv1t): bit for bit;
-  - lidOpacity / lidWet on the sim's tables: bit for bit;
+  - the tables (lam, keep, hm, the light's gl) with the native sample loop fed the sim's tanT / tanD / sd / cd / cth =
+    cos theta (and its k8 / inv1t): bit for bit;
+  - lidOpacity / lidWet / lidGloss on the sim's tables: bit for bit;
   - each side from its own trig (the firmware's float32 tanf / sinf / cosf / logf, the sim's double ones rounded, an ulp
     apart on ~1-3 % of arguments): laws whose trig agree, tables within 2e-6 relative and points within 1e-5; where an
     input differs, the dish's root near the back line is ill-conditioned (z + 1 -> 0, a near-tangent discriminant), so a
@@ -23,7 +24,8 @@ NaN / the angle's step / a neighbour step / random. Every input is a float32 (he
     sensitivity) and lidRimW(law, R) for R 4..60 px (20 and 26.5 included) on every law: bit for bit given the same hm
     (the native one on the sim's hm; each side's own against a float32 model of it), own trig within the bound of the
     hm difference;
-  - both sides: every value finite, lam in [0, 4] and non-increasing over u, keep / opacity / wet in [0, 1].
+  - both sides: every value finite, lam in [0, 4] and non-increasing over u, keep / opacity / wet / gloss in [0, 1], gl
+    in [0, 1] and non-decreasing over u.
 Pinned second-to-last law, the front-wall branch (review 1: tau 0, delta 75 deg, contactAngle 20, transparency 0.08):
 lam > 1 at u = 1 / 16, non-increasing, no 0 before the last entry, on both sides.
 Pinned last law, the board pose (tau 13 deg, delta 11 deg, contactAngle 70, transparency 0.08): lam at u 0 / .25 / .5 /
@@ -31,6 +33,8 @@ Pinned last law, the board pose (tau 13 deg, delta 11 deg, contactAngle 70, tran
 (docs/lid-fill/model.md); hm 0.1763 (tan 10 deg) within 1e-4 and lidRimW at R 20 = 1.234 within 2e-3. The back contact
 band's clamps: contactAngle 20 (the front-wall law) at R 20 -> 3 (LID_RIM_MAX), contactAngle 89 (a pinned law) -> 0.5
 (LID_RIM_MIN), on both sides.
+Pinned light laws (the board pose, contactAngle 64 / 45 / 85): gl at the back contact line (the last entry) 0.829 within
+2e-3 / 1 / 0, on both sides (docs/lid-fill/model.md "Dense lid").
 Also a native run under ASan / UBSan (--no-asan skips it). Exits 1 on any failure.
 """
 import argparse, math, os, random, struct, subprocess, sys, tempfile
@@ -48,8 +52,8 @@ static void ph(float f) { uint32_t u; memcpy(&u, &f, 4); printf(" %08x", u); }
 static int words(char *line, char **w, int n) {
   int k = 0; for (char *t = strtok(line, " \t\r\n"); t && k < n; t = strtok(nullptr, " \t\r\n")) w[k++] = t; return k;
 }
-#define LWORDS (1 + 7 + 2 * (LID_N + 1) + 1)
-// "L tanT tanD sd cd A k8 inv1t lam keep hm" of the sim's output (fed mode)
+#define LWORDS (1 + 7 + 3 * (LID_N + 1) + 1)
+// "L tanT tanD sd cd cth k8 inv1t lam keep hm gl" of the sim's output (fed mode)
 static bool readLaw(FILE *f, float *trig, LidLaw &L) {
   static char line[8192]; char *w[LWORDS + 4];
   while (fgets(line, sizeof line, f)) {
@@ -60,6 +64,7 @@ static bool readLaw(FILE *f, float *trig, LidLaw &L) {
     for (float &v : L.lam) v = fh(w[k++]);
     for (float &v : L.keep) v = fh(w[k++]);
     L.hm = fh(w[k++]);
+    for (float &v : L.gl) v = fh(w[k++]);
     return true;
   }
   return false;
@@ -83,17 +88,17 @@ int main(int argc, char **argv) {
           for (int i = 0; i < 5; i++) for (int sg = -1; sg <= 1; sg += 2) {
             float t2[5]; memcpy(t2, trig, sizeof t2); t2[i] = nextafterf(t2[i], sg * INFINITY);
             LidLaw V{}; lidLawSamples(V, t2[0], t2[1], t2[2], t2[3], t2[4]);
-            printf("N %d %d", i, sg); for (float v : V.lam) ph(v); for (float v : V.keep) ph(v); ph(V.hm); printf("\n");
+            printf("N %d %d", i, sg); for (float v : V.lam) ph(v); for (float v : V.keep) ph(v); ph(V.hm); for (float v : V.gl) ph(v); printf("\n");
           }
           continue;
         }
       } else {
         lidLawBuild(L, tau, delta, th, tr);
         const float thr = fizzMx(20, fizzMn(89, th)) * (float)(M_PI / 180);
-        trig[0] = tanf(tau); trig[1] = tanf(delta); trig[2] = sinf(delta); trig[3] = cosf(delta); trig[4] = 1 / cosf(thr);
+        trig[0] = tanf(tau); trig[1] = tanf(delta); trig[2] = sinf(delta); trig[3] = cosf(delta); trig[4] = cosf(thr);
         S = L;
       }
-      printf("L"); for (float v : trig) ph(v); ph(L.k8); ph(L.inv1t); for (float v : L.lam) ph(v); for (float v : L.keep) ph(v); ph(L.hm); printf("\n");
+      printf("L"); for (float v : trig) ph(v); ph(L.k8); ph(L.inv1t); for (float v : L.lam) ph(v); for (float v : L.keep) ph(v); ph(L.hm); for (float v : L.gl) ph(v); printf("\n");
       have = true;
     } else if (n == 3 && !strcmp(w[0], "K") && !nudge) {
       printf("Y"); ph(lidKey(fh(w[1]), fh(w[2]))); printf("\n");
@@ -101,7 +106,7 @@ int main(int argc, char **argv) {
       printf("M"); ph(lidRimW(S, fh(w[1]))); printf("\n");
     } else if (n == 3 && !strcmp(w[0], "P") && have && !nudge) {
       const float q = fh(w[1]), u = fh(w[2]);
-      printf("O"); ph(lidOpacity(S, q, u)); ph(lidWet(S, q, u)); printf("\n");
+      printf("O"); ph(lidOpacity(S, q, u)); ph(lidWet(S, q, u)); ph(lidGloss(S, u)); printf("\n");
     }
   }
   return 0;
@@ -127,6 +132,9 @@ PIN_F = [(8, 0.109), (16, 0.057)]                                            # 1
 TH89 = (0, math.radians(11), 89, 0.08)   # the back contact band's floor (lidRimW 0.5 at R 20)
 RADII = [4, 4.5, 5, 6, 7.25, 8, 10, 12.5, 15, 17.75, 20, 22, 26.5, 30, 33.3, 40, 47.1, 52, 60]   # lidRimW's R, px
 PIN_HM, PIN_RIM, R_PIN = 0.1763, 1.234, RADII.index(20)
+# the light on the lid: gl at the back contact line on the board pose for contactAngle 64 / 45 / 85 (docs/lid-fill/model.md)
+GL_PINS = [((math.radians(13), math.radians(11), 64, 0.08), 0.829, 2e-3), ((math.radians(13), math.radians(11), 45, 0.08), 1.0, 0.0),
+           ((math.radians(13), math.radians(11), 85, 0.08), 0.0, 0.0)]
 
 def make_job(laws, points, seed):
     rnd = random.Random(seed)
@@ -147,6 +155,9 @@ def make_job(laws, points, seed):
         theta = pick([0, 20, 70, 89, 90, 120], 0, 120, 0.4)
         t = pick([0, 0.08, 0.8, 1, 0.01, 0.999], 0, 1, 0.4)
         lines.append('W ' + ' '.join(hx(v) for v in (tau, delta, theta, t)))
+        pts()
+    for w, _, _ in GL_PINS:   # (no rnd in pts' fixed part: the draws of the laws above and the key job keep theirs)
+        lines.append('W ' + ' '.join(hx(v) for v in w))
         pts()
     lines.append('W ' + ' '.join(hx(v) for v in TH89))
     pts()
@@ -199,11 +210,18 @@ def parse(text):
     return L, O, Y, M
 
 N1 = 33
-def fields(l):   # -> trig[5], k8, inv1t, lam[33], keep[33] as hex strings (hmOf: hm)
+NV = 3 * N1 + 1   # the sample loop's values: lam, keep, hm, gl
+def fields(l):   # -> trig[5], k8, inv1t, lam[33], keep[33] as hex strings (hmOf: hm, glOf: gl)
     return l[:5], l[5], l[6], l[7:7 + N1], l[7 + N1:7 + 2 * N1]
 
 def hmOf(l):
     return l[7 + 2 * N1]
+
+def glOf(l):
+    return l[8 + 2 * N1:8 + 3 * N1]
+
+def valName(j):   # index into lam, keep, hm, gl -> (name, entry)
+    return ('lam', j) if j < N1 else ('keep', j - N1) if j < 2 * N1 else ('hm', 0) if j == 2 * N1 else ('gl', j - 2 * N1 - 1)
 
 def rimModel(hm, r):   # lidRimW in float32 (sim: max(0.5, min(3, F(F(hm F(R)) F(0.35)))))
     return max(0.5, min(3.0, f32(f32(hm * f32(r)) * f32(0.35))))
@@ -213,9 +231,10 @@ def sane(L, O, side):
     for i, l in enumerate(L):
         _, k8, inv, lam, keep = fields(l)
         v = [fl(h) for h in [k8, inv, *lam, *keep]]
-        lv = [fl(h) for h in lam]
-        ok = all(math.isfinite(x) for x in v) and all(0 <= x <= 4 for x in lv) and all(0 <= fl(h) <= 1 for h in keep) \
-            and all(lv[j] >= lv[j + 1] for j in range(N1 - 1))
+        lv = [fl(h) for h in lam]; gv = [fl(h) for h in glOf(l)]
+        ok = all(math.isfinite(x) for x in v + gv) and all(0 <= x <= 4 for x in lv) and all(0 <= fl(h) <= 1 for h in keep) \
+            and all(lv[j] >= lv[j + 1] for j in range(N1 - 1)) and len(gv) == N1 and all(0 <= x <= 1 for x in gv) \
+            and all(gv[j] <= gv[j + 1] for j in range(N1 - 1))
         if not ok:
             bad += 1
             if bad <= 3: print(f'{side} law {i}: out of range')
@@ -257,7 +276,7 @@ def main():
             if not (r1.returncode == 0 and r2.returncode == 0 and r1.stdout.decode() == own and r2.stdout.decode() == fed):
                 fails.append('ASan / UBSan'); print(r1.stderr.decode()[-2000:], r2.stderr.decode()[-2000:])
     sL, sO, sY, sM = parse(simOut); nL, nO, nY, nM = parse(own); fL, fO, fY, fM = parse(fed)
-    nl = a.laws + len(FRONT_LOW) + 3; npt = nl * a.points; nR = len(RADII)
+    nl = a.laws + len(GL_PINS) + len(FRONT_LOW) + 3; npt = nl * a.points; nR = len(RADII)
     if not (len(sM) == len(nM) == len(fM) == nl * nR): sys.exit(f'counts: lidRimW {len(sM)} / {len(nM)} / {len(fM)}')
     if not (len(sY) == len(nY) == len(fY) > 0): sys.exit(f'counts: lidKey {len(sY)} / {len(nY)} / {len(fY)}')
     keyDiff = [i for i, (x, y, z) in enumerate(zip(sY, nY, fY)) if not (x == y == z)]
@@ -268,30 +287,30 @@ def main():
     if not (nud.count('N ') == 10 * nl and len(sL) == len(nL) == len(fL) == nl and len(sO) == len(nO) == len(fO) == npt):
         sys.exit(f'counts: laws {len(sL)} / {len(nL)} / {len(fL)}, points {len(sO)} / {len(nO)} / {len(fO)}')
     # tables, own trig: the plain relative counts, and against the sensitivity bound where the trig inputs differ
-    sens = [[[0.0] * (2 * N1 + 1) for _ in range(5)] for _ in range(nl)]   # law, input, value (lam, keep, hm): the largest one-ulp move
+    sens = [[[0.0] * NV for _ in range(5)] for _ in range(nl)]   # law, input, value (lam, keep, hm, gl): the largest one-ulp move
     jumps = []; nN = 0
     for line in nud.split('\n'):
         w = line.split()
         if w and w[0] == 'N':
             li = nN // 10; nN += 1   # 5 inputs x 2 signs a law
-            base = sL[li][7:7 + 2 * N1 + 1]
+            base = sL[li][7:7 + NV]
             for j, (x, y) in enumerate(zip(base, w[3:])):
                 d = abs(fl(x) - fl(y)); k = int(w[1])
                 if d > 1e-3:   # a jump across a branch (the dish's discriminant, the cuts |tz| > 1e-3, the fold): counted, and in that entry's own bound
-                    jumps.append((li, k, int(w[2]), ('lam', 'keep', 'hm')[j // N1], j % N1, fl(x), fl(y)))
+                    jumps.append((li, k, int(w[2]), *valName(j), fl(x), fl(y)))
                 if d > sens[li][k][j]: sens[li][k][j] = d
     def ulps(x, y):   # float32 ulps between two finite floats of one sign (as here)
         return abs(struct.unpack('<i', struct.pack('<f', fl(x)))[0] - struct.unpack('<i', struct.pack('<f', fl(y)))[0])
     worstRel = 0.0; worstAt = None; over = 0; bitsEq = 0; nf = 0; trigEq = 0; overB = 0; worstB = 0.0; worstBAt = None
-    dTab = []   # per law: |own - sim| of lam, keep, k8, inv1t (for the points' bound)
+    dTab = []   # per law: |own - sim| of lam, keep, k8, inv1t, gl (for the points' bound)
     for i, (s_, n) in enumerate(zip(sL, nL)):
         st, sk, si, slam, skeep = fields(s_); nt, nk, ni, nlam, nkeep = fields(n)
         same = st == nt; trigEq += same
         du = [ulps(x, y) for x, y in zip(st, nt)]
         dTab.append(([abs(fl(x) - fl(y)) for x, y in zip(slam, nlam)], [abs(fl(x) - fl(y)) for x, y in zip(skeep, nkeep)],
-                     abs(fl(sk) - fl(nk)), abs(fl(si) - fl(ni))))
+                     abs(fl(sk) - fl(nk)), abs(fl(si) - fl(ni)), [abs(fl(x) - fl(y)) for x, y in zip(glOf(s_), glOf(n))]))
         for name, xs, ys, off in (('k8', [sk], [nk], None), ('inv1t', [si], [ni], None), ('lam', slam, nlam, 0), ('keep', skeep, nkeep, N1),
-                                  ('hm', [hmOf(s_)], [hmOf(n)], 2 * N1)):
+                                  ('hm', [hmOf(s_)], [hmOf(n)], 2 * N1), ('gl', glOf(s_), glOf(n), 2 * N1 + 1)):
             for j, (x, y) in enumerate(zip(xs, ys)):
                 nf += 1; bitsEq += x == y
                 u, v = fl(x), fl(y)
@@ -311,10 +330,10 @@ def main():
         fails.append('tables (sim trig, bits)')
         for i, k in fedDiff[:5]: print(f'fed: law {i} field {k}: sim {sL[i][5 + k]} native {fL[i][5 + k]}')
     # points, the sim's tables: bits; own tables: absolute
-    ptDiff = [(i, k) for i, (s, f) in enumerate(zip(sO, fO)) for k in range(2) if s[k] != f[k]]
+    ptDiff = [(i, k) for i, (s, f) in enumerate(zip(sO, fO)) for k in range(3) if s[k] != f[k]]
     if ptDiff:
-        fails.append('lidOpacity / lidWet (sim tables, bits)')
-        for i, k in ptDiff[:5]: print(f'fed: law {i // a.points} point {i % a.points} {("opacity", "wet")[k]}: sim {sO[i][k]} native {fO[i][k]}')
+        fails.append('lidOpacity / lidWet / lidGloss (sim tables, bits)')
+        for i, k in ptDiff[:5]: print(f'fed: law {i // a.points} point {i % a.points} {("opacity", "wet", "gloss")[k]}: sim {sO[i][k]} native {fO[i][k]}')
     worstAbs = 0.0; absAt = None; overA = 0; ptEq = 0; overP = 0
     pts = [l.split()[1:] for l in make_job(a.laws, a.points, a.seed).split('\n') if l.startswith('P')]
     for i, (s_, n) in enumerate(zip(sO, nO)):
@@ -322,20 +341,20 @@ def main():
         li = i // a.points
         q, u = fl(pts[i][0]), fl(pts[i][1])
         v = min(1.0, max(0.0, u)) * 32; j = min(31, int(v))
-        dlam, dkeep, dk8, dinv = dTab[li]
+        dlam, dkeep, dk8, dinv, dgl = dTab[li]
         _, sk, si, slam, _ = fields(sL[li])
         k8, inv1t, lamMax = fl(sk), fl(si), max(fl(slam[j]), fl(slam[j + 1]))
         dl, dkp = max(dlam[j], dlam[j + 1]), max(dkeep[j], dkeep[j + 1])
         dv = (k8 * q * dl + dk8 * q * lamMax) / 8   # the attenuation's argument / 8: its slope is at most 1 / 8
-        bound = (dkp + dv + 2e-6, (dv * inv1t + dinv + 2e-6) if inv1t > 0 else q * dl + 2e-6)
-        for k in range(2):
+        bound = (dkp + dv + 2e-6, (dv * inv1t + dinv + 2e-6) if inv1t > 0 else q * dl + 2e-6, max(dgl[j], dgl[j + 1]) + 2e-6)
+        for k in range(3):
             d = abs(fl(s_[k]) - fl(n[k]))
-            if d > worstAbs: worstAbs, absAt = d, (li, i % a.points, ('opacity', 'wet')[k], fl(s_[k]), fl(n[k]))
+            if d > worstAbs: worstAbs, absAt = d, (li, i % a.points, ('opacity', 'wet', 'gloss')[k], fl(s_[k]), fl(n[k]))
             if d > 1e-5: overA += 1
             if d > max(1e-5 if sL[li][:5] == nL[li][:5] else 0, bound[k]):
                 overP += 1
-                if overP <= 5: print(f'own tables: law {li} point {i % a.points} {("opacity", "wet")[k]}: sim {fl(s_[k]):.9g} native {fl(n[k]):.9g}, bound {bound[k]:.3g}')
-    if overP: fails.append('lidOpacity / lidWet (own tables)')
+                if overP <= 5: print(f'own tables: law {li} point {i % a.points} {("opacity", "wet", "gloss")[k]}: sim {fl(s_[k]):.9g} native {fl(n[k]):.9g}, bound {bound[k]:.3g}')
+    if overP: fails.append('lidOpacity / lidWet / lidGloss (own tables)')
     # the back contact band: fed bit for bit (the sim's hm), each side against the float32 model on its own hm, own trig
     # within the hm difference's bound
     rimFed = [i for i, (x, y) in enumerate(zip(sM, fM)) if x != y]
@@ -360,6 +379,10 @@ def main():
         rimPin.append((fl(hmOf(Ls[-1])), fl(Ms[(nl - 1) * nR + R_PIN]), fl(Ms[(nl - 2) * nR + R_PIN]), fl(Ms[iTh89 * nR + R_PIN])))
     rimPinOk = all(abs(hm - PIN_HM) <= 1e-4 and abs(r70 - PIN_RIM) <= 2e-3 and r20 == 3.0 and r89 == 0.5 for hm, r70, r20, r89 in rimPin)
     if not rimPinOk: fails.append('pinned back contact band')
+    # the light's pins: gl at the back contact line (last entry) of the GL_PINS laws
+    glPin = [[fl(glOf(Ls[a.laws + k])[-1]) for k in range(len(GL_PINS))] for Ls in (sL, nL, fL)]
+    glPinOk = all(abs(v - want) <= tol for vs in glPin for v, (_, want, tol) in zip(vs, GL_PINS))
+    if not glPinOk: fails.append('pinned light (gl)')
     badS = sane(sL, sO, 'sim'); badN = sane(nL, nO, 'native') + sane(fL, fO, 'native fed')
     if badS or badN: fails.append('ranges')
     # the board pose, last law
@@ -382,22 +405,25 @@ def main():
           + (f' (law {worstBAt[0]} {worstBAt[1]}[{worstBAt[2]}])' if worstBAt else ''))
     for j in jumps[:3]: print(f'one-ulp jump: law {j[0]} input {j[1]} {"+-"[j[2] < 0]}1 ulp: {j[3]}[{j[4]}] {j[5]:.6g} -> {j[6]:.6g}')
     print(f'lidKey: {len(sY)} (angle, key) pairs, {len(keyDiff)} differ in a bit')
-    print(f'tables, the sim\'s trig: {nl} laws x {3 + 2 * N1} values (k8, inv1t, lam, keep, hm), {len(fedDiff)} differ in a bit')
-    print(f'lidOpacity / lidWet, the sim\'s tables: {npt} points x 2, {len(ptDiff)} differ in a bit')
-    print(f'lidOpacity / lidWet, own tables: {npt} points, {ptEq} bit-identical, {overA} outputs over 1e-5, worst {worstAbs:.3g}'
+    print(f'tables, the sim\'s trig: {nl} laws x {3 + 3 * N1} values (k8, inv1t, lam, keep, hm, gl), {len(fedDiff)} differ in a bit')
+    print(f'lidOpacity / lidWet / lidGloss, the sim\'s tables: {npt} points x 3, {len(ptDiff)} differ in a bit')
+    print(f'lidOpacity / lidWet / lidGloss, own tables: {npt} points, {ptEq} bit-identical, {overA} outputs over 1e-5, worst {worstAbs:.3g}'
           + (f' (law {absAt[0]} point {absAt[1]} {absAt[2]}: sim {absAt[3]:.9g} native {absAt[4]:.9g})' if absAt else '')
           + f'; {overP} over the bound (1e-5 where the trig agrees, else the tables\' first-order bound)')
     print(f'lidRimW: {nl} laws x {nR} R (4..60 px), the sim\'s hm: {len(rimFed)} differ in a bit; off the float32 model on its own hm: {len(rimModelOff)}; '
           f'own trig: {rimOwnEq}/{len(sM)} bit-identical, {rimOwn} over the hm difference\'s bound')
     for side, (hm, r70, r20, r89) in zip(('sim', 'native'), rimPin):
         print(f'back contact band ({side}): hm {hm:.4f}, lidRimW at R 20: contactAngle 70 {r70:.4f}, 20 {r20:g}, 89 {r89:g}')
+    for side, vs in zip(('sim', 'native', 'native fed'), glPin):
+        print(f'light ({side}): gl at the back contact line, board pose: ' + ', '.join(f'contactAngle {w[2]} {v:.4f}' for v, (w, _, _) in zip(vs, GL_PINS)))
+    print('light: want ' + ', '.join(f'{want:g}' + (f' within {tol:g}' if tol else '') for _, want, tol in GL_PINS) + f': {"ok" if glPinOk else "MOVED"}')
     print(f'back contact band: want hm {PIN_HM} within 1e-4, lidRimW {PIN_RIM} within 2e-3, 3, 0.5: {"ok" if rimPinOk else "MOVED"}')
     for side, (lam, F) in zip(('sim', 'native'), pin):
         print(f'board pose ({side}): lam ' + ' / '.join(f'{v:.3f}' for v in lam) + ', F ' + ' / '.join(f'{v:.3f}' for v in F))
     print(f'board pose: want lam ' + ' / '.join(str(x) for _, x in PIN_LAM) + ', F ' + ' / '.join(str(x) for _, x in PIN_F) + f' within 2e-3: {"ok" if pinOk else "MOVED"}')
     print('front wall (tau 0, delta 75 deg, contactAngle 20, t 0.08): ' + '; '.join(f'{side} lam(1/16) {l2:.3f}, non-increasing {mono}, no 0 before the last {pos}' for side, (l2, mono, pos) in zip(('sim', 'native', 'native fed'), front))
           + f': {"ok" if frontOk else "FAILED"}')
-    print(f'ranges (finite, lam in [0, 4] and non-increasing, keep / opacity / wet in [0, 1]): sim {badS}, native {badN} out' + ('' if a.no_asan else f'; ASan / UBSan {"clean" if "ASan / UBSan" not in fails else "FAILED"}'))
+    print(f'ranges (finite, lam in [0, 4] and non-increasing, gl in [0, 1] and non-decreasing, keep / opacity / wet / gloss in [0, 1]): sim {badS}, native {badN} out' + ('' if a.no_asan else f'; ASan / UBSan {"clean" if "ASan / UBSan" not in fails else "FAILED"}'))
     print('lid law parity: ' + ('ok' if not fails else 'FAILED: ' + ', '.join(fails)))
     sys.exit(1 if fails else 0)
 
