@@ -1,6 +1,6 @@
 # Liquid Watch — STATUS
 
-_Last update: 2026-11-27 (lid fill: the desk-view lid by its liquid's absorption, on the board; fizzPhys as before)_
+_Last update: 2026-11-28 (lid: dense body + slope light on the board, review 4 fixed; the thick-glass lid shape and foam lift in work)_
 
 ## Lid fill (2026-11-27), branch `fizz-light`: the desk-view lid's liquid by absorption; on the board (lcd316@320w8-8)
 
@@ -43,8 +43,26 @@ _Last update: 2026-11-27 (lid fill: the desk-view lid by its liquid's absorption
   panel dimmer (surfaceBlick; the user's look has it 0), each at most a third of the lid's height on a row. Rear marks
   under the lid take both. Sim a8bc44a + the firmware mirror; checks as above (check_lid_law with hm / lidRimW,
   check_meniscus 560 frames, test_compare_device 6 / 104 / 89 px off, 0 > 12/255, lid off byte-identical); build IRAM +0.
-  NOT flashed: the board was not reachable (no port). Picture docs/lid-fill/lid-rim-gloss.png.
-- Open: flash + the look check with the user; refraction of rear marks under the lid (KAIZEN); lidRow's per-pixel cost.
+  Picture docs/lid-fill/lid-rim-gloss.png. Flashed 2026-11-28; surface params tuned on the board
+  (docs/lid-fill/board-look-liquid.json, lid-liquid-look.png).
+- 2026-11-28, the user's photo: "too light in the back (stays similar with a lower blick, just less glossy) and it does
+  not respect wall wetting / contact angle". dd0e5bf: surfaceFill is the lid's body, a density on the liquid's optical
+  depth under the lid (1 + 4 x stroke opacity x surfaceFill; the old shaded-fill floor is gone), and the light is
+  weighted by the dish's slope toward the viewer (gl[], none on a flat surface, a broad sweep on a wetting one) instead
+  of a fixed crescent (docs/lid-fill/model.md "Dense lid, light by the meniscus slope", lid-dense-slope.png). Flashed.
+- Astra review 4 (d41f12f..dd0e5bf): no critical / high, two medium, fixed in 9c46fdc: the foam veil's lid branch still
+  drew the removed linear fill and crescent (a popping bubble faded toward the old lid); check-meniscus forced
+  surfaceFill 0, so the density was untested (now scenes at 0.5, lidDens asserted, mutation fails). Not flashed yet.
+- In work (2026-11-28, a transparent preset on the board): the user: the surface is too narrow against the column and
+  does not follow the wall wetting; "a little narrower and foggier is fine, but it should warp near the walls to almost
+  reach the front liquid"; foam should sit more on the surface by the view elevation. Model settled with Astra
+  (brief2.md, astra-model2.md, model.md last section): both contact lines imaged through the thick glass (they meet
+  4 px under the ring's height at the bore's edge on the stand; the body's top edge carries on outward to the ring's
+  height), foam's disc lifted to pf = (1 + a) / 2 - D (+0.31 r on the stand). Implementation with the Opus agent.
+- Process (the user, 2026-11-28): implementation by an Opus subagent, review by Astra via the codex CLI, Fable keeps
+  taste and concept.
+- Open: the thick-glass lid + foam lift (build, review, flash, look check); tuning the transparent preset's surface
+  params (needs the port); refraction of rear marks under the lid (KAIZEN); lidRow's per-pixel cost.
 
 ## Fizz light (2026-11-25 / 26), branch `fizz-light` on edge-ends 41121d2: fizzPhys; board-benched (lcd316@320w8-8), look check pending
 
