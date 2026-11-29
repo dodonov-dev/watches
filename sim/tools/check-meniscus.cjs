@@ -542,6 +542,56 @@ for (const fillT of [0, 0.5]) for (const e of [20, 30]) {
   const fl = Math.floor(xm);   // the pixel the front line crosses
   assert.ok(delta([at(r, fl)], [at(rn, fl)]) < delta([at(rn, fl)], [black]), `front rim kept over a black mark (e ${e})`);
 }
+// A rear tick the lid's front line sweeps over (the user: "when the surface covers the tick, it grows thick for a while
+// (ca x5)" at a high viewElevation): through the surface destination d shows source d - round(off(d) / 16), and the
+// offset's coverage ramp at the front line folds that mapping back, so a tick just below the front line is seen twice, in
+// the body and again just past the front line. Each run of the mapping is its own span (render tickLidSpan, at most
+// TICK_RUNS_MAX runs, each at most floor(1.5 w)): two thin copies, not one hull from the body image to the lid image (e 50:
+// 3 px -> 20 px). The front line swept in 1/2 px steps over the tick at 268, transparent liquid, black ticks the full tube
+// height, no emboss / parallax, the lid's own layers off: every drawn run at most 1.5x the dry width, at most 3 runs, the
+// fold exercised (two runs seen); one frame per elevation goes to the native parity.
+{
+  const TICK_RUNS_MAX_T = 3;   // render.ts TICK_RUNS_MAX, restated
+  const sc = { ...lidBase, digits: false, liquidTransparency: 1, markContrast: 0, surfaceFill: 0, surfaceRim: 0, surfaceBlick: 0,
+    ticksH: true, tickStepH: 1, tickMinorHeightH: 61, tickMajorHeightH: 61, tickColorH: '#000000', tickMajorColorH: '#000000',
+    tickEmboss: 0, tickParallax: 0, tickPosH: 0 };
+  const XC = 268;   // round(6 x 536 / 12): the hours tick the sweep passes (the next ones 45 px away)
+  const runsOf = (f, g) => { const out = []; let a = -1;   // the drawn tick's column runs near XC
+    for (let x = XC - 22; x <= XC + 23; x++) { let on = false;
+      if (x <= XC + 22) for (let ry = 2; ry < 59 && !on; ry++) on = delta([f[ry * 536 + x]], [g[ry * 536 + x]]) > 60;
+      if (on && a < 0) a = x; else if (!on && a >= 0) { out.push(x - a); a = -1; } }
+    return out; };
+  const lines = []; let twoRuns = 0;
+  const over0 = R.tickRunOverflow ? R.tickRunOverflow() : 0;
+  for (const tw of [2, 3]) for (const e of [19, 25, 30, 40, 50]) {
+    const scW = { ...sc, viewElevation: e, tickMinorWidthH: tw, tickMajorWidthH: tw };
+    // dry: the front line far below the tick
+    const dry = runsOf(render('lid-tickw-dry', scW, { backTilt: 0.26, fillPos: -120 }), render('lid-tickw-dry-n', { ...scW, ticksH: false }, { backTilt: 0.26, fillPos: -120 }));
+    jobs.pop(); jobs.pop();
+    assert.ok(dry.length === 1 && dry[0] === tw, `tick sweep: the dry tick is one ${tw} px run (e ${e}: ${dry})`);
+    let worst = 0, worstAt = '', most = 0, mostAt = '', under = 0;
+    for (let q = -20; q <= 160; q++) {   // the front line (268 + fillPos - the lid's height) from ~0.4 lid heights over the tick to 25 px past it
+      const st = { backTilt: 0.26, fillPos: q * 0.5 };
+      const f = render('lid-tickw', scW, st), off = R.lidOffTest(); let onTick = false;
+      for (let x = XC - 22; x <= XC + 22; x++) if (off[x] !== 0) onTick = true;
+      const g = render('lid-tickw-n', { ...scW, ticksH: false }, st);
+      jobs.pop(); jobs.pop();
+      if (onTick) under++;
+      const runs = runsOf(f, g), w = Math.max(0, ...runs), at = `fillPos ${st.fillPos}, front line ${R.markBounds[0].hi[30].toFixed(2)}, runs ${runs.join(' ')}`;
+      if (w > worst) { worst = w; worstAt = at; }
+      if (runs.length > most) { most = runs.length; mostAt = at; }
+      if (runs.length >= 2) twoRuns++;
+    }
+    lines.push(`e ${e} w ${tw}: run <= ${worst} px (${(worst / tw).toFixed(2)}x), <= ${most} runs`);
+    assert.ok(under >= 20, `tick sweep: the lid's offsets reach the tick (e ${e}, w ${tw}: ${under} frames)`);
+    assert.ok(worst <= 1.5 * tw, `tick sweep: a ${tw} px tick drawn as a ${worst} px run under the lid's front line (e ${e}, ${worstAt})`);
+    assert.ok(most <= TICK_RUNS_MAX_T, `tick sweep: ${most} runs drawn, more than ${TICK_RUNS_MAX_T} (e ${e}, w ${tw}, ${mostAt})`);
+    if (tw === 3) render(`lid-tickw-${e}`, scW, { backTilt: 0.26, fillPos: 0.6 * { 19: 17.5, 25: 23.1, 30: 27.9, 40: 38.2, 50: 50.4 }[e] + 12 });   // native parity: the tick ~12 px below the front line
+  }
+  assert.ok(twoRuns >= 10, `tick sweep: the fold must show the tick twice somewhere (${twoRuns} frames with two runs)`);
+  assert.ok(!R.tickRunOverflow || R.tickRunOverflow() === over0, `tick sweep: a tick had more runs than TICK_RUNS_MAX (${R.tickRunOverflow && R.tickRunOverflow() - over0})`);
+  console.log(`Desk-view tick under the sweeping front line (dry 2 / 3 px; ${twoRuns} frames show it twice): ${lines.join('; ')}`);
+}
 // A rear mark under the lid is seen through the surface (model.md "Revised after Astra"): its column's wet share counts the
 // lid's rows, [max(ceil lo, ceil hi), ceil(hi + lid height)) (the drawn lid, band.w[0], up to the back contact line; the
 // float32 sum the firmware takes), at 26/256 of a row each (LID_WARP_W26, restated here), the check's own count; and the

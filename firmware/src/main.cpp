@@ -773,6 +773,10 @@ static void liquid_tick() {
     static int reported = 0; const int over = fizzOverflow();
     if (over > reported) { reported = over; out.printf("error fizz pool: %d bubbles requested, fixed pool holds fewer (capped)\n", over); }
   }
+  {   // a rear tick under the lid with more runs through the surface than planned (TICK_RUNS_MAX): its extra copies not drawn
+    static int reported = 0; const int over = tickRunOverflow();
+    if (over > reported && reported == 0) { reported = over; out.printf("error tick runs: a tick under the lid had more runs through the surface than TICK_RUNS_MAX, extra copies dropped (%d)\n", over); }
+  }
   {   // vertical fizz births postponed (no room in the bore or along the column): say so, at most every 10 s while it grows
     static int reported = 0; static uint32_t at = 0; int nb = 0;
     for (int i = 0; i < TUBE_COUNT; i++) nb += fizzBlocked(i);

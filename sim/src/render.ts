@@ -929,20 +929,41 @@ function buildWetShare(e: Edges, H: number, lw: LidWarpIn | null = null): void {
 const shareAt = (x: number): number => (x < 0 || x >= PANEL_W ? 0 : wetShare[x]);
 /** A column's along-tube offset through the surface (1/16 px) for share k: only strictly inside 0..256. */
 const lidOffAt = (x: number, k: number): number => (k > 0 && k < 256 && x >= 0 && x < PANEL_W ? lidOff16[x] : 0);
-/** A rear tick's destination columns under the lid (sim drawTicks, firmware tickLidSpan): source columns [xs, xs + w)
- *  through the mapping d -> d - round(off(d)) (off in 1/16 px), the first to the last destination landing in them; none
- *  (a thin tick between two columns of a compressed image): the one landing nearest its middle. No offsets: as is. */
-function tickLidSpan(xs: number, w: number): [number, number] {
-  if (lidOffMax === 0) return [xs, w];
+/** A rear tick's destination columns under the lid (sim drawTicks, firmware planTicks): source columns [xs, xs + w)
+ *  through the mapping d -> d - round(off(d)) (off in 1/16 px), each maximal run of consecutive destinations landing in
+ *  them its own span (where the coverage ramp at the front line folds the mapping back, a tick is seen twice, thin, like
+ *  the glyphs: not one hull from its body image to its lid image, ~5x wide at a tall lid), at most TICK_RUNS_MAX runs
+ *  (more: the first ones, counted in tickRunOverflow), each at most floor(1.5 w) long (longer: the part around its column
+ *  nearest the tick's middle source column); none (a thin tick between two columns of a compressed image): the one
+ *  landing nearest its middle. No offsets: as is. Runs are [x0, w] pairs in out (2 x TICK_RUNS_MAX), the count returned. */
+export const TICK_RUNS_MAX = 3;
+let tickRunOverflowN = 0;
+/** Ticks whose mapping under the lid had more runs than TICK_RUNS_MAX (the extra runs not drawn), since start. */
+export function tickRunOverflow(): number { return tickRunOverflowN; }
+const tickRuns = new Int32Array(2 * TICK_RUNS_MAX);
+function tickLidSpan(xs: number, w: number, out: Int32Array): number {
+  if (lidOffMax === 0) { out[0] = xs; out[1] = w; return 1; }
   const src = (d: number): number => d - ((lidOffAt(d, shareAt(d)) + 8) >> 4);
-  let dA = 0, dB = -1, best = 0, bestD = Infinity;
-  const mid2 = 2 * xs + w - 1;   // twice the middle source column
+  const mid2 = 2 * xs + w - 1, cap = (3 * w) >> 1;   // twice the middle source column; floor(1.5 w)
+  let n = 0, over = false, best = 0, bestD = Infinity, a = 0, aBest = 0, aBestD = Infinity, inRun = false;
+  const close = (b: number): void => {   // the run [a, b]: capped around its column nearest the middle
+    if (n === TICK_RUNS_MAX) { over = true; return; }
+    let x0 = a, len = b - a + 1;
+    if (len > cap) { x0 = Math.max(a, Math.min(b - cap + 1, aBest - ((cap - 1) >> 1))); len = cap; }
+    out[2 * n] = x0; out[2 * n + 1] = len; n++;
+  };
   for (let d = xs - lidOffMax - 1; d <= xs + w + lidOffMax; d++) {
-    const sd = src(d);
-    if (sd >= xs && sd < xs + w) { if (dB < dA) dA = d; dB = d; }
-    const m = Math.abs(2 * sd - mid2); if (m < bestD) { bestD = m; best = d; }
+    const sd = src(d), m = Math.abs(2 * sd - mid2);
+    if (sd >= xs && sd < xs + w) {
+      if (!inRun) { inRun = true; a = d; aBestD = Infinity; }
+      if (m < aBestD) { aBestD = m; aBest = d; }
+    } else if (inRun) { inRun = false; close(d - 1); }
+    if (m < bestD) { bestD = m; best = d; }
   }
-  return dB >= dA ? [dA, dB - dA + 1] : [best, 1];
+  if (inRun) close(xs + w + lidOffMax);
+  if (over) tickRunOverflowN++;
+  if (n === 0) { out[0] = best; out[1] = 1; return 1; }
+  return n;
 }
 /** The last drawn tube's wet share table and lid offsets (the checks' view: check-meniscus.cjs). */
 export function wetShareTest(): Uint16Array { return wetShare; }
@@ -1182,15 +1203,18 @@ function drawTicks(y0: number, p: Params, ticksN: number, wetRows: Int16Array, d
     // under the lid the tick is seen through the surface: destination column d shows source column d - off(d) (whole px:
     // the tick kernels take whole columns), the glyphs' mapping (Astra review 7: not the source's offset added to the
     // tick, nor a rigid move); the tick's source columns [xs, xs + wS) land on [x0, x0 + w)
-    const [x0, w] = edges ? tickLidSpan(xc - ((wS - 1) >> 1), wS) : [xc - ((wS - 1) >> 1), wS];
+    const nRuns = edges ? tickLidSpan(xc - ((wS - 1) >> 1), wS, tickRuns) : (tickRuns[0] = xc - ((wS - 1) >> 1), tickRuns[1] = wS, 1);
     let rows = share === 256 ? wetRows : dryRows;
     if (share > 0 && share < 256) { for (let ry = 0; ry < H; ry++) tickRows[ry] = blendRow(dryRows[ry], wetRows[ry], share); rows = tickRows; }
     const k = share / 256;   // air refracts nothing: the parallax grows with the wet share
     const wet = follow !== null && share > 0, edge = major ? edgeMaj : edgeMin;
     const topRange = wet ? tickFollowRange(follow, H, edge, share, true) : warpedRange(rows, 0, h - 1);
     const botRange = wet ? tickFollowRange(follow, H, edge, share, false) : warpedRange(rows, H - h, H - 1);
-    if (pos !== 1) drawSegment(x0, w, c, topRange, true, k);
-    if (pos !== 0) drawSegment(x0, w, c, botRange, false, k);
+    for (let j = 0; j < nRuns; j++) {   // each run of the mapping its own span (tickLidSpan), top then bottom
+      const x0 = tickRuns[2 * j], w = tickRuns[2 * j + 1];
+      if (pos !== 1) drawSegment(x0, w, c, topRange, true, k);
+      if (pos !== 0) drawSegment(x0, w, c, botRange, false, k);
+    }
   }
 }
 

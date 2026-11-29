@@ -1311,3 +1311,10 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
   under 1 and re-evaluates its shape every frame (lidFloatShape, ~1-2 us on the S3): snap or cache if the board shows it.
 - fizzFloat under the lid: the cavity keeps today's pivot (Astra's c_s at sF 1); at sF 0 (the wall route) its waterline
   drifts ~0.34 r from the wall image's (review M2). The side chart (no lid / home edge) pins it to today's disc top.
+
+- Ticks under the lid drawn per run of the mapping (TICK_RUNS_MAX 3): MAX_TICK_SEGS sized for 3 runs on every tick
+  (~15-20 KB PSRAM a tube at boot); only ticks near the front line's fold use more than one: a per-layer budget would do.
+  With tickEmboss two runs 1 px apart read as one wider mark (emboss fills the gap; board-look-7 e 50: 11 px vs dry 6).
+  Pre-existing on f102c80: check_board_render glycerol-dark 182 px > 12/255; check_board_render --res 320w10-8-6
+  --tubes 3 does not compile (static asserts: SPRITE_CELL_H, MarkPlan; pio with boardtag's flags: tiles.h too) - how is
+  the 10-8-6 board built?; test_compare_device at viewElevation 50 fails its "limit act -> 0+ (0 dome)" line.

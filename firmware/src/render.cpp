@@ -1473,6 +1473,7 @@ struct Warp {
 // Bubbles per tube: FIZZ_POOL (layout.h). A count pushed past the sliders over serial (or a spring needing more) is
 // capped and reported (fizzOverflow), not silently dropped.
 static std::atomic<int> fizzOverflowPeak{0};   // largest count requested past FIZZ_POOL (0 = everything fitted), see fizzOverflow(); both cores step
+static std::atomic<int> tickRunOverflowN{0};   // rear ticks under the lid whose mapping had more runs than TICK_RUNS_MAX (planTicks), see tickRunOverflow()
 static inline void atomicMax(std::atomic<int> &a, int v) { int c = a.load(std::memory_order_relaxed); while (v > c && !a.compare_exchange_weak(c, v, std::memory_order_relaxed)) {} }
 // px in the liquid frame; v = size/speed factor, 0 = an idle slot (a spring's pool: not drawn, not moved);
 // life != 0 = parked under a surface, |life| s left before it pops: > 0 under the time edge, < 0 under the home
@@ -3488,7 +3489,8 @@ TICK_IRAM static void __attribute__((noinline)) tickSegment(const TickRows &k, c
 // per frame and per item (a tick's segments, a glyph's columns, a bubble's disc) is planned once a frame, here, into
 // the tube's MarkPlan (PSRAM, render_init; sized for the worst case), so no set-up repeats per band. Non-tiled builds
 // (AMOLED, -DTILE_OFF) draw every stage once over the whole tube [0, H), after the band loop, as before.
-#define MAX_TICK_SEGS 118    // a layer: < 60 ticks (step >= 1, i < ticksN <= 60) x 2 segments
+#define TICK_RUNS_MAX 3      // a rear tick under the lid: its mapping's runs drawn, at most (sim TICK_RUNS_MAX; more: tickRunOverflow)
+#define MAX_TICK_SEGS (59 * 2 * TICK_RUNS_MAX)   // a layer: < 60 ticks (step >= 1, i < ticksN <= 60) x 2 segments x the runs
 #define MAX_GLYPH_PLANS (LABELS_MAX * 2 * 2)   // labels x 2 digits x 2 passes (a bitmap glyph with its shadow copy)
 #define MARK_BANDS ((TUBE_HEIGHT_MAX + TUBE_BAND - 1) / TUBE_BAND)
 static_assert(TUBE_HEIGHT_MAX <= 127 && FIZZ_POOL * MARK_BANDS <= 32767, "MarkPlan indexes rows by int8, band lists by int16");
@@ -3711,15 +3713,33 @@ bool Tube::planTicks(int y0, const Params &p, int ticksN, const int16_t *wetRows
     int w = major ? wMaj : wMin, x0 = xc - ((w - 1) >> 1); uint16_t c = major ? cMaj : cMin;
     const Warp tw(edges ? wetShare : nullptr, edges && lidOn ? lidLaw->off : nullptr, edges && lidOn ? lidLaw->offMax : 0);
     const int share = tw(xc);
-    // under the lid: destination column d shows source d - off(d), the glyphs' mapping (sim tickLidSpan, Astra review 7)
+    // under the lid: destination column d shows source d - off(d), the glyphs' mapping (sim tickLidSpan, Astra review 7):
+    // each maximal run of destinations landing in the tick's source columns its own span (a fold: two thin copies, not
+    // one hull), at most TICK_RUNS_MAX (more: the first, counted), each at most floor(1.5 w) (around its column nearest the
+    // middle source column); none: the one nearest the middle, 1 wide
+    int runX[TICK_RUNS_MAX], runW[TICK_RUNS_MAX], nRuns = 1; runX[0] = x0; runW[0] = w;
     if (tw.offMax > 0) {
-      const int xs = x0, mid2 = 2 * xs + w - 1; int dA = 0, dB = -1, best = 0, bestD = 1 << 30;
-      for (int d = xs - tw.offMax - 1; d <= xs + w + tw.offMax; d++) {
+      const int xs = x0, mid2 = 2 * xs + w - 1, cap = (3 * w) >> 1;   // floor(1.5 w)
+      int best = 0, bestD = 1 << 30, a = 0, aBest = 0, aBestD = 1 << 30; bool inRun = false, over = false; nRuns = 0;
+      auto close = [&](int b) {
+        if (nRuns == TICK_RUNS_MAX) { over = true; return; }
+        int rx = a, len = b - a + 1;
+        if (len > cap) { rx = aBest - ((cap - 1) >> 1); if (rx > b - cap + 1) rx = b - cap + 1; if (rx < a) rx = a; len = cap; }
+        runX[nRuns] = rx; runW[nRuns] = len; nRuns++;
+      };
+      const int dEnd = xs + w + tw.offMax;
+      for (int d = xs - tw.offMax - 1; d <= dEnd; d++) {
         const int sd = d - ((tw.offAt(d, tw(d)) + 8) >> 4);
-        if (sd >= xs && sd < xs + w) { if (dB < dA) dA = d; dB = d; }
-        const int m = 2 * sd - mid2 < 0 ? mid2 - 2 * sd : 2 * sd - mid2; if (m < bestD) { bestD = m; best = d; }
+        const int m = 2 * sd - mid2 < 0 ? mid2 - 2 * sd : 2 * sd - mid2;
+        if (sd >= xs && sd < xs + w) {
+          if (!inRun) { inRun = true; a = d; aBestD = 1 << 30; }
+          if (m < aBestD) { aBestD = m; aBest = d; }
+        } else if (inRun) { inRun = false; close(d - 1); }
+        if (m < bestD) { bestD = m; best = d; }
       }
-      if (dB >= dA) { x0 = dA; w = dB - dA + 1; } else { x0 = best; w = 1; }
+      if (inRun) close(dEnd);
+      if (over) tickRunOverflowN.fetch_add(1, std::memory_order_relaxed);
+      if (nRuns == 0) { runX[0] = best; runW[0] = 1; nRuns = 1; }
     }
     int topA, topB, botA, botB;
 #ifdef TICK_PROF
@@ -3737,8 +3757,10 @@ bool Tube::planTicks(int y0, const Params &p, int ticksN, const int16_t *wetRows
     if (mark.prof) mark.prof[TP_CYC_RANGE] += esp_cpu_get_cycle_count() - r1;
 #endif
     const float k = share * (1 / 256.0f);   // air refracts nothing: the parallax grows with the wet share
-    if (pos != 1) addSegment(x0, w, c, topA, topB, true, k);
-    if (pos != 0) addSegment(x0, w, c, botA, botB, false, k);
+    for (int j = 0; j < nRuns; j++) {   // each run its own span, top then bottom (sim drawTicks)
+      if (pos != 1) addSegment(runX[j], runW[j], c, topA, topB, true, k);
+      if (pos != 0) addSegment(runX[j], runW[j], c, botA, botB, false, k);
+    }
   }
   return !mp.tickGeneric;
 }
@@ -4822,6 +4844,7 @@ FIZZ_IRAM static void __attribute__((noinline)) settleFoam(Tube &t, const Params
 // popping frees its slot. A slug sliding off the spring leaves it dry, and its births go scattered instead
 // (springScatter). The glass holds a spring's bubbles (see SPRING_BACK). See sim stepFizz.
 int fizzOverflow() { return fizzOverflowPeak.load(std::memory_order_relaxed); }
+int tickRunOverflow() { return tickRunOverflowN.load(std::memory_order_relaxed); }
 // The stepped fizz state of tube idx (live slots' Fizz words, spring clocks, slot count) as one FNV-1a hash: the board's
 // `X` lines carry it, so the stepper is compared with the host's (check_fizz_steps.py HARNESS fizzHash: the same
 // formula) apart from the strips, whose render the board contracts into madd.s and the host does not.
