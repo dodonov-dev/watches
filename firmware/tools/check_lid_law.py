@@ -41,7 +41,7 @@ the trig agrees, else within 1e-3 px / 1e-4 in q; finite, q in [0, 1]. The stand
 every geometry: sB >= sF on the lid's rows, sF non-decreasing in |b| from the centre outward. Pins (lidRowSample):
 r 16.5, Ro 25: b / r 0 / .5 / 1 / 1.2 / 1.33723 -> sF -6.878 / -6.237 / -3.997 / -2.327 / -0.639, sB 5.968 / 4.872 /
 -3.997 within 5e-3; thin wall (Ro = r): sF = -T sqrt(r^2 - b^2), sB = +T sqrt(r^2 - b^2) within 1e-4.
-The foam's pf (lidFoamPf, sim lidFoamPf): a grid of tau -0.5..0.6, delta -0.5..1.3 rad bit for bit; pins tau 13 deg,
+The foam's pf (lidFoamPf, sim lidFoamPf) and lidFoam's a, R, hz, wb (docs/fizz-meniscus/model.md): a grid of tau -0.5..0.6, delta -0.5..1.3 rad bit for bit; pins tau 13 deg,
 delta 9 deg -> 0.309 within 3e-3 (and a double model's D 0.455 / a 0.528 within 2e-3), tau 0 / e 10 -> 0.44 and
 tau 25 / e 22 -> 0.22 within 1e-2.
 The water's reach (lidReachL, b_L = min(Ro, r W / C), W = sqrt(n_l^2 - p^2), n_l 4/3): every row past it holds b_L's
@@ -181,7 +181,8 @@ int main(int argc, char **argv) {
       float o[LID_GLR_N1]; lidRowLightSample(L, b, tr[0], tr[1], tr[2], tr[3], r, Ro, o);
       printf("Xg"); for (float v : o) ph(v); printf("\n");
     } else if (n == 3 && !strcmp(w[0], "Q") && !nudge) {   // the foam's pf (no libm: the same on both modes)
-      printf("Pf"); ph(lidFoamPf(fh(w[1]), fh(w[2]))); printf("\n");
+      const LidFoam lf = lidFoam(fh(w[1]), fh(w[2]));
+      printf("Pf"); ph(lf.pf); ph(lf.a); ph(lf.R); ph(lf.hz); ph(lf.wb); ph(lidFoamPf(fh(w[1]), fh(w[2]))); printf("\n");
     } else if (n == 3 && !strcmp(w[0], "K") && !nudge) {
       printf("Y"); ph(lidKey(fh(w[1]), fh(w[2]))); printf("\n");
     } else if (n == 2 && !strcmp(w[0], "R") && have && !nudge) {   // the back contact band on S's hm (fed: the sim's)
@@ -521,6 +522,26 @@ def check_rows(X, nl, iStand, fails):
     # pf
     pS, pN, pF = ([w[0] for w in X_['Pf']] for X_ in (S, N, Fd))
     pfDiff = sum(1 for x, y, z in zip(pS, pN, pF) if not (x == y == z)) + abs(len(pS) - len(pN))
+    # lidFoam's other values (a, R, hz, wb; docs/fizz-meniscus/model.md) and lidFoamPf = its pf, every word bit for bit
+    wS, wN, wF = (X_['Pf'] for X_ in (S, N, Fd))
+    lfDiff = sum(1 for x, y, z in zip(wS, wN, wF) if not (x == y == z)) + sum(1 for w in wN if len(w) != 6 or w[5] != w[0])
+    if lfDiff: fails.append('foam lidFoam (bits)')
+    def foam(t, d):   # the double model: a, R(90 - e), sin(theta_w / 2), min(1, F(theta_w / 2) / F_ref) 48 / 49
+        n = 4 / 3; e = t + d; Q = math.sqrt(n * n - math.cos(e) ** 2); se = math.sin(e)
+        aa = n * se / (math.cos(d) * Q); R = (((se - Q) / (se + Q)) ** 2 + ((n * n * se - Q) / (n * n * se + Q)) ** 2) / 2
+        cw = Q / n; hz = math.sqrt((1 - cw) / 2); ci = math.sqrt((1 + cw) / 2); s2 = 1 - ci * ci; fb = 1
+        if n * n * s2 < 1:
+            ct = math.sqrt(1 - n * n * s2); fb = (((n * ci - ct) / (n * ci + ct)) ** 2 + ((ci - n * ct) / (ci + n * ct)) ** 2) / 2
+        return aa, R, hz, min(1, fb / 0.0463394) * 48 / 49
+    lfBad = 0; lfGot = []
+    for ((t, d), _, _), w in zip(PF_PINS, wS):
+        v = [fl(h) for h in w[1:5]]; m = foam(t, d); lfBad += any(abs(x - y) > 2e-5 for x, y in zip(v, m))
+        lfGot.append(f'tau {math.degrees(t):.0f} delta {math.degrees(d):.0f}: a {v[0]:.4f} R {v[1]:.4f} hz {v[2]:.4f} wb {v[3]:.4f}')
+    sv = [fl(h) for h in wS[0][1:5]]   # the stand: Astra's 0.52777 / 0.11205 / 0.37508 / 0.4634 x 48 / 49
+    lfBad += any(abs(x - y) > 1e-3 for x, y in zip(sv, (0.52777, 0.11205, 0.37508, 0.4634 * 48 / 49)))
+    if lfBad: fails.append('foam lidFoam pins')
+    out.append(f'foam lidFoam: {len(wS)} (tau, delta), sim vs native {lfDiff} differ in a bit (or lidFoamPf != its pf); ' + '; '.join(lfGot)
+               + f'; stand want a 0.528 R 0.112 hz 0.375 wb 0.454 (Astra fizz-meniscus): {"ok" if not lfBad else "MOVED"}')
     if pfDiff or not pS: fails.append('foam pf (bits)')
     def model(t, d):
         n = 4 / 3; e = t + d; Q = math.sqrt(n * n - math.cos(e) ** 2); K = math.sin(e) / math.cos(d); rho = K * math.cos(e) / Q

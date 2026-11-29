@@ -8,7 +8,7 @@
 // the foam: "Q tau delta" -> "Pf lidFoamPf". tanT .. cth are lidLawBuild's own first lines (the inputs of its sample loop, which the native side can be
 // fed): if they drifted from lidLaw.ts the fed tables would stop matching the sim's bit for bit.
 const fs = require('fs'); declare const process: any; declare function require(m: string): any;
-import { LID_N, lidFoamPf, lidGloss, lidKey, lidLawBuild, lidOpacity, lidReachL, lidRimW, lidRowLightSample, lidRowSample, lidRowsBuild, lidWet, newLidLaw, newLidRows } from '../src/lidLaw';
+import { LID_N, lidFoam, lidFoamPf, lidGloss, lidKey, lidLawBuild, lidOpacity, lidReachL, lidRimW, lidRowLightSample, lidRowSample, lidRowsBuild, lidWet, newLidLaw, newLidRows } from '../src/lidLaw';
 const F = Math.fround;
 const buf = new DataView(new ArrayBuffer(4));
 const fromHex = (h: string): number => { buf.setUint32(0, parseInt(h, 16)); return buf.getFloat32(0); };
@@ -41,7 +41,7 @@ for (const line of fs.readFileSync(process.argv[2], 'utf8').split('\n')) {
     out.push(['Sr', ...lidRowSample(b, F(Math.tan(pose[0])), F(Math.tan(pose[1])), F(Math.sin(pose[1])), F(Math.cos(pose[1])), r, Ro).map(hex)].join(' '));
   } else if (w[0] === 'Q') {
     const [tau, delta] = w.slice(1).map(fromHex);
-    out.push('Pf ' + hex(lidFoamPf(tau, delta)));
+    out.push(['Pf', ...lidFoam(tau, delta).map(hex), hex(lidFoamPf(tau, delta))].join(' '));
   } else if (w[0] === 'K') {
     const [angle, key] = w.slice(1).map(fromHex);
     out.push('Y ' + hex(lidKey(angle, key)));

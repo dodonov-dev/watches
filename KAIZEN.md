@@ -1297,4 +1297,8 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
   strongly compressed lid can snap a column frame to frame.
 - Lid warp, per row: the along-tube offset is per column (u_c on the centre row); the side rows' own distortion through
   the steep side meniscus is not modelled.
+- Foam at the meniscus (docs/fizz-meniscus): fizzLit counts an exposed surface as lit past the escape cone (Astra Q3b);
+  the bubble masks round x to 1/4 px (vs the sim up to ~124/255 on overlapping foam at fizzPhys 1; pre-existing);
+  not built: the double image near the front line, foam faded with the lid's presentation; squashed foam is drawn
+  analytically (off the mask path): its board cost unmeasured beyond the frame-rate reading.
 

@@ -520,6 +520,7 @@ struct BandVeil {
 };
 struct DiscRow {
   float fx, dy, r, in2, out2, offX, offY, kc, core2Lo, core2Hi, wallT;
+  float sq, sx;                                 // the surface image's squash along the tube and 1 / it (1: a round disc; docs/fizz-meniscus/model.md)
   BandVeil v;
   int veilLo, veilHi;                           // first ix the time-edge band can veil / last ix + 1 the home-edge band can (INT_MAX / INT_MIN when no band)
   float blickK, bX, bY, rbOut, bIn2, bOut2;    // pinpoint: fizzBlick, centre offset, rb + 0.5, (rb - 0.5)^2 and (rb + 0.5)^2 with margins
@@ -598,10 +599,11 @@ static inline uint16_t blend565L(uint16_t a, const RimLanes &B, int T) {   // ==
 template <bool BLICK>
 static void __attribute__((noinline)) discRowT(uint16_t *row, int ixa, int ixb, const DiscRow &d) {
   const float fx = d.fx, dy = d.dy, dy2 = dy * dy, r = d.r, in2 = d.in2, out2 = d.out2, offX = d.offX, offY = d.offY, wallT = d.wallT;
+  const float sq = d.sq, sx = d.sx;   // dx in the bubble's frame: (ix + 0.5 - fx) sx; its spans on the panel x sq
   if (dy2 >= out2) return;   // every d2 = dx² + dy2 >= dy2 >= out2: nothing on this row
   const float bdy = BLICK ? dy - d.bY : 0, bRem = BLICK ? d.bOut2 - bdy * bdy : 0;   // pinpoint reach left for dx² on this row
   if (BLICK && !(bRem > 0)) { discRowT<false>(row, ixa, ixb, d); return; }   // out of the pinpoint's reach: the plain disc
-  { const float w = sqrtApprox(out2 - dy2) + 0.01f;   // the chord's half-width, plus margin
+  { const float w = sqrtApprox(out2 - dy2) * sq + 0.01f;   // the chord's half-width, plus margin
     const int lo = (int)fceil(fx - 0.5f - w), hi = (int)ffloor(fx - 0.5f + w);
     if (lo > ixa) ixa = lo; if (hi < ixb) ixb = hi; }
   const int x0 = d.mirror ? d.L - 1 - d.xsI : d.xsI, step = d.mirror ? -1 : 1;   // panel x = x0 + step * ix
@@ -613,11 +615,11 @@ static void __attribute__((noinline)) discRowT(uint16_t *row, int ixa, int ixb, 
   int cut[4], nc = 0;
   if (d.core && d.tintA <= 0) {
     const float cy = dy - offY, rem = d.core2Lo * (1 - 1e-4f) - cy * cy;
-    if (rem > 0) { const float hw = sqrtApprox(rem) - 0.01f; if (hw > 0) {
-      const int a = (int)fceil(fx + offX - hw - 0.5f), b = (int)ffloor(fx + offX + hw - 0.5f);
+    if (rem > 0) { const float hw = sqrtApprox(rem) * sq - 0.01f; if (hw > 0) {
+      const int a = (int)fceil(fx + offX * sq - hw - 0.5f), b = (int)ffloor(fx + offX * sq + hw - 0.5f);
       if (BLICK) {
-        const float bw = sqrtApprox(bRem) + 0.01f;
-        const int pa = (int)ffloor(fx + d.bX - bw - 0.5f), pb = (int)fceil(fx + d.bX + bw - 0.5f);
+        const float bw = sqrtApprox(bRem) * sq + 0.01f;
+        const int pa = (int)ffloor(fx + d.bX * sq - bw - 0.5f), pb = (int)fceil(fx + d.bX * sq + bw - 0.5f);
         const int b0 = b < pa - 1 ? b : pa - 1, a1 = a > pb + 1 ? a : pb + 1;
         if (a <= b0) { cut[nc++] = a; cut[nc++] = b0; }
         if (a1 <= b) { cut[nc++] = a1; cut[nc++] = b; }
@@ -640,7 +642,7 @@ static void __attribute__((noinline)) discRowT(uint16_t *row, int ixa, int ixb, 
   for (int k = 0; k < ns; k++)
   for (int ix = spanA[k]; ix <= spanB[k]; ix++) {
     FZC(FZ_PX_VISIT);
-    const float dx = ix + 0.5f - fx;
+    const float dx = (ix + 0.5f - fx) * sx;
     const float d2 = dx * dx + dy2;
     if (d2 >= out2) { FZC(FZ_PX_OUT); continue; }   // d > r + 0.5: no coverage
     float cov = (d2 <= in2 ? 1.0f : fmn(1, r + 0.5f - sqrtApprox(d2))) * wallT;
@@ -3494,10 +3496,10 @@ struct TickSeg { float dx, dy; int16_t x0, w, outer, inner; uint8_t ink; };
 // derives the rest of its DiscRow per band (the same expressions as before, so the same values), on its stack, and
 // fills the per-row fields there (the plan stays in PSRAM, written once a frame).
 struct alignas(64) BubblePlan {
-  float fx, r, offX, offY, bX, bY, tintA, y, m, pop;   // pop: the fade (wall transmission factor) of a popping bubble, else 1 (vPop: its a)
+  float fx, r, offX, offY, bX, bY, tintA, y, m, pop;   // pop: the fade (wall transmission factor) of a popping bubble, else 1 (vPop: its a), x the surface image's transmission
   float blickK, kV;                                     // the pinpoint's weight (fizzBlick, x depth vertical); the veil's k (k a popping; BandVeil)
   int16_t ixa, ixb, iyA, iyB;
-  uint16_t cBlick; bool blick; int8_t cls; uint8_t lvl; bool vPop; int16_t qt;   // size class (-1: none, a popping bubble swells), depth level, a vertical pop (BandVeil popA = pop); masked: x = qt / FIZZ_MQ
+  uint16_t cBlick; bool blick; int8_t cls; uint8_t lvl; bool vPop; int16_t qt;   // size class (-1: none, a popping bubble swells), depth level, a vertical pop (BandVeil popA = pop); masked: x = qt / FIZZ_MQ, analytic (cls -1): its squash x 16384 (the surface image)
 };
 // The fizz look of one tube (PSRAM, render_init): per size class (FIZZ_SIZES, v = 0.5 + (k + 0.5) / FIZZ_SIZES) the disc
 // set-up a bubble of that size takes (planBubble / bubbleRows took it per bubble) and its AA ring's coverage by d2,
@@ -3552,6 +3554,9 @@ struct FizzLook {
   // the pose's up (tube frame) as the fizz was last stepped (stepFizzTube; face up before the first): fizzPhys's key light
   // (sim fizzUp). Here, not in Tube: a Tube 12 B bigger changed the code of every tubes[idx] in IRAM (sizeof multiplies)
   Pose fizzUp;
+  // desk view, this frame's lid (drawTube, with Tube::lid; sim FizzLid sq / refl / hz / wb): the surface image's squash
+  // min(1, a), the surface's reflectance, the pinpoint's place and weight (lid_law.h lidFoam; docs/fizz-meniscus/model.md)
+  float lfSq, lfRefl, lfHz, lfWb;
 };
 static_assert(FIZZ_DEPTHS <= FIZZ_RIM_LEVELS && FIZZ_LIGHTS <= FIZZ_RIM_LEVELS && FIZZ_RIM_LEVELS <= 255, "cRim holds every level b.lvl names");
 static_assert(sizeof(BubblePlan) == 64, "one cache line a bubble");
@@ -4248,10 +4253,31 @@ static inline float fizzEndP(float r, float b, float inv2r, const FizzLid *lp) {
 static inline float fizzEndNegP(const FizzLid *l, int s, float r) { return l && l->on && s > 0 && l->pf < 0 ? -r * l->pf + FIZZ_END_SLACK : 0.0f; }
 // The lid's rule from the frame's T, tau (signed), delta (fizzSinCos: the sim's float32 port gives the same bits; once a
 // frame): pf through the flat surface (lid_law.h lidFoamPf), tanT the level plane's slope.
-static FizzLid fizzLidOf(float T, float tau, float delta, float R) {
-  if (!(T > 0)) return {false, 0, 0, 0};
+// foam: lidFoam's values for the drawn foam (the surface image: docs/fizz-meniscus/model.md), kept by the caller in FizzLook
+// (a bigger Tube changes the code of every tubes[idx] in IRAM).
+static FizzLid fizzLidOf(float T, float tau, float delta, float R, LidFoam &foam) {
+  if (!(T > 0)) { foam = {0, 1, 0, 0, 0}; return {false, 0, 0, 0}; }
   float st, ct; lidSinCosS(tau, st, ct);   // tau signed (< 0 forward); |delta| <= 75 deg
-  return {true, R, lidFoamPf(tau, delta), st / ct};
+  foam = lidFoam(tau, delta);
+  return {true, R, foam.pf, st / ct};
+}
+// Desk view (docs/fizz-meniscus/model.md; sim fizzLidF32): the share of a bubble drawn at x (radius r, its row's front line
+// S) that is its image through the surface, the drawn disc's area above S: C(q) = 1/2 + 2q/pi + (1/2 - 2/pi) q^3,
+// q = (x - S) / r (0 at q <= -1, 1 at q >= 1). One division.
+static inline __attribute__((always_inline)) float fizzLidF(float x, float S, float r) {
+#ifdef FIZZ_MENISCUS_OFF   // the parity check's control (tools/test_compare_device.py): the surface image off
+  return 0;
+#endif
+  const float q = (x - S) / r;
+  if (!(q > -1)) return 0;
+  if (q >= 1) return 1;
+  return clampf((0.5f + q * 0.636619772f) + ((q * q) * q) * -0.136619772f, 0, 1);
+}
+// The drawn squash at share f, 1 + (sq - 1) f in 1 / 16384 (BubblePlan::qt of an analytic bubble), at least 1.
+static inline __attribute__((always_inline)) int fizzLidSqQ(float sq, float f) {
+  const float v = 1 + (sq - 1) * f;
+  const int q = (int)ffloor(v * 16384 + 0.5f);
+  return q > 1 ? q : 1;
 }
 // Whole-disc support of a bubble of radius r at display row yr: uc = min over its rows of L - h (its rim reaches L: the
 // endpoint zone starts FOAM_CATCH short of it), ut = min of L + P - h (where its centre parks), h the footprint's axial
@@ -5757,7 +5783,8 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
   float lidTau = 0, lidDelta = 0, lidEnd = 1;
   if (lidT > 0) { lidAngles(p, st.backTilt, lidTau, lidDelta); lidEnd = clampf((L - 0.5f - xe) / fmx(1, 2 * lidR * fabsf(tanf(lidTau))), 0, 1); }
   fizzLidT = lidT; fizzLidTau = lidT > 0 ? lidTau : 0; fizzLidDelta = lidT > 0 ? lidDelta : 0;   // the stepper's lid inputs (with strokeR)
-  lid = fizzLidOf(fizzLidT, fizzLidTau, fizzLidDelta, boreR(p));
+  { LidFoam lf; lid = fizzLidOf(fizzLidT, fizzLidTau, fizzLidDelta, boreR(p), lf);
+    if (look) { look->lfSq = lf.a < 1 ? lf.a : 1.0f; look->lfRefl = lf.R; look->lfHz = lf.hz; look->lfWb = lf.wb; } }
   // The liquid under the lid (lid_law.h; docs/lid-fill/model.md): its law when the pose's step or the look changed, and its
   // rows through the thick glass (lidRowsBuild: front / back line and the chord share q per row) when the pose's step or
   // the geometry changed. The drawn lid takes the rows' shape at the drawn slope, k = lidT / tg, about the ring xw - k sB0
@@ -6819,6 +6846,14 @@ FIZZ_IRAM float __attribute__((noinline)) Tube::planBubble(const Fizz &f, const 
   const FizzClass &c = fl.k[cls];
   const float r = pop < 1 ? (vPop ? fizzR(p, f.v) : fizzR(p, f.v) * (1 + 0.6f * (1 - pop))) : c.r;
   const float m = fizzMag(mag, H, f.y, r), ry = r / m, off = pop < 1 ? fmn(r * p.fizzShadeOff, r - 1) : c.off;   // core shift, centre kept in the disc (sim)
+  // Desk view (docs/fizz-meniscus/model.md; sim step 5): the share sF of the drawn disc above its row's front line is its
+  // image through the surface: squashed along the tube toward lfSq about r / 2 above the drawn centre, its contrast
+  // x (1 - sF R). Such a bubble is drawn analytically (its qt: the squash x 16384); sF 0: as before.
+  float sF = 0; int sqQ = 16384;
+  if (bd && lid.on && fx > fizzSurf[fy] - r) {
+    sF = fizzLidF(fx, fizzSurf[fy], r);
+    if (sF > 0) sqQ = fizzLidSqQ(fl.lfSq, sF);
+  }
   // Light direction in unsquashed disc space (liquid frame): x fixed toward screen-left, y toward the highlight row.
   const float ly = clampf((yHi - f.y) * invHalfH, -1, 1), nrm = rsqrtApprox(lxS * lxS + ly * ly);   // sim: exact 1/sqrt; <= 2.1e-7 rel.
   const float dirX = lxSign * lxS * nrm, dirY = ly * nrm;
@@ -6830,14 +6865,18 @@ FIZZ_IRAM float __attribute__((noinline)) Tube::planBubble(const Fizz &f, const 
   if (b.blick) { const float bk = pop < 1 ? 0.4f * (r - 1) : c.bk; b.bX = dirX * bk; b.bY = dirY * bk; b.cBlick = fl.cBlick[lvl][fy]; }
   else { b.bX = b.bY = 0; b.cBlick = 0; }
   b.tintA = fl.tintA[lvl];   // sim tintA
-  b.cls = (int8_t)(pop < 1 ? -1 : cls); b.lvl = (uint8_t)lvl;
+  b.cls = (int8_t)(pop < 1 || sF > 0 ? -1 : cls); b.lvl = (uint8_t)lvl;
   if (b.cls >= 0 && fl.masks) {   // by its mask: x rounded to the mask's steps
     const int qt = (int)ffloor(fx * FIZZ_MQ + 0.5f);
     b.qt = (int16_t)qt; b.fx = qt * (1.0f / FIZZ_MQ);
-  } else b.qt = 0;
+  } else {
+    b.qt = (int16_t)sqQ;   // analytic: the squash (discOf)
+    if (sF > 0) b.fx = fx + ((1 - sqQ * (1.0f / 16384)) * r) * 0.5f;   // about r / 2 above the drawn centre (sim fxD)
+  }
   b.ixa = (int16_t)(int)ffloor(b.fx - r - 1); b.ixb = (int16_t)(int)fceil(b.fx + r);
   b.iyA = (int16_t)(int)ffloor(f.y - ry - 1); b.iyB = (int16_t)(int)fceil(f.y + ry);
   b.y = f.y; b.m = m; b.pop = vPop ? popA : pop;
+  if (sF > 0) b.pop = b.pop * (1 - sF * fl.lfRefl);   // the surface's transmission (sim popW)
   b.vPop = vPop; b.kV = p.vertical ? fizzVeilK(f, kR, kL, fx, fizzSurf[fy], fizzSurfL[fy]) * popA : 0;
 #ifdef FIZZ_PROF
   fizzProf[FZ_BUBBLES]++; FZ_ADD(fizzProf, FZ_CYC_SETUP, fb0);
@@ -6887,13 +6926,25 @@ FIZZ_IRAM void __attribute__((noinline, optimize("fp-contract=off"))) Tube::plan
   const int lvl = (int)(K * (FIZZ_LIGHTS - 1) + 0.5f);
   b.lvl = (uint8_t)(lvl < 0 ? 0 : lvl > FIZZ_LIGHTS - 1 ? FIZZ_LIGHTS - 1 : lvl);   // (K in [0, 1]: a guard)
   const float offP = fmn(off, FIZZ_RING_KEEP);   // the ring thins, never opens
-  b.offX = b.offX + ((-offP * o.cx) - b.offX) * phys; b.offY = b.offY + ((-offP * o.cy) - b.offY) * phys;
+  // the surface image (its share sF, planBubble's): the overhead key cannot reach its ring through the surface (total
+  // reflection there): no lit side; its pinpoint at hz r toward the back line, weight wb x the view path's (sim step 5)
+  float lcx = o.cx, lcy = o.cy, lhx = r * lit.hx, lhy = r * lit.hy, lwl = o.wl;
+  if (bd && lid.on && fx > fizzSurf[fy] - r) {
+    const float sF = fizzLidF(fx, fizzSurf[fy], r);
+    if (sF > 0) {
+      const float k1 = 1 - sF;
+      lcx = lcx * k1; lcy = lcy * k1;
+      lhx = lhx + ((r * fl.lfHz) - lhx) * sF; lhy = lhy - lhy * sF;
+      lwl = lwl + ((fl.lfWb * o.tv) - lwl) * sF;
+    }
+  }
+  b.offX = b.offX + ((-offP * lcx) - b.offX) * phys; b.offY = b.offY + ((-offP * lcy) - b.offY) * phys;
   const float bX0 = dirX * bk, bY0 = dirY * bk;
   const float bk0 = b.blickK * depthK;
-  b.blickK = bk0 + (p.fizzBlick * o.wl - bk0) * phys;
+  b.blickK = bk0 + (p.fizzBlick * lwl - bk0) * phys;
   b.tintA = tint0 + ((p.bubbleDark * o.tv) * o.sk - tint0) * phys;
   b.blick = (pop < 1 ? r >= 2.5f && p.fizzBlick > 0 : c.blick) && b.blickK > 0;
-  if (b.blick) { b.bX = bX0 + (r * lit.hx - bX0) * phys; b.bY = bY0 + (r * lit.hy - bY0) * phys; b.cBlick = ff.blickC; }
+  if (b.blick) { b.bX = bX0 + (lhx - bX0) * phys; b.bY = bY0 + (lhy - bY0) * phys; b.cBlick = ff.blickC; }
   else { b.bX = b.bY = 0; b.cBlick = 0; }
 }
 // A planned bubble's rows in [r0, r1): its DiscRow on the stack, the disc set-up derived from the plan as planBubble
@@ -6902,6 +6953,8 @@ FIZZ_IRAM void __attribute__((noinline, optimize("fp-contract=off"))) Tube::plan
 // its own radius as planBubble derived it before (the same expressions, so the same values).
 void Tube::discOf(const BubblePlan &b, DiscRow &d) const {
   d.fx = b.fx; d.offX = b.offX; d.offY = b.offY;
+  d.sq = 1; d.sx = 1;   // an analytic bubble's qt: its squash x 16384 (planBubble; 16384 none)
+  if (b.cls < 0 && b.qt != 16384) { d.sq = b.qt * (1.0f / 16384); d.sx = 1 / d.sq; }
   d.blick = b.blick;
   if (b.cls >= 0) {
     const FizzClass &c = look->k[b.cls];

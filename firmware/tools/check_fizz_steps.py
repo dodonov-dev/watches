@@ -829,7 +829,7 @@ static int lidSelftest() {
     t.fizzSurf[iy] = W - T * zr; t.strokeR[iy] = 2 * T * zr; t.fizzSurfL[iy] = -5000; t.strokeL[iy] = 0; mag[iy] = 1;
   }
   t.surfH = H; t.bodyH = H; t.bodyR = R; t.bodySize = p.fizzSize; t.bodyVar = p.fizzSizeVar;
-  t.fizzLidT = T; t.fizzLidTau = tau; t.fizzLidDelta = delta; t.lid = fizzLidOf(T, tau, delta, R);
+  t.fizzLidT = T; t.fizzLidTau = tau; t.fizzLidDelta = delta; { LidFoam lf; t.lid = fizzLidOf(T, tau, delta, R, lf); }
   // through the flat surface (lid_law.h lidFoamPf), in double: e = tau + delta, the disc halfway between the image's
   // centre (D r under the level line) and top (a r above that centre): pf = (1 + a) / 2 - D (> 0 here)
   const double e = (double)tau + delta, nl = 4.0 / 3, Q = sqrt(nl * nl - cos(e) * cos(e)), rho = sin(e) / cos(delta) * cos(e) / Q;

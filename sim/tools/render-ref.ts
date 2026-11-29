@@ -55,6 +55,16 @@ names.forEach((k, i) => trace(job[k].trace, job[k].traceWet, tubes[i]));
 if (Array.isArray(job.lightKeys)) job.lightKeys.forEach((v: number | null, i: number) => setLightKey(i, v === null ? NaN : v));
 else if (job.lightKeys !== 'live') names.forEach((_, i) => setLightKey(i, null));
 if (Array.isArray(job.hiTops)) job.hiTops.forEach((v: number | null, i: number) => setHiTop(i, v ?? undefined));
+// fizzLoad (firmware/tools/test_compare_device.py's foam scene): per tube the native's placed bubbles, rendered as they
+// are (no step; a spring's pool, fizzSource 1, so the frame adds none): { bodyH, slots: [x, y, v, life, z, body y, body z,
+// contact] per slot, the firmware's floats as decimals }.
+if (Array.isArray(job.fizzLoad)) job.fizzLoad.forEach((t: { bodyH: number; slots: number[][] } | null, i: number) => {
+  if (!t) return;
+  const f32 = Math.fround, n = t.slots.length, body = new Float32Array(2 * n), contact = new Uint8Array(n);
+  const slots = t.slots.map((w, k) => { body[2 * k] = w[5]; body[2 * k + 1] = w[6]; contact[k] = w[7]; return { x: f32(w[0]), y: f32(w[1]), v: f32(w[2]), life: f32(w[3]), z: f32(w[4]) }; });
+  fizzTestLoad(i, { fizz: slots, springClock: 0, springScatter: 0, body, contact, bodyH: t.bodyH, blocked: 0,
+    len: 0, exposed: 0, shift: 0, surf: new Float32Array(0), surfL: new Float32Array(0) });
+});
 if (job.fizzSteps) fizzJob(job.fizzSteps);
 else {
   renderFrame(tubes, tubeParams(job.params));   // each tube at its own px scale (LW_RES tube widths)

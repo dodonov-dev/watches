@@ -8,7 +8,7 @@ import {
 } from '@spec/layout';
 import type { Params } from './params';
 import { FIZZ_LIGHTS, FIZZ_RING_KEEP, fizzLightFrame, fizzLit, fizzTone, newFizzLit } from './fizzLight';
-import { type LidLaw, type LidRows, LID_BAND_FULL, LID_DENS, LID_WARP_W26, fizzSinCos32, lidDS, lidFoamPf, lidGlossRow, lidKey, lidLawBuild, lidOpacity, lidRimW, lidRowsBuild, lidWet, newLidLaw, newLidRows } from './lidLaw';
+import { type LidLaw, type LidRows, LID_BAND_FULL, LID_DENS, LID_WARP_W26, fizzSinCos32, lidDS, lidFoam, lidGlossRow, lidKey, lidLawBuild, lidOpacity, lidRimW, lidRowsBuild, lidWet, newLidLaw, newLidRows } from './lidLaw';
 import { BACK_TILT_MAX_DEG, boreR, columnLen, contactLeads, filmEta, filmFullPxS, mirrored, FILM_ETA_MAX, TRACE_FULL, type TubeState, type Pose } from './physics';
 
 export const fb = new Uint16Array(PANEL_W * PANEL_H);
@@ -1517,12 +1517,29 @@ const fizzEndSupport32 = (S: Float32Array, B: Float32Array, H: number, s: number
  *  P = r pf (signed; δ ≤ 75°; lidLaw.ts lidFoamPf: the bubble seen through the flat surface, the round disc halfway between
  *  its image's centre and top) over the level line at the bubble centre's depth; the drift's σ_z = −tan τ (the level
  *  plane). Once a frame. */
-interface FizzLid { on: boolean; R: number; pf: number; tanT: number }
+interface FizzLid { on: boolean; R: number; pf: number; tanT: number; sq: number; refl: number; hz: number; wb: number }
+/** sq = min(1, a), refl, hz, wb: lidFoam's (the foam seen through the surface: its squash, the surface's reflectance, the
+ *  pinpoint's place and weight; docs/fizz-meniscus/model.md). */
 function fizzLidOf32(T: number, tau: number, delta: number, R: number): FizzLid {
-  if (!(T > 0)) return { on: false, R: 0, pf: 0, tanT: 0 };
+  if (!(T > 0)) return { on: false, R: 0, pf: 0, tanT: 0, sq: 1, refl: 0, hz: 0, wb: 0 };
   const [st0, ct] = fizzSinCos32(Math.abs(tau));
   const st = tau < 0 ? -st0 : st0;   // τ signed (< 0 forward)
-  return { on: true, R, pf: lidFoamPf(tau, delta), tanT: F(st / ct) };
+  const [pf, a, refl, hz, wb] = lidFoam(tau, delta);
+  return { on: true, R, pf, tanT: F(st / ct), sq: Math.min(1, a), refl, hz, wb };
+}
+/** Desk view (docs/fizz-meniscus/model.md): the share of a bubble drawn at x (radius r, its row's front line S) that is its
+ *  image through the surface: the drawn disc's area above the front line, C(q) = 1/2 + 2q/π + (1/2 − 2/π) q³ (Astra's
+ *  cubic for the circular segment, error <= 0.009), q = (x − S) / r in [−1, 1]: 0 at q <= −1, 1 at q >= 1. Firmware fizzLidF. */
+function fizzLidF32(x: number, S: number, r: number): number {
+  const q = F(F(x - S) / r);
+  if (!(q > -1)) return 0;
+  if (q >= 1) return 1;
+  return clamp32(F(F(0.5 + F(q * F(0.636619772))) + F(F(F(q * q) * q) * F(-0.136619772))), 0, 1);
+}
+/** The drawn squash at share f: 1 + (sq − 1) f, kept to 1 / 16384 (the firmware's BubblePlan holds it in an int16). */
+function fizzLidSqQ(sq: number, f: number): number {
+  const v = F(1 + F(F(sq - 1) * f));
+  return Math.max(1, Math.floor(F(F(v * 16384) + 0.5)));
 }
 function fizzLidK32(y: number, z: number, R: number): number {
   const zR = F(Math.sqrt(Math.max(0, F(F(R * R) - F(y * y)))));
@@ -3185,6 +3202,18 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
       // Ring 1 px thick at its thinnest (core radius r − 1); the core shifts away from the light by fizzShadeOff·r,
       // clamped so its centre stays in the disc: the ring thickens on the lit side, may open on the shaded side.
       const m = fizzMag(mag, H, f.y, r), ry = r / m, off = Math.min(r * p.fizzShadeOff, r - 1);
+      // Desk view (docs/fizz-meniscus/model.md): the share sF of the drawn disc above its row's front line is its image
+      // through the surface: squashed along the tube toward a sq (the image's axial semi-axis), about the point r / 2 above
+      // the drawn centre (a parked bubble's ellipse is then the image: centre L - D r, semi-axis a r), its contrast x
+      // (1 - sF R) (the surface's reflectance at the view's incidence). sF 0: today's disc, these values unused.
+      let sF = 0, sxS = 1, sqS = 1, fxD = fx, tS = 1;
+      if (vb && lidRule && fx > F(surf[fy] - F(r))) {
+        sF = fizzLidF32(fx, surf[fy], F(r));
+        if (sF > 0) {
+          sqS = F(fizzLidSqQ(lidRule.sq, sF) / 16384); sxS = F(1 / sqS);
+          fxD = F(fx + F(F(F(1 - sqS) * F(r)) * 0.5)); tS = F(1 - F(sF * lidRule.refl));
+        }
+      }
       // Light direction in unsquashed disc space (liquid frame): x fixed toward screen-left, y toward the highlight row.
       const ly = Math.max(-1, Math.min(1, (yHi - f.y) / (H / 2))), nrm = 1 / Math.sqrt(lxS * lxS + ly * ly);
       const dirX = lxSign * lxS * nrm, dirY = ly * nrm;
@@ -3212,28 +3241,38 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         const K = F(depthK + F(F(fizzLitO.K - depthK) * phys));
         KT = Math.round(Math.trunc(F(F(K * (FIZZ_LIGHTS - 1)) + 0.5)) * 256 / (FIZZ_LIGHTS - 1));
         const offP = Math.min(off, FIZZ_RING_KEEP);   // the ring thins, never opens
-        offX = F(offX + F(F(F(-offP * fizzLitO.cx) - offX) * phys)); offY = F(offY + F(F(F(-offP * fizzLitO.cy) - offY) * phys));
-        bX = F(bX + F(F(F(r * lit.hx) - bX) * phys)); bY = F(bY + F(F(F(r * lit.hy) - bY) * phys));
+        // the surface image (sF): the overhead key cannot reach its ring through the surface (total reflection there, Astra
+        // fizz-meniscus 3b): no lit side; its pinpoint at hz r toward the back line, weight wb x the view path's
+        let lcx = fizzLitO.cx, lcy = fizzLitO.cy, lhx = F(r * lit.hx), lhy = F(r * lit.hy), lwl = fizzLitO.wl;
+        if (sF > 0 && lidRule) {
+          const k1 = F(1 - sF);
+          lcx = F(lcx * k1); lcy = F(lcy * k1);
+          lhx = F(lhx + F(F(F(r * lidRule.hz) - lhx) * sF)); lhy = F(lhy - F(lhy * sF));
+          lwl = F(lwl + F(F(F(lidRule.wb * fizzLitO.tv) - lwl) * sF));
+        }
+        offX = F(offX + F(F(F(-offP * lcx) - offX) * phys)); offY = F(offY + F(F(F(-offP * lcy) - offY) * phys));
+        bX = F(bX + F(F(lhx - bX) * phys)); bY = F(bY + F(F(lhy - bY) * phys));
         const bk0 = F(blickK * depthK);
-        blickK = F(bk0 + F(F(F(p.fizzBlick * fizzLitO.wl) - bk0) * phys));
+        blickK = F(bk0 + F(F(F(p.fizzBlick * lwl) - bk0) * phys));
         tintA = F(tintA + F(F(F(F(p.bubbleDark * fizzLitO.tv) * fizzLitO.sk) - tintA) * phys));
         cBlickD = blickC;
       }
       const blick = r >= 2.5 && blickK > 0;
+      const popW = sF > 0 ? F((vPop ? popA : pop) * tS) : vPop ? popA : pop, popV = vPop ? popW : popA;   // x the surface's transmission (firmware b.pop)
       for (let iy = Math.floor(f.y - ry - 1); iy <= Math.ceil(f.y + ry); iy++) {
         if (iy < 0 || iy >= H) continue;
-        const wallT = pal.dryT[iy] * (vPop ? popA : pop);   // bubbles live in the bore: invisible where the ray only sees the wall band
+        const wallT = pal.dryT[iy] * popW;   // bubbles live in the bore: invisible where the ray only sees the wall band
         if (wallT <= 0) continue;
         const cRimD = shadeRow(KT >= 0 ? blend565T(pal.rows[iy], blend565T(pal.bubbleRimRows[iy], rimLit, physT), KT)
           : depthK < 1 ? blend565(pal.rows[iy], pal.bubbleRimRows[iy], depthK) : pal.bubbleRimRows[iy], iy);
         const cBlickR = shadeRow(cBlickD, iy);   // the centre row's pinpoint in this row's shade
-        for (let ix = Math.floor(fx - r - 1); ix <= Math.ceil(fx + r); ix++) {
-          const dx = ix + 0.5 - fx, dy = (iy + 0.5 - f.y) * m;
+        for (let ix = Math.floor(fxD - r - 1); ix <= Math.ceil(fxD + r); ix++) {
+          const dx = (ix + 0.5 - fxD) * sxS, dy = (iy + 0.5 - f.y) * m;   // dx in the bubble's frame (sxS: the surface image's squash)
           const d = Math.sqrt(dx * dx + dy * dy);
           let cov = Math.min(1, r + 0.5 - d) * wallT;
           if (cov <= 0) continue;
           // Veil by the pixel's footprint over each band: continuous as the edge moves.
-          cov = bandVeil(ix, iy, cov, popA, kV);
+          cov = bandVeil(ix, iy, cov, popV, kV);
           const cx = dx - offX, cy = dy - offY, dc = Math.sqrt(cx * cx + cy * cy);
           const inCore = r >= 1.5 && dc < r - 1;
           let g = 0;

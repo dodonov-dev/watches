@@ -315,9 +315,29 @@ export function lidRowsBuild(o: LidRows, law: LidLaw, H: number, tau: number, de
  *  the round disc halfway between the image's centre and its top: pf = (1 + a) / 2 − D. Float32 by fizzSinCos32
  *  (firmware lidFoamPf). */
 export const LID_NL = F(4 / 3);
-export function lidFoamPf(tau: number, delta: number): number {
+export function lidFoamPf(tau: number, delta: number): number { return lidFoam(tau, delta)[0]; }
+/** The foam seen through the surface (docs/fizz-meniscus/model.md; Astra docs/fizz-meniscus/astra-model.md), per frame:
+ *  [pf, a, R, hz, wb]. pf as lidFoamPf; a the image's axial semi-axis per r_b (the squash); R the surface's Fresnel
+ *  reflectance at the view's incidence 90° − e (unpolarised: ((sin e − Q) / (sin e + Q))², ((n² sin e − Q) / (n² sin e + Q))²
+ *  averaged; the surface image keeps 1 − R of its contrast); hz = sin(θ_w / 2), cos θ_w = Q / n (the pinpoint of an
+ *  overhead key seen along the refracted view, per r_b from the image centre toward the back line, before the squash);
+ *  wb its weight against fizzBlick's calibration (the stand's 77° between light and view): min(1, F(θ_w / 2) / F_ref) x
+ *  (1 − R(0)) = 48 / 49 (the key's entry), F water to air. Float32 by fizzSinCos32 (firmware lidFoam). */
+const LID_FREF = F(0.0463394), LID_T0 = F(48 / 49);
+export function lidFoam(tau: number, delta: number): [number, number, number, number, number] {
   const [st, ct] = sinCosS32(tau), [sd, cd] = sinCosS32(delta), [se, ce] = sinCosS32(F(tau + delta));
   const Q = F(Math.sqrt(F(F(LID_NL * LID_NL) - F(ce * ce)))), K = F(se / cd), rho = F(F(K * ce) / Q);
   const Tg = F(F(st / ct) + F(sd / cd)), D = F(F(st * Tg) + rho), a = F(F(LID_NL * se) / F(cd * Q));
-  return F(F(F(1 + a) * 0.5) - D);
+  const n2s = F(F(LID_NL * LID_NL) * se), rs = F(F(se - Q) / F(se + Q)), rp = F(F(n2s - Q) / F(n2s + Q));
+  const R = F(F(F(rs * rs) + F(rp * rp)) * 0.5);
+  const cw = F(Q / LID_NL), s2 = F(F(1 - cw) * 0.5), ci = F(Math.sqrt(F(F(1 + cw) * 0.5))), hz = F(Math.sqrt(s2));
+  let fb = 1;
+  const t2 = F(F(LID_NL * LID_NL) * s2);
+  if (t2 < 1) {
+    const ctt = F(Math.sqrt(F(1 - t2))), nci = F(LID_NL * ci), nct = F(LID_NL * ctt);
+    const bs = F(F(nci - ctt) / F(nci + ctt)), bp = F(F(ci - nct) / F(ci + nct));
+    fb = F(F(F(bs * bs) + F(bp * bp)) * 0.5);
+  }
+  const wb = F(Math.min(1, F(fb / LID_FREF)) * LID_T0);
+  return [F(F(F(1 + a) * 0.5) - D), a, R, hz, wb];
 }

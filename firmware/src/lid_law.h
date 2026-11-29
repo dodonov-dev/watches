@@ -320,10 +320,29 @@ static void __attribute__((noinline)) lidRowsBuild(float *sF, float *sB, float *
 // depth, pf r_b: e = tau + delta, Q = sqrt(n_l^2 - cos^2 e), K = sin e / cos delta, rho = K cos e / Q, T = tan tau +
 // tan delta, D = sin tau T + rho, a = n_l sin e / (cos delta Q), pf = (1 + a) / 2 - D. tau / delta signed (lidAngles).
 #define LID_NL ((float)(4.0 / 3))
-static inline float lidFoamPf(float tau, float delta) {
+// The foam seen through the surface (docs/fizz-meniscus/model.md; sim lidFoam), per frame: pf as above; a the image's axial
+// semi-axis per r_b (the squash); R the surface's Fresnel reflectance at the view's incidence 90 - e; hz = sin(theta_w / 2)
+// (cos theta_w = Q / n: the overhead key's pinpoint seen along the refracted view, per r_b toward the back line); wb its
+// weight against fizzBlick's calibration, min(1, F(theta_w / 2) / F_ref) x 48 / 49.
+#define LID_FREF 0.0463394f
+#define LID_T0 ((float)(48.0 / 49))
+struct LidFoam { float pf, a, R, hz, wb; };
+static inline LidFoam lidFoam(float tau, float delta) {
   float st, ct, sd, cd, se, ce; lidSinCosS(tau, st, ct); lidSinCosS(delta, sd, cd); lidSinCosS(tau + delta, se, ce);
   const float Q = LID_SQRT(LID_NL * LID_NL - ce * ce), K = se / cd, rho = (K * ce) / Q;
   const float Tg = st / ct + sd / cd, D = st * Tg + rho, a = (LID_NL * se) / (cd * Q);
-  return (1 + a) * 0.5f - D;
+  const float n2s = (LID_NL * LID_NL) * se, rs = (se - Q) / (se + Q), rp = (n2s - Q) / (n2s + Q);
+  const float R = (rs * rs + rp * rp) * 0.5f;
+  const float cw = Q / LID_NL, s2 = (1 - cw) * 0.5f, ci = LID_SQRT((1 + cw) * 0.5f), hz = LID_SQRT(s2);
+  float fb = 1;
+  const float t2 = (LID_NL * LID_NL) * s2;
+  if (t2 < 1) {
+    const float ctt = LID_SQRT(1 - t2), nci = LID_NL * ci, nct = LID_NL * ctt;
+    const float bs = (nci - ctt) / (nci + ctt), bp = (ci - nct) / (ci + nct);
+    fb = (bs * bs + bp * bp) * 0.5f;
+  }
+  const float q = fb / LID_FREF, wb = (q < 1 ? q : 1.0f) * LID_T0;
+  return {(1 + a) * 0.5f - D, a, R, hz, wb};
 }
+static inline float lidFoamPf(float tau, float delta) { return lidFoam(tau, delta).pf; }
 #pragma GCC pop_options
