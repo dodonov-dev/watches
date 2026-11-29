@@ -504,12 +504,13 @@ static inline float sqrtExact(float x) {
 // The rows through the thick glass (lid_law.h lidRowsBuild, sim lidRowsT): sF / sB / q per row and rk, for the law's pose
 // key; key[4..6] the bore, the outer radius and the rows they were built for. New fields last: the others' offsets kept.
 struct LidLawState { LidLaw law; float key[4]; float pb; float q[TUBE_HEIGHT_MAX]; float rimW; uint16_t gloss; float dens;
-                     float sF[TUBE_HEIGHT_MAX], sB[TUBE_HEIGHT_MAX]; LidRowsK rk; float keyG[3]; };
+                     float sF[TUBE_HEIGHT_MAX], sB[TUBE_HEIGHT_MAX]; LidRowsK rk; float keyG[3];
+                     float glR[TUBE_HEIGHT_MAX * LID_GLR_N1]; };   // glR: the rows' light (lidRowsSamples), LID_GLR_N1 a row
 struct BandVeil {
   float sR, sL, bR, bL, veilA, pullR, pullL;   // surface fronts, band widths, FOAM_VEIL x stroke opacity, pulls
   float pR, pL, hw, bkR, bkL, rmR, rmL, ivR, ivL;   // the band's profiles in the bubble's columns, its overlap into the body, blick / rim weights, 1 / (width + hw)
   float popA, kV;
-  const LidLawState *lidR; float lqR, lbR;     // desk view: the time edge's band is the lid (lidRow's layers; null: none), the row's chord share x the lid's depth, its back contour weight
+  const LidLawState *lidR; int iyR; float lbR;   // desk view: the time edge's band is the lid (lidRow's layers; null: none), the bubble row (its q, its light), its back contour weight
 };
 struct DiscRow {
   float fx, dy, r, in2, out2, offX, offY, kc, core2Lo, core2Hi, wallT;
@@ -543,13 +544,13 @@ static float __attribute__((noinline)) bandVeil(int ix, const BandVeil &v, float
     if (!(c > 0)) return;
     cB += c;
     if (lid) {   // the lid as lidRow draws it: the liquid's fill (its law at the law's own coordinate up), the light up to the
-      // back contact band (lidGloss), the front rim on the front line, the back contact band (rw at most w / 3). up: a
+      // back contact band (lidGlossRow: the row's light), the front rim on the front line, the back contact band (rw at most w / 3). up: a
       // division per veiled lid pixel (the side view's fill wedge above pays one too; veilRow is inlined into IRAM kernels)
       const LidLawState &ls = *v.lidR;
       const float u = clampf(((lo + hi) * 0.5f + v.hw) * iv, 0, 1), us = u * u * (3 - 2 * u), up = (lo + hi) / (2 * w);
       const float rw = fmn(ls.rimW, w * (1.0f / 3));
-      const float af = fmn(1, ls.pb * fmn(1, w) * lidOpacity(ls.law, v.lqR, up) * c * (1 - v.pullR * us));
-      const float ab = fmn(1, bk * lidGloss(ls.law, up) * fmx(0, fmn(hi, w - rw) - lo));
+      const float af = fmn(1, ls.pb * fmn(1, w) * lidOpacity(ls.law, ls.q[v.iyR] * ls.dens, up) * c * (1 - v.pullR * us));
+      const float ab = fmn(1, bk * lidGlossRow(ls.glR + v.iyR * LID_GLR_N1, up) * fmx(0, fmn(hi, w - rw) - lo));
       const float arF = fmn(1, rm * fmx(0, fmn(hi, 0.5f) - fmx(lo, -0.5f))), arB = fmn(1, v.lbR * fmx(0, hi - fmx(lo, w - rw)));
       keep *= (1 - af) * (1 - ab) * (1 - arF) * (1 - arB);
     } else if (bk > 0 || rm > 0) {
@@ -787,12 +788,12 @@ static inline uint16_t mix565Q(uint16_t a, uint16_t b, int num, int den) {
 // lidDens, lidPb surfaceBand's share of it, read at the law's own coordinate (lo + hi) / 2w: 0 at the front line itself),
 // today's rim on the front line (rimK, 1 px centred on it), a liquid-tinted back contact band on the back line (rimBK,
 // rimW px: lid_law.h lidRimW, by the meniscus rise) and the key light up to it, weighted by the dish's slope toward the
-// viewer (blickK x lidGloss, blickC: the light's colour). One write per pixel: a single layer as
+// viewer, all round (blickK x lidGlossRow on glRow, the row's light, blickC: the light's colour). One write per pixel: a single layer as
 // bandRow, several bg (1 - A) + P (premultiplied, no division). In flash: drawn only with params viewElevation on.
 static void __attribute__((noinline)) lidRow(uint16_t *row, int xa, int xb, float xm, float hw, float w, float invWidth, float a,
                                              float blickK, float pull, float rimK, float rimBK, uint16_t inner,
                                              uint16_t outer, uint16_t liquid, uint16_t blickC, uint16_t rimC, uint16_t rimBC,
-                                             const LidLaw &law, float lq, float lidPb, float rimW) {
+                                             const LidLaw &law, float lq, float lidPb, float rimW, const float *glRow) {
   if (xa < 0) xa = 0; if (xb > PANEL_W) xb = PANEL_W;
   // (the band at most a third of the lid's height on this row: sim lid())
   const float rw = fmn(rimW, w * (1.0f / 3)), bLo = w - rw, pw = lidPb * fmn(1, w), invW2 = 0.5f / w;   // a division per row, none per pixel
@@ -806,7 +807,7 @@ static void __attribute__((noinline)) lidRow(uint16_t *row, int xa, int xb, floa
     const uint16_t c = blend565(inner, outer, us);
     const float up = (lo + hi) * invW2;
     const float af = pw * lidOpacity(law, lq, up) * coverage * (1 - pull * us);
-    const float ab = a * blickK * lidGloss(law, up) * fmx(0, fmn(hi, bLo) - lo);   // the light (sim lid())
+    const float ab = a * blickK * lidGlossRow(glRow, up) * fmx(0, fmn(hi, bLo) - lo);   // the light, the row's (sim lid())
     const float arF = a * rimK * fmx(0, fmn(hi, 0.5f) - fmx(lo, -0.5f));
     const float arB = a * rimBK * fmx(0, hi - fmx(lo, bLo));
     RGB P{0, 0, 0}; float A = 0; int nL = 0; uint16_t cLast = 0;
@@ -1233,7 +1234,7 @@ static inline uint16_t throughLiquid(uint16_t bg, uint16_t mark, int T, int C, i
 // surfaceFill; 1 without a lid). The new fields last:
 // the hot kernels' offsets of the others unchanged.
 struct BandInfo { const float *xm[2], *w[2], *fill[2], *blick[2], *rim[2]; float pull[2], hw; bool mirror; int L; bool lid; float rimB;
-                  const LidLaw *law; const float *lidQ; float lidPb; float lidRimW; float lidDens; };
+                  const LidLaw *law; const float *lidQ; float lidPb; float lidRimW; float lidDens; const float *lidGlR; };   // lidGlR: the rows' light (LidLawState glR)
 // Liquid body bounds per tube row (panel frame) plus, when drawn, the surface band past them.
 struct Edges { const float *lo, *hi; const BandInfo *band = nullptr; };
 struct Mark {
@@ -1392,7 +1393,8 @@ static void digitRowColors(const Params &p, int bh, uint16_t *out) {
 
 // Which column is behind liquid; edges null (digits on top) = all wet.
 // Wet share of each panel column in 1/256 (sim wetShare): how many tube rows are liquid there (lo <= x < hi,
-// Mark's own test) — 256 where every row is, 0 where none is, the meniscus in between. A rear mark takes that
+// Mark's own test; the desk view's lid rows too, [hi, hi + lid height): a rear mark under it is seen through the surface)
+// — 256 where every row is, 0 where none is, the meniscus in between. A rear mark takes that
 // share of the liquid's refraction (source rows blended from the behind-air warp toward the behind-liquid one,
 // parallax scaled), so the warp grows as the surface passes over it. Built by drawTube into its own Tube's
 // table (Tube::wetShare, PSRAM from render_init): the two tubes render at the same time, one per core.
@@ -1400,8 +1402,10 @@ static void digitRowColors(const Params &p, int bh, uint16_t *out) {
 // last built from (keyH: its H, -1 = none), so a frame whose pairs all repeat keeps it (perf-cheap B3).
 static void buildWetShare(const Edges &e, int H, uint16_t *share, int16_t *run, int16_t *key, int &keyH) {
   bool same = keyH == H;   // false: the key holds no pairs for these rows (first use, another H): written, never read
+  const float *lid = e.band && e.band->lid ? e.band->w[0] : nullptr;   // the desk view's lid (time edge, never mirrored): its rows wet
   for (int ry = 0; ry < H; ry++) {
-    const int a = (int)fceil(clampf(e.lo[ry], 0, PANEL_W)), b = (int)fceil(clampf(e.hi[ry], 0, PANEL_W));
+    const float hiW = lid ? e.hi[ry] + lid[ry] : e.hi[ry];   // over the lid up to the back contact line (sim: the same float sum)
+    const int a = (int)fceil(clampf(e.lo[ry], 0, PANEL_W)), b = (int)fceil(clampf(hiW, 0, PANEL_W));
     if (!same || key[2 * ry] != a || key[2 * ry + 1] != b) { same = false; key[2 * ry] = (int16_t)a; key[2 * ry + 1] = (int16_t)b; }
   }
   if (same) return;
@@ -1862,9 +1866,9 @@ bool __attribute__((noinline)) Mark::bandMark(int x, int y, int ry, uint16_t c, 
   float through;
   if (lid) {
     // the lid's light runs up to its back contact band, weighted by the dish's slope toward the viewer (lidRow,
-    // lidGloss at the law's own coordinate), not the band's mid-dish patch
+    // the row's light all round, lidGlossRow at the law's own coordinate), not the band's mid-dish patch
     const float rw = fmn(b.lidRimW, wEff * (1.0f / 3));   // (at most a third of the lid's height there, as lidRow)
-    const float ab = fmn(1, b.blick[0][ry] * lidGloss(*b.law, (lo + hi) / (2 * wEff)) * fmx(0, fmn(hi, wEff - rw) - lo));
+    const float ab = fmn(1, b.blick[0][ry] * lidGlossRow(b.lidGlR + ry * LID_GLR_N1, (lo + hi) / (2 * wEff)) * fmx(0, fmn(hi, wEff - rw) - lo));
     const float arF = fmn(1, b.rim[0][ry] * fmx(0, fmn(hi, 0.5f) - fmx(lo, -0.5f)));
     const float arB = fmn(1, b.fill[0][ry] * fmn(1, wEff / 2) * b.rimB * fmx(0, hi - fmx(lo, wEff - rw)));
     through = (1 - ab) * (1 - arF) * (1 - arB);
@@ -5697,10 +5701,11 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
     // built for the pose's step (lidKey: held against the IMU's noise), the contact angle and the transparency
     LidLawState &ls = *lidLaw;
     const float kT = lidKey(lidTau, ls.key[0]), kD = lidKey(lidDelta, ls.key[1]);
-    if (!(ls.key[0] == kT && ls.key[1] == kD && ls.key[2] == p.contactAngle && ls.key[3] == p.liquidTransparency))
-      lidLawBuild(ls.law, kT, kD, p.contactAngle, p.liquidTransparency);
-    if (!(ls.key[0] == kT && ls.key[1] == kD && ls.keyG[0] == lidR && ls.keyG[1] == lidYc && ls.keyG[2] == (float)H))
-      lidRowsBuild(ls.sF, ls.sB, ls.q, H, ls.rk, kT, kD, lidR, lidYc);
+    const bool lawStale = !(ls.key[0] == kT && ls.key[1] == kD && ls.key[2] == p.contactAngle && ls.key[3] == p.liquidTransparency);
+    if (lawStale) lidLawBuild(ls.law, kT, kD, p.contactAngle, p.liquidTransparency);
+    // the rows and their light (glR: from the law's zc / cth too) when either changed
+    if (lawStale || !(ls.key[0] == kT && ls.key[1] == kD && ls.keyG[0] == lidR && ls.keyG[1] == lidYc && ls.keyG[2] == (float)H))
+      lidRowsBuild(ls.sF, ls.sB, ls.q, ls.glR, H, ls.rk, ls.law, kT, kD, lidR, lidYc);
     ls.key[0] = kT; ls.key[1] = kD; ls.key[2] = p.contactAngle; ls.key[3] = p.liquidTransparency;
     ls.keyG[0] = lidR; ls.keyG[1] = lidYc; ls.keyG[2] = (float)H;
     lidK = ls.rk.tg > 1e-6f ? lidT / ls.rk.tg : 0.0f;
@@ -5875,7 +5880,8 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
   }
   const BandInfo band{{edges, edgesL}, {strokeR, strokeL}, {bandFill[0], bandFill[1]}, {bandBlick[0], bandBlick[1]},
                       {bandRim[0], bandRim[1]}, {pullR, pullL}, softW * 0.5f, mir, L, lidT > 0, lidT > 0 ? lidRimB : 0.0f,
-                      lidT > 0 ? &lidLaw->law : nullptr, lidQ, lidPb, lidT > 0 ? lidLaw->rimW : LID_BACK_W, lidT > 0 ? lidLaw->dens : 1.0f};
+                      lidT > 0 ? &lidLaw->law : nullptr, lidQ, lidPb, lidT > 0 ? lidLaw->rimW : LID_BACK_W, lidT > 0 ? lidLaw->dens : 1.0f,
+                      lidT > 0 ? lidLaw->glR : nullptr};
   Edges bounds{boundLo, boundHi, hasLiquid && p.surfaceBand > 0 ? &band : nullptr};
   if (!p.ticksOnTop || !p.digitsOnTop) buildWetShare(bounds, H, wetShare, wetRun, wetKey, wetKeyH);
   TU_MARK(TU_BOUNDS);
@@ -6461,7 +6467,7 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
       int xa = (int)ffloor(xm - hw), xb = (int)fceil(xm + w); if (xa < xlo) xa = xlo; if (xb > xhi) xb = xhi;
       TCLIP(FB + ry * PANEL_W, PANEL_W);
       lidRow(FB + ry * PANEL_W, xa, xb, xm, hw, w, 1 / (w + hw), a, blickK, pullR, rimK, lidRimB * fmn(1, w / 2), inner, outer, bRows[ry], blickC, rimC, rimBC,
-             lidLaw->law, lidLaw->q[ry] * lidLaw->dens, lidLaw->pb, lidLaw->rimW);
+             lidLaw->law, lidLaw->q[ry] * lidLaw->dens, lidLaw->pb, lidLaw->rimW, lidLaw->glR + ry * LID_GLR_N1);
     };
     for (int ry = rb0; ry < rb1; ry++) {
       int xi = (int)ffloor(edges[ry]), xa = (int)ffloor(edgesL[ry]) + 1; if (xa < capX0[ry]) xa = capX0[ry];
@@ -6848,7 +6854,7 @@ inline void Tube::veilRow(BandVeil &v, int iy) const {
   v.veilA = fzVeilA; v.pullR = fzPullR; v.pullL = fzPullL;
   v.pR = v.sR + fzBandDx; v.pL = v.sL + fzBandDx; v.hw = fzBandHw;
   v.bkR = bandBlick[0][iy]; v.bkL = bandBlick[1][iy]; v.rmR = bandRim[0][iy]; v.rmL = bandRim[1][iy];
-  v.lidR = fzLid ? lidLaw : nullptr; v.lqR = fzLid ? lidLaw->q[iy] * lidLaw->dens : 0; v.lbR = fzLid ? bandFill[0][iy] * fmn(1, v.bR / 2) * fzLidRimB : 0;
+  v.lidR = fzLid ? lidLaw : nullptr; v.iyR = iy; v.lbR = fzLid ? bandFill[0][iy] * fmn(1, v.bR / 2) * fzLidRimB : 0;
   v.ivR = v.bR > 0 && (v.lidR || v.bkR > 0 || v.rmR > 0) ? 1 / (v.bR + v.hw) : 0;   // a division per veiled bubble row, not per pixel
   v.ivL = v.bL > 0 && (v.bkL > 0 || v.rmL > 0) ? 1 / (v.bL + v.hw) : 0;
 }
@@ -7172,7 +7178,7 @@ bool render_init(bool fast) {
     tb.traceMemo = (TraceMemo *)heap_caps_malloc(sizeof(TraceMemo), MALLOC_CAP_SPIRAM);
     if (tb.traceMemo) tb.traceMemo->valid = false;
     tb.traceStreakTab = (float *)heap_caps_malloc(TUBE_LENGTH_PX * sizeof(float), MALLOC_CAP_SPIRAM);
-    if ((tb.lidLaw = (LidLawState *)heap_caps_malloc(sizeof(LidLawState), MALLOC_CAP_SPIRAM))) {   // < 2.2 KB a tube
+    if ((tb.lidLaw = (LidLawState *)heap_caps_malloc(sizeof(LidLawState), MALLOC_CAP_SPIRAM))) {   // < 12 KB a tube (glR: 9.2 KB of it)
       for (float &k : tb.lidLaw->key) k = NAN;   // no law yet: the first build keys afresh (sim lidLawKey NaN)
       for (float &k : tb.lidLaw->keyG) k = NAN;
     }

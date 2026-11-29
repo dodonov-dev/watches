@@ -138,3 +138,34 @@ rho = K cos e / Q, T_geo = tan tau + tan delta, D = sin tau T_geo + rho, a = n_l
 centre and the place that keeps its top on the image's top: pf = (1 + a) / 2 - D (stand +0.31 r_b, was -0.014), in
 fizzLidOf. Taste, not the full optics: a bubble against the front glass is really seen through the wall (the surface
 route opens for it only from e ~34 deg at tau 13) and would not rise; one pf for all foam keeps the stepper's rule.
+
+## Seen through the surface; the meniscus lit all round (2026-11-29)
+The user, with a photo of the board (docs/lid-fill/photo-board-2026-11-29.png) and of a real vial
+(photo-vial-2026-11-29.png): "in general the back side of the surface should be shown more, with blicks on the side and
+on the back, and distortion — less with a thin distinguished line, as our rim. Yes, the rim should be there, but what is
+gone now (I think it was present before) is the liquid warp when seeing through the surface."
+
+What the sim shows (board-look-3-tuned, 10:46, the minutes lid over "45"): the part of a digit under the lid is the
+behind-air image (narrow, unshifted) and continues straight into the behind-liquid image (wider) below the front line;
+the side view warps the whole digit. Cause: a mark column's warp is its wet share (the share of its rows inside the
+liquid body, [lo, hi)); lid rows count as dry. The thick-glass lid (3d6981e) lowered the share further: the wall-band
+rows past the bore now end at the front line instead of the ring's height.
+
+Physics: a rear mark under the lid is seen through the surface: the ray enters the liquid there and runs through it to
+the back wall, so it takes the liquid's refraction (its across warp at the back interface, its apparent depth: the wet
+parallax), plus the meniscus' own lens near the walls. In the vial the background seen through the surface is visibly
+warped, strongest toward the walls.
+1. Warp: lid rows count as wet in a column's share (the run [lo, hi) extended over the lid, [hi, hi + lidH]). A mark
+   fully under the lid takes the behind-liquid warp and parallax; the share falls over the back contact line's curve
+   (apex to the side tips, ~10 px on the stand), so a mark warps progressively as the back line passes it: the
+   distortion at the back. Full weight is a choice (the true across lens is between the dry and the wet one: the ray's
+   front half is in air) made for a visible read, as in the vial.
+2. Light all round: the meniscus climbs every wall, and its steep ring reflects the room: bright at the back (tilted
+   toward the viewer: the key light) and at the sides (tilted sideways: the room at grazing incidence), not at the front
+   (tilted away; mostly hidden). The light's weight at a surface point with bore coordinates (y, z) (bore radius 1,
+   z toward the viewer) is ramp(rho cos theta; sin 8 deg .. sin 30 deg) x clamp((|y| - z) / rho, 0, 1),
+   rho = sqrt(y^2 + z^2): the dish's tilt toward the wall, times "the wall it climbs is a side or the back". On the
+   centre row (y = 0) this is today's gl(u). The point under lid position u of row b lies on that row's chord in the dry
+   bore, F + s (B - F), F = (Y_F, Z_F) / r, B = (Y_B, Z_B) / r (the thick-glass rows' contact points), s = (1 - z_c(u)) / 2
+   from the centre plane's own trace. Tabulated per row when the rows or the law change; read per pixel as gl is now.
+   The rim (back contact band) stays.

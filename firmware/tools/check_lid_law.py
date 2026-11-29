@@ -47,6 +47,12 @@ tau 25 / e 22 -> 0.22 within 1e-2.
 The water's reach (lidReachL, b_L = min(Ro, r W / C), W = sqrt(n_l^2 - p^2), n_l 4/3): every row past it holds b_L's
 front line (bits); tables with tau >= 0: no row above it; pin r 16.5, Ro 25, stand: b 22.1205 / 23 / 24 / 25 -> -0.5877
 within 5e-3, all equal. The eye at the 75 deg clamp (D75): the largest row-to-row front-line step, printed (r 16.5, Ro 25).
+The meniscus' light all round (glR, lidRowLight): the law's zc / cth in its tables (bit for bit, fed); glR on the first
+GLR_GEOMS geometries of every law, fed bit for bit, own trig within 1e-4, finite in [0, 1]; the centre row equals the law's
+gl at u_j within 1e-6 (every law, so the board pose's contactAngle 64 / 45 / 85 too); the board pose with contactAngle
+60, b / r 0.9: the side lit near u 0.5 (> 0.5). Its front (u 0) is not 0 there: the centre plane's front point is
+z_c(0) = 0.554, so the row's point is 0.22 of the way along its chord, (0.81, 0.46): |y| > z, a side, lit 0.345 by the
+weight as specified; the front reads 0 on the centre row.
 Also a native run under ASan / UBSan (--no-asan skips it). Exits 1 on any failure.
 """
 import argparse, math, os, random, struct, subprocess, sys, tempfile
@@ -64,7 +70,7 @@ static void ph(float f) { uint32_t u; memcpy(&u, &f, 4); printf(" %08x", u); }
 static int words(char *line, char **w, int n) {
   int k = 0; for (char *t = strtok(line, " \t\r\n"); t && k < n; t = strtok(nullptr, " \t\r\n")) w[k++] = t; return k;
 }
-#define LWORDS (1 + 7 + 3 * (LID_N + 1) + 1)
+#define LWORDS (1 + 7 + 4 * (LID_N + 1) + 2)
 // "L tanT tanD sd cd cth k8 inv1t lam keep hm gl" of the sim's output (fed mode)
 static bool readLaw(FILE *f, float *trig, LidLaw &L) {
   static char line[8192]; char *w[LWORDS + 4];
@@ -77,6 +83,8 @@ static bool readLaw(FILE *f, float *trig, LidLaw &L) {
     for (float &v : L.keep) v = fh(w[k++]);
     L.hm = fh(w[k++]);
     for (float &v : L.gl) v = fh(w[k++]);
+    for (float &v : L.zc) v = fh(w[k++]);
+    L.cth = fh(w[k++]);
     return true;
   }
   return false;
@@ -97,15 +105,18 @@ static void printReach(const float *tr, float r, float Ro) {   // "Rl": the fron
   float sF, sB, q; lidRowSample(lidReachL(r, Ro > r ? Ro : r, tr[2], tr[3]), tr[0], tr[1], tr[2], tr[3], r, Ro, sF, sB, q);
   printf("Rl"); ph(sF); printf("\n");
 }
-static void printRows(const float *tr, float r, float Ro, int H) {
+static float glR[RMAX * LID_GLR_N1];
+static void printGlR(int H) { printf("Rg"); for (int i = 0; i < H * LID_GLR_N1; i++) { ph(glR[i]); } printf("\n"); }
+static void printRows(const LidLaw &law, const float *tr, float r, float Ro, int H, bool g) {
   static float sF[RMAX], sB[RMAX], q[RMAX]; LidRowsK k;
-  lidRowsSamples(sF, sB, q, H, k, tr[0], tr[1], tr[2], tr[3], r, Ro);
+  lidRowsSamples(sF, sB, q, glR, H, k, law, tr[0], tr[1], tr[2], tr[3], r, Ro);
   printf("Rw"); for (int i = 0; i < 4; i++) ph(tr[i]); ph(k.tg); ph(k.sB0); ph(k.sFr);
   for (int i = 0; i < H; i++) { ph(sF[i]); }
   for (int i = 0; i < H; i++) { ph(sB[i]); }
   for (int i = 0; i < H; i++) { ph(q[i]); }
   printf("\n");
   printReach(tr, r, Ro);
+  if (g) printGlR(H);
 }
 int main(int argc, char **argv) {
   if (argc < 3) return 2;
@@ -126,7 +137,7 @@ int main(int argc, char **argv) {
           for (int i = 0; i < 5; i++) for (int sg = -1; sg <= 1; sg += 2) {
             float t2[5]; memcpy(t2, trig, sizeof t2); t2[i] = nextafterf(t2[i], sg * INFINITY);
             LidLaw V{}; lidLawSamples(V, t2[0], t2[1], t2[2], t2[3], t2[4]);
-            printf("N %d %d", i, sg); for (float v : V.lam) ph(v); for (float v : V.keep) ph(v); ph(V.hm); for (float v : V.gl) ph(v); printf("\n");
+            printf("N %d %d", i, sg); for (float v : V.lam) ph(v); for (float v : V.keep) ph(v); ph(V.hm); for (float v : V.gl) ph(v); for (float v : V.zc) ph(v); ph(V.cth); printf("\n");
           }
           continue;
         }
@@ -137,14 +148,15 @@ int main(int argc, char **argv) {
         S = L;
       }
       memcpy(trigW, trig, sizeof trigW);
-      printf("L"); for (float v : trig) ph(v); ph(L.k8); ph(L.inv1t); for (float v : L.lam) ph(v); for (float v : L.keep) ph(v); ph(L.hm); for (float v : L.gl) ph(v); printf("\n");
+      printf("L"); for (float v : trig) ph(v); ph(L.k8); ph(L.inv1t); for (float v : L.lam) ph(v); for (float v : L.keep) ph(v); ph(L.hm); for (float v : L.gl) ph(v); for (float v : L.zc) ph(v); ph(L.cth); printf("\n");
       have = true;
-    } else if (n == 4 && !strcmp(w[0], "G") && have && !nudge) {   // the lid's rows (fed: the sim's trig of them)
+    } else if ((n == 4 || n == 5) && !strcmp(w[0], "G") && have && !nudge) {   // the lid's rows (fed: the sim's trig of them)
       const float r = fh(w[1]), Ro = fh(w[2]); const int H = atoi(w[3]); if (H > RMAX) return 4;
+      const bool g = n == 5 && !strcmp(w[4], "g");
       float tr[4];
       if (fedMode) { if (!readRows(fedR, tr)) { fprintf(stderr, "fed: sim rows missing\n"); return 3; } }
       else {   // lidRowsBuild itself, and its trig printed
-        static float sF[RMAX], sB[RMAX], q[RMAX]; LidRowsK k; lidRowsBuild(sF, sB, q, H, k, tauW, deltaW, r, Ro);
+        static float sF[RMAX], sB[RMAX], q[RMAX]; LidRowsK k; lidRowsBuild(sF, sB, q, glR, H, k, L, tauW, deltaW, r, Ro);
         tr[0] = tanf(tauW); tr[1] = tanf(deltaW); tr[2] = sinf(deltaW); tr[3] = cosf(deltaW);
         printf("Rw"); for (int i = 0; i < 4; i++) ph(tr[i]); ph(k.tg); ph(k.sB0); ph(k.sFr);
         for (int i = 0; i < H; i++) { ph(sF[i]); }
@@ -152,14 +164,20 @@ int main(int argc, char **argv) {
   for (int i = 0; i < H; i++) { ph(q[i]); }
   printf("\n");
         printReach(tr, r, Ro);
+        if (g) printGlR(H);
         continue;
       }
-      printRows(tr, r, Ro, H);
+      printRows(L, tr, r, Ro, H, g);
     } else if (n == 4 && !strcmp(w[0], "S") && have && !nudge) {   // one row at b (the law's trig: fed the sim's, else its own)
       const float b = fh(w[1]), r = fh(w[2]), Ro = fh(w[3]);
       const float tr[4] = {fedMode ? trigW[0] : tanf(tauW), fedMode ? trigW[1] : tanf(deltaW), fedMode ? trigW[2] : sinf(deltaW), fedMode ? trigW[3] : cosf(deltaW)};
       float sF, sB, q; lidRowSample(b, tr[0], tr[1], tr[2], tr[3], r, Ro, sF, sB, q);
       printf("Sr"); ph(sF); ph(sB); ph(q); printf("\n");
+    } else if (n == 4 && !strcmp(w[0], "X") && have && !nudge) {   // the light along a row at b (the law's trig as for S)
+      const float b = fh(w[1]), r = fh(w[2]), Ro = fh(w[3]);
+      const float tr[4] = {fedMode ? trigW[0] : tanf(tauW), fedMode ? trigW[1] : tanf(deltaW), fedMode ? trigW[2] : sinf(deltaW), fedMode ? trigW[3] : cosf(deltaW)};
+      float o[LID_GLR_N1]; lidRowLightSample(L, b, tr[0], tr[1], tr[2], tr[3], r, Ro, o);
+      printf("Xg"); for (float v : o) ph(v); printf("\n");
     } else if (n == 3 && !strcmp(w[0], "Q") && !nudge) {   // the foam's pf (no libm: the same on both modes)
       printf("Pf"); ph(lidFoamPf(fh(w[1]), fh(w[2]))); printf("\n");
     } else if (n == 3 && !strcmp(w[0], "K") && !nudge) {
@@ -203,6 +221,10 @@ THIN_B = [0, 0.25, 0.5, 0.75, 0.9, 1.0]
 # at its value there: rows b 23 / 24 / 25 (Ro) equal b_L's (22.1205: just past it, clamped to it)
 WATER_B, WATER_SF = [22.1205, 23, 24, 25], -0.5877
 D75 = (math.radians(13), math.radians(75), 70, 0.08)   # the eye at the clamp (lidAngles' 75 deg): the row-to-row step
+# the meniscus' light all round (glR, lidRowLight): its table on the first GLR_GEOMS geometries of every law; the board pose
+# with contactAngle 60 (CA60): a row at b / r = 0.9 lit on its side near u = 0.5 (> 0.5), not at its front (u = 0: 0)
+GLR_GEOMS = 2
+CA60, CA60_B = (math.radians(13), math.radians(11), 60, 0.08), [0.9]
 PF_PINS = [((math.radians(13), math.radians(9)), 0.309, 3e-3), ((0.0, math.radians(10)), 0.44, 1e-2), ((math.radians(25), math.radians(-3)), 0.22, 1e-2)]
 # the light on the lid: gl at the back contact line on the board pose for contactAngle 64 / 45 / 85 (docs/lid-fill/model.md)
 GL_PINS = [((math.radians(13), math.radians(11), 64, 0.08), 0.829, 2e-3), ((math.radians(13), math.radians(11), 45, 0.08), 1.0, 0.0),
@@ -221,7 +243,7 @@ def make_job(laws, points, seed):
             else: u = rnd.uniform(-0.1, 1.1)
             lines.append('P ' + hx(q) + ' ' + hx(u))
         lines.extend('R ' + hx(r) for r in RADII)   # no rnd: the key job below keeps its draws
-        lines.extend(f'G {hx(r)} {hx(ro)} {h}' for r, ro, h in GEOMS)
+        lines.extend(f'G {hx(r)} {hx(ro)} {h}' + (' g' if gi < GLR_GEOMS else '') for gi, (r, ro, h) in enumerate(GEOMS))
     for _ in range(laws):
         tau = pick([0, -0.5, 0.6, math.radians(13)], -0.5, 0.6)
         delta = pick([0, 1.3, math.radians(11)], 0, 1.3)
@@ -239,6 +261,9 @@ def make_job(laws, points, seed):
     lines.extend(f'S {hx(b)} {hx(16.5)} {hx(25)}' for b in WATER_B)
     lines.append('W ' + ' '.join(hx(v) for v in D75))
     pts()
+    lines.append('W ' + ' '.join(hx(v) for v in CA60))
+    pts()
+    lines.extend(f'X {hx(b * 16.5)} {hx(16.5)} {hx(25)}' for b in CA60_B)
     lines.append('W ' + ' '.join(hx(v) for v in TH89))
     pts()
     for w in FRONT_LOW:
@@ -282,7 +307,7 @@ def key_job(rnd):
 
 EXTRA = {}
 def parse(text, tag=None):
-    L = []; O = []; Y = []; M = []; X = {'Rw': [], 'Sr': [], 'Pf': [], 'Rl': []}
+    L = []; O = []; Y = []; M = []; X = {'Rw': [], 'Sr': [], 'Pf': [], 'Rl': [], 'Rg': [], 'Xg': []}
     for line in text.split('\n'):
         w = line.split()
         if not w: continue
@@ -295,7 +320,7 @@ def parse(text, tag=None):
     return L, O, Y, M
 
 N1 = 33
-NV = 3 * N1 + 1   # the sample loop's values: lam, keep, hm, gl
+NV = 4 * N1 + 2   # the sample loop's values: lam, keep, hm, gl, zc, cth
 def fields(l):   # -> trig[5], k8, inv1t, lam[33], keep[33] as hex strings (hmOf: hm, glOf: gl)
     return l[:5], l[5], l[6], l[7:7 + N1], l[7 + N1:7 + 2 * N1]
 
@@ -305,8 +330,15 @@ def hmOf(l):
 def glOf(l):
     return l[8 + 2 * N1:8 + 3 * N1]
 
-def valName(j):   # index into lam, keep, hm, gl -> (name, entry)
-    return ('lam', j) if j < N1 else ('keep', j - N1) if j < 2 * N1 else ('hm', 0) if j == 2 * N1 else ('gl', j - 2 * N1 - 1)
+def zcOf(l):
+    return l[8 + 3 * N1:8 + 4 * N1]
+
+def cthOf(l):
+    return l[8 + 4 * N1]
+
+def valName(j):   # index into lam, keep, hm, gl, zc, cth -> (name, entry)
+    return ('lam', j) if j < N1 else ('keep', j - N1) if j < 2 * N1 else ('hm', 0) if j == 2 * N1 else ('gl', j - 2 * N1 - 1) if j <= 3 * N1 \
+        else ('zc', j - 3 * N1 - 1) if j <= 4 * N1 else ('cth', 0)
 
 def rimModel(hm, r):   # lidRimW in float32 (sim: max(0.5, min(3, F(F(hm F(R)) F(0.35)))))
     return max(0.5, min(3.0, f32(f32(hm * f32(r)) * f32(0.35))))
@@ -316,8 +348,9 @@ def sane(L, O, side):
     for i, l in enumerate(L):
         _, k8, inv, lam, keep = fields(l)
         v = [fl(h) for h in [k8, inv, *lam, *keep]]
-        lv = [fl(h) for h in lam]; gv = [fl(h) for h in glOf(l)]
-        ok = all(math.isfinite(x) for x in v + gv) and all(0 <= x <= 4 for x in lv) and all(0 <= fl(h) <= 1 for h in keep) \
+        lv = [fl(h) for h in lam]; gv = [fl(h) for h in glOf(l)]; zv = [fl(h) for h in zcOf(l)]
+        ok = all(math.isfinite(x) for x in v + gv + zv + [fl(cthOf(l))]) and len(zv) == N1 and all(-1 <= x <= 1 for x in zv) \
+            and all(zv[j] >= zv[j + 1] for j in range(N1 - 1)) and 0 < fl(cthOf(l)) <= 1 and all(0 <= x <= 4 for x in lv) and all(0 <= fl(h) <= 1 for h in keep) \
             and all(lv[j] >= lv[j + 1] for j in range(N1 - 1)) and len(gv) == N1 and all(0 <= x <= 1 for x in gv) \
             and all(gv[j] <= gv[j + 1] for j in range(N1 - 1))
         if not ok:
@@ -329,6 +362,48 @@ def sane(L, O, side):
             bad += 1
             if bad <= 3: print(f'{side} point {i}: out of range {v}')
     return bad
+
+def check_glr(X, sL, nL, fL, nl, iGl, iStand, fails):
+    """The rows' light (glR) and the law's zc behind it; returns the report lines."""
+    out = []; S, N, Fd = X['sim'], X['own'], X['fed']; G1 = 17; ng = GLR_GEOMS
+    if not (len(S['Rg']) == len(N['Rg']) == len(Fd['Rg']) == nl * ng):
+        fails.append('glR (counts)'); return [f'glR: counts {len(S["Rg"])} / {len(N["Rg"])} / {len(Fd["Rg"])}, want {nl * ng}']
+    fedDiff = sum(1 for a_, b_ in zip(S['Rg'], Fd['Rg']) for x, y in zip(a_, b_) if x != y)
+    if fedDiff: fails.append('glR (sim trig, bits)')
+    nv = eq = over = bad = 0; worst = 0.0
+    for k, (a_, b_) in enumerate(zip(S['Rg'], N['Rg'])):
+        li, gi = divmod(k, ng); same = S['Rw'][li * len(GEOMS) + gi][:4] == N['Rw'][li * len(GEOMS) + gi][:4] and sL[li][:5] == nL[li][:5]
+        for x, y in zip(a_, b_):
+            u, v = fl(x), fl(y); nv += 1; eq += x == y; worst = max(worst, abs(u - v))
+            if not (math.isfinite(u) and math.isfinite(v) and 0 <= u <= 1 and 0 <= v <= 1): bad += 1
+            if (same and x != y) or abs(u - v) > 1e-4: over += 1
+    if over: fails.append('glR (own trig)')
+    if bad: fails.append('glR (ranges)')
+    out.append(f'glR: {nl} laws x {ng} geometries (rows x 17), the sim\'s trig: {fedDiff} values differ in a bit; own trig: {eq}/{nv} bit-identical, worst {worst:.3g}, '
+               f'{over} over (bits where the trig agrees, else 1e-4); {bad} non-finite or out of [0, 1]')
+    # the centre row (r 16.5, Ro 25, H 51: row 25, b = 0) is the law's gl at u_j = j / 16 (= gl[2 j]), every law, each side
+    cw = 0.0; cBad = 0
+    for side, X_, L_ in (('sim', S, sL), ('native', N, nL), ('native fed', Fd, fL)):
+        for li in range(nl):
+            row = X_['Rg'][li * ng][25 * G1:26 * G1]; gl = glOf(L_[li])
+            for j in range(G1):
+                d = abs(fl(row[j]) - fl(gl[2 * j])); cw = max(cw, d)
+                if d > 1e-6: cBad += 1
+    pins = []
+    for k, (w, _, _) in enumerate(GL_PINS):
+        row = S['Rg'][(iGl + k) * ng][25 * G1:26 * G1]
+        pins.append(f'contactAngle {w[2]}: ' + ' '.join(f'{fl(h):.3f}' for h in row[::4]))
+    if cBad: fails.append('glR centre row = gl')
+    out.append(f'glR centre row vs gl at u_j: {nl} laws x 3 sides, worst {cw:.2g}, {cBad} over 1e-6; board pose (sim), u 0 / .25 / .5 / .75 / 1: ' + '; '.join(pins))
+    # the side lit: board pose, contactAngle 60, b / r = 0.9
+    sBad = 0; got = []
+    for side, X_ in (('sim', S), ('native', N), ('native fed', Fd)):
+        v = [fl(h) for h in X_['Xg'][0]]
+        ok = v[8] > 0.5 and all(0 <= x <= 1 for x in v); sBad += not ok   # (u 0 is not 0 off the centre: see the docstring)
+        got.append(f'{side} u 0 {v[0]:.3f}, .25 {v[4]:.3f}, .5 {v[8]:.3f}, .75 {v[12]:.3f}, 1 {v[16]:.3f}')
+    if sBad: fails.append('glR side pin')
+    out.append('glR side (board pose, contactAngle 60, b / r 0.9): ' + '; '.join(got) + f': want u .5 > 0.5 (the front, u 0, is 0 on the centre row: the gl check above): {"ok" if not sBad else "MOVED"}')
+    return out
 
 def check_rows(X, nl, iStand, fails):
     """The lid's rows, the row pins and the foam's pf (see the docstring); returns the report lines."""
@@ -464,7 +539,8 @@ def main():
             if not (r1.returncode == 0 and r2.returncode == 0 and r1.stdout.decode() == own and r2.stdout.decode() == fed):
                 fails.append('ASan / UBSan'); print(r1.stderr.decode()[-2000:], r2.stderr.decode()[-2000:])
     sL, sO, sY, sM = parse(simOut, 'sim'); nL, nO, nY, nM = parse(own, 'own'); fL, fO, fY, fM = parse(fed, 'fed')
-    nl = a.laws + len(GL_PINS) + 2 + len(FRONT_LOW) + 3; npt = nl * a.points; nR = len(RADII)
+    nl = a.laws + len(GL_PINS) + 3 + len(FRONT_LOW) + 3; npt = nl * a.points; nR = len(RADII)
+    glrReport = check_glr(EXTRA, sL, nL, fL, nl, a.laws, a.laws + len(GL_PINS), fails)
     rowsReport = check_rows(EXTRA, nl, a.laws + len(GL_PINS), fails)
     if not (len(sM) == len(nM) == len(fM) == nl * nR): sys.exit(f'counts: lidRimW {len(sM)} / {len(nM)} / {len(fM)}')
     if not (len(sY) == len(nY) == len(fY) > 0): sys.exit(f'counts: lidKey {len(sY)} / {len(nY)} / {len(fY)}')
@@ -499,7 +575,8 @@ def main():
         dTab.append(([abs(fl(x) - fl(y)) for x, y in zip(slam, nlam)], [abs(fl(x) - fl(y)) for x, y in zip(skeep, nkeep)],
                      abs(fl(sk) - fl(nk)), abs(fl(si) - fl(ni)), [abs(fl(x) - fl(y)) for x, y in zip(glOf(s_), glOf(n))]))
         for name, xs, ys, off in (('k8', [sk], [nk], None), ('inv1t', [si], [ni], None), ('lam', slam, nlam, 0), ('keep', skeep, nkeep, N1),
-                                  ('hm', [hmOf(s_)], [hmOf(n)], 2 * N1), ('gl', glOf(s_), glOf(n), 2 * N1 + 1)):
+                                  ('hm', [hmOf(s_)], [hmOf(n)], 2 * N1), ('gl', glOf(s_), glOf(n), 2 * N1 + 1),
+                                  ('zc', zcOf(s_), zcOf(n), 3 * N1 + 1), ('cth', [cthOf(s_)], [cthOf(n)], 4 * N1 + 1)):
             for j, (x, y) in enumerate(zip(xs, ys)):
                 nf += 1; bitsEq += x == y
                 u, v = fl(x), fl(y)
@@ -613,7 +690,7 @@ def main():
     print('front wall (tau 0, delta 75 deg, contactAngle 20, t 0.08): ' + '; '.join(f'{side} lam(1/16) {l2:.3f}, non-increasing {mono}, no 0 before the last {pos}' for side, (l2, mono, pos) in zip(('sim', 'native', 'native fed'), front))
           + f': {"ok" if frontOk else "FAILED"}')
     print(f'ranges (finite, lam in [0, 4] and non-increasing, gl in [0, 1] and non-decreasing, keep / opacity / wet / gloss in [0, 1]): sim {badS}, native {badN} out' + ('' if a.no_asan else f'; ASan / UBSan {"clean" if "ASan / UBSan" not in fails else "FAILED"}'))
-    for l in rowsReport: print(l)
+    for l in rowsReport + glrReport: print(l)
     print('lid law parity: ' + ('ok' if not fails else 'FAILED: ' + ', '.join(fails)))
     sys.exit(1 if fails else 0)
 

@@ -35,8 +35,8 @@ function att8(v: number): number {
 /** lam[i]: the liquid path / 2R under lid position u = i / LID_N on the centre row; keep[i]: 1 - the share the surface
  *  mirrors of the dry tube back above the liquid (the same colour as what the liquid lets through, so it only thins the
  *  liquid's opacity); k8: 8 x the optical depth of a bore diameter, -8 ln t; inv1t: 1 / (1 - t), 0 for t ~ 1. */
-export interface LidLaw { lam: Float32Array; keep: Float32Array; k8: number; inv1t: number; hm: number; gl: Float32Array }   // hm: the meniscus rise at the wall / R; gl: lidGloss
-export const newLidLaw = (): LidLaw => ({ lam: new Float32Array(LID_N + 1), keep: new Float32Array(LID_N + 1), k8: 0, inv1t: 0, hm: 0, gl: new Float32Array(LID_N + 1) });
+export interface LidLaw { lam: Float32Array; keep: Float32Array; k8: number; inv1t: number; hm: number; gl: Float32Array; zc: Float32Array; cth: number }   // hm: the meniscus rise at the wall / R; gl: lidGloss; zc / cth: lidRowLight
+export const newLidLaw = (): LidLaw => ({ lam: new Float32Array(LID_N + 1), keep: new Float32Array(LID_N + 1), k8: 0, inv1t: 0, hm: 0, gl: new Float32Array(LID_N + 1), zc: new Float32Array(LID_N + 1), cth: 0 });
 /** The lid's body: surfaceFill multiplies the liquid's optical depth under the lid by 1 + LID_DENS x stroke opacity x
  *  surfaceFill (0: the liquid's own absorption; 1: opaque to the rim). Firmware LID_DENS. */
 export const LID_DENS = 4;
@@ -64,7 +64,7 @@ export function lidLawBuild(o: LidLaw, tau: number, delta: number, thetaDeg: num
   const sd = F(Math.sin(delta)), cd = F(Math.cos(delta));
   // bore radius 1: the cap's radius A = 1 / cos theta, its rise at the wall hm = A - sqrt(A^2 - 1)
   const cth = F(Math.cos(th)), A = F(1 / cth), A2 = F(A * A), hm = F(A - F(Math.sqrt(F(A2 - 1))));
-  o.hm = hm;
+  o.hm = hm; o.cth = cth;
   const xF = F(hm - T), W = F(2 * T);                 // the front line's screen x, the lid's height
   const xRing = F(hm + tanT);                         // the back contact ring on the back wall (tube x)
   const dx = F(-sd), dz = F(-cd);                     // the ray, from the eye
@@ -78,7 +78,7 @@ export function lidLawBuild(o: LidLaw, tau: number, delta: number, thetaDeg: num
     let z = zPrev;
     if (disc >= 0) { const zz = F(F(bT - F(Math.sqrt(disc))) / a); z = Math.max(-1, Math.min(1, zz)); }
     if (z > zPrev) z = zPrev;                         // monotone toward the back (a folded dish: the last one seen)
-    zPrev = z;
+    zPrev = z; o.zc[i] = z;   // the centre plane's dish point (bore radius 1, +1 front .. -1 back): lidRowLight
     o.gl[i] = Math.max(0, Math.min(1, F(F(F(F(-z) * cth) - GL_S0) * GL_INV)));   // the light's weight (lidGloss)
     const s = F(Math.sqrt(Math.max(1e-6, F(A2 - F(z * z)))));
     const x = F(F(A - s) - F(z * tanT));              // the surface point (tube frame)
@@ -155,8 +155,11 @@ function sinCosS32(a: number): [number, number] {
  *  q: the row's chord share for the law, (Z_F − Z_B) / 2r. tg = tan τ + tan δ (the lid's slope at that pose, the drawn
  *  slope's divisor), sB0 = sB at b = 0, sFr = sF at b = r (where the two lines meet). A thin wall (Ro = r) gives the
  *  ellipse ±tg √(r² − b²). Float32, the firmware's order (lid_law.h lidRowsSamples). */
-export interface LidRows { sF: Float32Array; sB: Float32Array; q: Float32Array; tg: number; sB0: number; sFr: number }
-export const newLidRows = (n: number): LidRows => ({ sF: new Float32Array(n), sB: new Float32Array(n), q: new Float32Array(n), tg: 0, sB0: 0, sFr: 0 });
+export interface LidRows { sF: Float32Array; sB: Float32Array; q: Float32Array; tg: number; sB0: number; sFr: number; glR: Float32Array }
+export const newLidRows = (n: number): LidRows => ({ sF: new Float32Array(n), sB: new Float32Array(n), q: new Float32Array(n), tg: 0, sB0: 0, sFr: 0, glR: new Float32Array(n * (LID_GLR_N + 1)) });
+/** The meniscus' light all round (model.md "Seen through the surface; the meniscus lit all round"): per lid row,
+ *  LID_GLR_N + 1 samples over the law's u (every other sample of its LID_N: u_j hits the law's own zc there), glR. */
+export const LID_GLR_N = 16;
 export const LID_NG = 1.5;   // the glass
 /** The water's own reach across the rows, min(Ro, r W / C), W = √(n_l² − p²) (NW, the law's water): R = the outer radius
  *  (≥ r), p = sin δ, C = cos δ. Firmware lidReachL. */
@@ -164,10 +167,11 @@ export function lidReachL(r: number, R: number, p: number, C: number): number {
   const W = F(Math.sqrt(Math.max(0, F(F(NW * NW) - F(p * p)))));
   return Math.min(R, F(F(r * W) / C));
 }
-/** One row at offset b ≥ 0: [sF, sB, q] (sB = sF past the bore: no lid there). The pose's terms: tanT, tanD, p = sin δ,
+/** One row at offset b ≥ 0: [sF, sB, q, Fy, Fz, By, Bz] (sB = sF past the bore: no lid there; F / B the contact points'
+ *  bore coordinates / r, B = F past the bore). The pose's terms: tanT, tanD, p = sin δ,
  *  C = cos δ, G = √(n_g² − p²), pG = p / G, bL the water's own reach min(Ro, r W / C), W = √(n_l² − p²) (< G: within the
  *  glass's): past it the wet wall totally reflects too, the front line held at its value there. */
-function lidRowAt(b: number, r: number, Ro: number, tanT: number, tanD: number, p: number, C: number, G: number, pG: number, bL: number): [number, number, number] {
+function lidRowAt(b: number, r: number, Ro: number, tanT: number, tanD: number, p: number, C: number, G: number, pG: number, bL: number): number[] {
   const bb = Math.min(b, bL);
   const q = F(F(C * bb) / G), u = F(bb / Ro), v = F(q / Ro);
   const co = F(Math.sqrt(Math.max(0, F(1 - F(u * u))))), cg = F(Math.sqrt(Math.max(0, F(1 - F(v * v)))));
@@ -177,23 +181,43 @@ function lidRowAt(b: number, r: number, Ro: number, tanT: number, tanD: number, 
   const YF = F(F(q * ca) + F(hg * sa)), ZF = F(F(hg * ca) - F(q * sa));
   const Ag = F(F(F(-Ro * co) * tanD) + F(pG * lg));
   const sF = F(F(-ZF * tanT) + Ag);
-  if (!(b <= r)) return [sF, sF, 0];
+  const Fy = F(YF / r), Fz = F(ZF / r);
+  if (!(b <= r)) return [sF, sF, 0, Fy, Fz, Fy, Fz];
   const ha = F(Math.sqrt(Math.max(0, F(r2 - F(b * b))))), V = F(F(F(-ha * ZF) - F(b * YF)) / r2);
-  const ha2 = F(2 * ha), ZB = F(ZF + F(ha2 * V));
+  const U = F(F(F(-ha * YF) + F(b * ZF)) / r2);
+  const ha2 = F(2 * ha), ZB = F(ZF + F(ha2 * V)), YB = F(YF + F(ha2 * U));
   const sB = F(F(F(-ZB * tanT) + Ag) + F(ha2 * tanD));
   const qr = F(F(ZF - ZB) / F(2 * r));
-  return [sF, sB, qr < 0 ? 0 : qr > 1 ? 1 : qr];
+  return [sF, sB, qr < 0 ? 0 : qr > 1 ? 1 : qr, Fy, Fz, F(YB / r), F(ZB / r)];
 }
-/** The rows from the pose's trig (tanT = tan τ, tanD = tan δ, p = sin δ, C = cos δ): the sample loop lidRowsBuild runs. */
-export function lidRowsSamples(o: LidRows, H: number, tanT: number, tanD: number, p: number, C: number, r: number, Ro: number): void {
+/** The light along a lid row (LID_GLR_N + 1 entries at out[off..]): at u_j = j / LID_GLR_N the surface point under it lies
+ *  on the row's chord in the dry bore, F + s (B − F), s = (1 − z_c(u_j)) / 2 (the law's centre-plane dish point); its
+ *  weight ramp(ρ cos θ; sin 8° .. sin 30°) × clamp((|y| − z) / ρ, 0, 1), ρ = √(y² + z²): the dish's tilt toward the
+ *  wall, times "the wall it climbs is a side or the back" (ρ < 1e-4: 0). On the centre row (y = 0) the law's gl. */
+function lidRowLight(law: LidLaw, Fy: number, Fz: number, By: number, Bz: number, out: Float32Array, off: number): void {
+  const dy = F(By - Fy), dz = F(Bz - Fz);
+  for (let j = 0; j <= LID_GLR_N; j++) {
+    const s = F(F(1 - at(law.zc, F(j / LID_GLR_N))) * 0.5), y = F(Fy + F(s * dy)), z = F(Fz + F(s * dz));
+    const rho = F(Math.sqrt(F(F(y * y) + F(z * z))));
+    if (!(rho >= F(1e-4))) { out[off + j] = 0; continue; }
+    const w1 = Math.max(0, Math.min(1, F(F(F(rho * law.cth) - GL_S0) * GL_INV)));
+    const w2 = Math.max(0, Math.min(1, F(F(Math.abs(y) - z) / rho)));
+    out[off + j] = F(w1 * w2);
+  }
+}
+/** The rows from the pose's trig (tanT = tan τ, tanD = tan δ, p = sin δ, C = cos δ) and the law (its zc, cth: the
+ *  rows' light glR): the sample loop lidRowsBuild runs. */
+export function lidRowsSamples(o: LidRows, law: LidLaw, H: number, tanT: number, tanD: number, p: number, C: number, r: number, Ro: number): void {
   o.tg = F(tanT + tanD);
-  if (!(r > 0) || !(C > 0)) { o.sF.fill(0, 0, H); o.sB.fill(0, 0, H); o.q.fill(0, 0, H); o.sB0 = o.sFr = 0; return; }
+  if (!(r > 0) || !(C > 0)) { o.sF.fill(0, 0, H); o.sB.fill(0, 0, H); o.q.fill(0, 0, H); o.glR.fill(0, 0, H * (LID_GLR_N + 1)); o.sB0 = o.sFr = 0; return; }
   const R = Ro > r ? Ro : r;   // glassWall 0: no glass (l_g 0, the ellipse)
   const G = F(Math.sqrt(F(F(LID_NG * LID_NG) - F(p * p)))), pG = F(p / G), bL = lidReachL(r, R, p, C);
   const yc = F((H - 1) / 2);
   for (let ry = 0; ry < H; ry++) {
-    const [sF, sB, q] = lidRowAt(F(Math.abs(F(ry - yc))), r, R, tanT, tanD, p, C, G, pG, bL);
+    const b = F(Math.abs(F(ry - yc))), [sF, sB, q, Fy, Fz, By, Bz] = lidRowAt(b, r, R, tanT, tanD, p, C, G, pG, bL);
     o.sF[ry] = sF; o.sB[ry] = sB; o.q[ry] = q;
+    if (b <= r) lidRowLight(law, Fy, Fz, By, Bz, o.glR, ry * (LID_GLR_N + 1));
+    else o.glR.fill(0, ry * (LID_GLR_N + 1), (ry + 1) * (LID_GLR_N + 1));   // no lid there
   }
   o.sB0 = lidRowAt(0, r, R, tanT, tanD, p, C, G, pG, bL)[1];
   o.sFr = lidRowAt(r, r, R, tanT, tanD, p, C, G, pG, bL)[0];
@@ -201,12 +225,26 @@ export function lidRowsSamples(o: LidRows, H: number, tanT: number, tanD: number
 /** One row at offset b from the pose's trig, as lidRowsSamples takes it (the checks' pins). */
 export function lidRowSample(b: number, tanT: number, tanD: number, p: number, C: number, r: number, Ro: number): [number, number, number] {
   const R = Ro > r ? Ro : r, G = F(Math.sqrt(F(F(LID_NG * LID_NG) - F(p * p)))), pG = F(p / G), bL = lidReachL(r, R, p, C);
-  return lidRowAt(F(b), r, R, tanT, tanD, p, C, G, pG, bL);
+  const v = lidRowAt(F(b), r, R, tanT, tanD, p, C, G, pG, bL);
+  return [v[0], v[1], v[2]];
+}
+/** The light along a row at offset b (≤ r), as lidRowsSamples tabulates it (the checks' pins). */
+export function lidRowLightSample(law: LidLaw, b: number, tanT: number, tanD: number, p: number, C: number, r: number, Ro: number): Float32Array {
+  const R = Ro > r ? Ro : r, G = F(Math.sqrt(F(F(LID_NG * LID_NG) - F(p * p)))), pG = F(p / G), bL = lidReachL(r, R, p, C);
+  const v = lidRowAt(F(b), r, R, tanT, tanD, p, C, G, pG, bL), out = new Float32Array(LID_GLR_N + 1);
+  lidRowLight(law, v[3], v[4], v[5], v[6], out, 0);
+  return out;
+}
+/** The light's weight on lid row ry at u (the row's glR; per pixel one interpolation, as lidGloss). */
+export function lidGlossRow(o: LidRows, ry: number, u: number): number {
+  const t = o.glR, b = ry * (LID_GLR_N + 1);
+  const v = F(Math.max(0, Math.min(1, u)) * LID_GLR_N), i = Math.min(LID_GLR_N - 1, Math.trunc(v)), f = F(v - i);
+  return F(t[b + i] + F(F(t[b + i + 1] - t[b + i]) * f));
 }
 /** tau / delta: the law's pose key (rad); r the bore, Ro the outer radius ((H − 1) / 2), H the tube's rows. Firmware
  *  lidRowsBuild. */
-export function lidRowsBuild(o: LidRows, H: number, tau: number, delta: number, r: number, Ro: number): void {
-  lidRowsSamples(o, H, F(Math.tan(tau)), F(Math.tan(delta)), F(Math.sin(delta)), F(Math.cos(delta)), F(r), F(Ro));
+export function lidRowsBuild(o: LidRows, law: LidLaw, H: number, tau: number, delta: number, r: number, Ro: number): void {
+  lidRowsSamples(o, law, H, F(Math.tan(tau)), F(Math.tan(delta)), F(Math.sin(delta)), F(Math.cos(delta)), F(r), F(Ro));
 }
 
 /** Foam under the lid (model.md "Foam"; astra-model2.md B): the drawn disc's protrusion over the level line at its

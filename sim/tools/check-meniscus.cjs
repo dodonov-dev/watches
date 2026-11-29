@@ -8,7 +8,7 @@ const { DEFAULT_PARAMS, migrateParams } = require(path.join(cache, 'sim/src/para
 // Contact angle whose spherical cap has wall depth `depth` px in the 61 px test tube (R = 30).
 const ang = (depth) => 90 - 2 * Math.atan(depth / 30) * 180 / Math.PI;
 const { newTube, columnLen, mirrored } = require(path.join(cache, 'sim/src/physics.js'));
-const { lidWet, lidRowsBuild, newLidRows } = require(path.join(cache, 'sim/src/lidLaw.js'));
+const { lidWet, lidRowsBuild, newLidRows, newLidLaw, lidLawBuild } = require(path.join(cache, 'sim/src/lidLaw.js'));
 const jobs = [];
 // Sprite sheets decoded by check_meniscus.py (sprites/<name>.rgba), metadata from the sim's assets.
 R.SPRITE_SHEETS.forEach((name, i) => {
@@ -408,9 +408,11 @@ const lidBase = { vertical: true, freeLiquid: false };
 // The rows the last frame of tube 0 drew, rebuilt here from its pose key with the check's own bore and outer radius
 // (and held against the renderer's): [rows, tg]; lidH(T, rows, ry) the unbudgeted lid height of a row at slope T.
 const lidRowsNow = (Rb, H, tag) => {
-  const { rows, key } = R.lidTestRows(0), o = newLidRows(H);
-  lidRowsBuild(o, H, key[0], key[1], Rb, (H - 1) / 2);
+  const { rows, key } = R.lidTestRows(0), o = newLidRows(H), law = newLidLaw();
+  lidLawBuild(law, key[0], key[1], key[2], key[3]);   // the rows' light takes the law's zc / cth
+  lidRowsBuild(o, law, H, key[0], key[1], Rb, (H - 1) / 2);
   for (let ry = 0; ry < H; ry++) assert.ok(o.sF[ry] === rows.sF[ry] && o.sB[ry] === rows.sB[ry] && o.q[ry] === rows.q[ry], `the renderer's lid rows (${tag}, row ${ry})`);
+  for (let i = 0; i < H * 17; i++) assert.ok(o.glR[i] === rows.glR[i], `the renderer's lid rows' light (${tag}, entry ${i})`);
   return o;
 };
 const lidHk = (T, o, ry) => T / o.tg * Math.max(0, o.sB[ry] - o.sF[ry]);
@@ -531,6 +533,24 @@ for (const fillT of [0, 0.5]) for (const e of [20, 30]) {
   const r = render(`lid-marks-rim-${e}`, { ...scene, surfaceRim: 1 }, { backTilt: 0.26 }), rn = render(`lid-marks-rim-noticks-${e}`, { ...scene, surfaceRim: 1, ticksH: false }, { backTilt: 0.26 });
   const fl = Math.floor(xm);   // the pixel the front line crosses
   assert.ok(delta([at(r, fl)], [at(rn, fl)]) < delta([at(rn, fl)], [black]), `front rim kept over a black mark (e ${e})`);
+}
+// A rear mark under the lid is seen through the surface (model.md "Seen through the surface"): its column's wet share counts
+// the lid's rows as wet, [ceil(lo), ceil(hi + lid height)) (the drawn lid, band.w[0], up to the back contact line; the
+// float32 sum the firmware takes), the check's own count; the extension must change the share where the lid is over the
+// marks (else this scene would not test it).
+for (const e of [20, 30]) {
+  const scene = { ...markScene, ...lidBase, viewElevation: e, surfaceFill: 0, surfaceRim: 0, surfaceBlick: 0, tickMinorWidthH: 30, tickMajorWidthH: 30, tickPosH: 0 };
+  render(`lid-share-${e}`, scene, { backTilt: 0.26 }); jobs.pop();
+  const b = R.markBounds[0], w = b.band.w[0], H = R.tubeLayout({ ...base, ...scene }).H, share = R.wetShareTest();
+  assert.ok(b.band && b.band.lid, `lid share scene draws its lid (e ${e})`);
+  const count = (ext) => { const n = new Int32Array(536 + 1);
+    for (let ry = 0; ry < H; ry++) { const a = Math.max(0, Math.min(536, Math.ceil(b.lo[ry]))), c = Math.max(0, Math.min(536, Math.ceil(ext ? Math.fround(b.hi[ry] + w[ry]) : b.hi[ry]))); if (c > a) { n[a]++; n[c]--; } }
+    const out = []; for (let x = 0, k = 0; x < 536; x++) { k += n[x]; out.push(Math.floor((k * 256 + (H >> 1)) / H)); } return out; };
+  const want = count(true), body = count(false);
+  let moved = 0;
+  for (let x = 0; x < 536; x++) { assert.equal(share[x], want[x], `wet share over the lid (e ${e}, column ${x}: ${share[x]} vs ${want[x]}, body only ${body[x]})`); if (want[x] !== body[x]) moved++; }
+  assert.ok(moved >= 8, `the lid changes the share of the columns it covers (e ${e}: ${moved} columns)`);
+  console.log(`Desk-view lid wet share (e ${e}): ${moved} columns take the lid's rows as wet (share at the centre line's back apex ${share[Math.floor(b.hi[30] + w[30]) - 1]} vs body only ${body[Math.floor(b.hi[30] + w[30]) - 1]})`);
 }
 // The lid's budget (Astra review 4 item 1): the front line never passes the home profile (a short free slug keeps its
 // body's bounds ordered; the stepper's surfaces too), the lid shuts as the time edge closes against the end glass

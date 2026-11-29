@@ -8,7 +8,7 @@ import {
 } from '@spec/layout';
 import type { Params } from './params';
 import { FIZZ_LIGHTS, FIZZ_RING_KEEP, fizzLightFrame, fizzLit, fizzTone, newFizzLit } from './fizzLight';
-import { type LidLaw, type LidRows, LID_BAND_FULL, LID_DENS, fizzSinCos32, lidFoamPf, lidGloss, lidKey, lidLawBuild, lidOpacity, lidRimW, lidRowsBuild, lidWet, newLidLaw, newLidRows } from './lidLaw';
+import { type LidLaw, type LidRows, LID_BAND_FULL, LID_DENS, fizzSinCos32, lidFoamPf, lidGlossRow, lidKey, lidLawBuild, lidOpacity, lidRimW, lidRowsBuild, lidWet, newLidLaw, newLidRows } from './lidLaw';
 import { BACK_TILT_MAX_DEG, boreR, columnLen, contactLeads, filmEta, filmFullPxS, mirrored, FILM_ETA_MAX, TRACE_FULL, type TubeState, type Pose } from './physics';
 
 export const fb = new Uint16Array(PANEL_W * PANEL_H);
@@ -625,9 +625,9 @@ function markFn(y0: number, edges: Edges, p: Params, onTop: boolean, contrast: n
             let ab = Math.min(1, band.blick[side][ry] * coverage * 4 * u * (1 - u));
             if (band.lid && side === 0) {
               // the lid's light runs up to its back contact band, weighted by the dish's slope toward the viewer (lid(),
-              // lidGloss at the law's own coordinate), not the band's mid-dish patch
+              // the row's light all round, lidGlossRow at the law's own coordinate), not the band's mid-dish patch
               const rw = Math.min(band.lidRimW, wEff / 3), upM = (lo + hi) / (2 * wEff);   // (rw at most a third of the lid's height there, as lid())
-              ab = Math.min(1, band.blick[0][ry] * lidGloss(band.law!, upM) * Math.max(0, Math.min(hi, wEff - rw) - lo));
+              ab = Math.min(1, band.blick[0][ry] * lidGlossRow(band.lidRows!, ry, upM) * Math.max(0, Math.min(hi, wEff - rw) - lo));
               // the lid (drawTube lid()): the front rim on the front line, the back contour, and past the body the rear
               // wall seen through the liquid under the lid, its path thinning from the front line to 0 at the back line
               const arF = Math.min(1, band.rim[0][ry] * Math.max(0, Math.min(hi, 0.5) - Math.max(lo, -0.5)));
@@ -869,15 +869,19 @@ export interface BandInfo {
   /** The lid's liquid (lidLaw.ts): its law, per row the chord share q = (Z_F − Z_B) / 2r (lidRowsBuild; null without a lid) and surfaceBand's
    *  share of it (lidPb). */
   law: LidLaw | null; lidQ: Float32Array | null; lidPb: number;
-  /** The lid's back contact band's width px (lidRimW); the light runs up to it (lidGloss). */
+  /** The lid's back contact band's width px (lidRimW); the light runs up to it (lidGlossRow). */
   lidRimW: number;
+  /** The lid's rows (lidLaw.ts LidRows: its light per row, glR; null without a lid). */
+  lidRows: LidRows | null;
   /** The lid's optical depth factor 1 + LID_DENS x strokeA x surfaceFill (1 without a lid). */
   lidDens: number;
 }
 /** Liquid body bounds per tube row (panel frame) plus, when drawn, the surface band past them. */
 export interface Edges { lo: Float32Array; hi: Float32Array; band?: BandInfo; }
 /** Wet share of each panel column in 1/256: how many of the tube rows are liquid there (lo <= x < hi, the
- *  compositor's own test) — 256 where every row is, 0 where none is, the meniscus in between. A rear mark
+ *  compositor's own test; the desk view's lid rows too, [hi, hi + lid height): a rear mark under the lid is seen through
+ *  the surface, the liquid's refraction and parallax: model.md "Seen through the surface") — 256 where every row is, 0
+ *  where none is, the meniscus in between. A rear mark
  *  takes that share of the liquid's refraction (its source rows moved from the behind-air warp toward the
  *  behind-liquid one, its parallax scaled), so the warp grows as the surface passes over it instead of
  *  switching at one row's edge. Integer math, mirrored by the firmware (one table per Tube there: its two tubes
@@ -885,13 +889,17 @@ export interface Edges { lo: Float32Array; hi: Float32Array; band?: BandInfo; }
 const wetShare = new Uint16Array(PANEL_W), wetRun = new Int16Array(PANEL_W + 1);
 function buildWetShare(e: Edges, H: number): void {
   wetRun.fill(0);
+  const lid = e.band && e.band.lid ? e.band.w[0] : null;   // the desk view's lid on the time edge (never mirrored): its rows count as wet
   for (let ry = 0; ry < H; ry++) {
-    const a = Math.max(0, Math.min(PANEL_W, Math.ceil(e.lo[ry]))), b = Math.max(0, Math.min(PANEL_W, Math.ceil(e.hi[ry])));
+    const hiW = lid ? F(e.hi[ry] + lid[ry]) : e.hi[ry];   // over the lid up to the back contact line (firmware: the same float sum)
+    const a = Math.max(0, Math.min(PANEL_W, Math.ceil(e.lo[ry]))), b = Math.max(0, Math.min(PANEL_W, Math.ceil(hiW)));
     if (b > a) { wetRun[a]++; wetRun[b]--; }
   }
   for (let x = 0, n = 0; x < PANEL_W; x++) { n += wetRun[x]; wetShare[x] = Math.floor((n * 256 + (H >> 1)) / H); }
 }
 const shareAt = (x: number): number => (x < 0 || x >= PANEL_W ? 0 : wetShare[x]);
+/** The last drawn tube's wet share table (the checks' view: check-meniscus.cjs). */
+export function wetShareTest(): Uint16Array { return wetShare; }
 /** Source row for wet share k (1/256): the behind-air row `dry` moved toward the behind-liquid row `wet`. */
 const blendRow = (dry: number, wet: number, k: number): number => dry + (((wet - dry) * k + 128) >> 8);
 /** Rows of a tick ending at `edge` (TickFollow) in a column of wet share `share` (1/256): [0, b] from the near
@@ -2413,10 +2421,11 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
   let lidK = 0;
   if (lidT > 0) {
     const key = lidLawKey[idx], kT = lidKey(lidTau, key[0]), kD = lidKey(lidDelta, key[1]);
-    if (!(key[0] === kT && key[1] === kD && key[2] === p.contactAngle && key[3] === p.liquidTransparency))
-      lidLawBuild(lidLaws[idx], kT, kD, p.contactAngle, p.liquidTransparency);
-    if (!(key[0] === kT && key[1] === kD && key[4] === lidR && key[5] === lidYc && key[6] === H))
-      lidRowsBuild(lidRw, H, kT, kD, lidR, lidYc);
+    const lawStale = !(key[0] === kT && key[1] === kD && key[2] === p.contactAngle && key[3] === p.liquidTransparency);
+    if (lawStale) lidLawBuild(lidLaws[idx], kT, kD, p.contactAngle, p.liquidTransparency);
+    // the rows and their light (glR: from the law's zc / cth too) when either changed
+    if (lawStale || !(key[0] === kT && key[1] === kD && key[4] === lidR && key[5] === lidYc && key[6] === H))
+      lidRowsBuild(lidRw, lidLaws[idx], H, kT, kD, lidR, lidYc);
     key[0] = kT; key[1] = kD; key[2] = p.contactAngle; key[3] = p.liquidTransparency; key[4] = lidR; key[5] = lidYc; key[6] = H;
     lidK = lidRw.tg > F(1e-6) ? F(lidT / lidRw.tg) : 0;
   }
@@ -2888,7 +2897,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
     // surfaceFill is the lid's body: the liquid's optical depth under it x lidDens (0: the liquid's own; 1: opaque to the rim)
     if (lidT > 0) lidDens = 1 + LID_DENS * strokeA * fill;
     // The back contact band (the meniscus on the back wall, wider the more the liquid wets: lidRimW) and in front of it
-    // the key light mirrored in the dish: weighted by how far the surface tilts toward the viewer (lidGloss: by the
+    // the key light mirrored in the dish: weighted by how far the surface tilts toward the viewer (lidGlossRow: by the
     // contact angle, none on a flat one), on the blick's rows, the light's own colour (white through the panel dimmer, as
     // the fizz's pinpoint), surfaceBlick its strength. The side view's blick (a patch mid-dish at liquidHi's luma) is
     // not drawn on the lid.
@@ -2920,7 +2929,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         // the law's own coordinate: 0 at the front line itself (u starts hw inside it, the stroke's overlap into the body)
         const up = (lo + hi) * invW2;
         const af = lidPb * Math.min(1, w) * lidOpacity(lidLaw, qD, up) * coverage * (1 - pull * us);
-        const ab = a * blickK * lidGloss(lidLaw, up) * Math.max(0, Math.min(hi, bLo) - lo);
+        const ab = a * blickK * lidGlossRow(lidRw, ry, up) * Math.max(0, Math.min(hi, bLo) - lo);
         const arF = a * rimK * Math.max(0, Math.min(hi, 0.5) - Math.max(lo, -0.5));
         const arB = a * rimBK * Math.max(0, hi - Math.max(lo, bLo));
         nL = 0; A = 0; P[0] = P[1] = P[2] = 0;
@@ -2947,7 +2956,8 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
   const bounds: Edges = markBounds[idx] = { lo: new Float32Array(H), hi: new Float32Array(H) };
   if (hasLiquid && p.surfaceBand > 0)
     bounds.band = { xm: [edges, edgesL], w: [strokeR, strokeL], fill: bandFill, blick: bandBlick, rim: bandRim, pull: [pullR, pullL], hw: softW / 2, mirror: mir, L,
-      lid: lidT > 0, rimB: lidT > 0 ? lidRimB : 0, law: lidT > 0 ? lidLaws[idx] : null, lidQ: lidT > 0 ? lidQs[idx] : null, lidPb: Math.min(1, strokeA / LID_BAND_FULL), lidRimW: lidT > 0 ? lidRimW(lidLaws[idx], lidR) : LID_BACK_W, lidDens };
+      lid: lidT > 0, rimB: lidT > 0 ? lidRimB : 0, law: lidT > 0 ? lidLaws[idx] : null, lidQ: lidT > 0 ? lidQs[idx] : null, lidPb: Math.min(1, strokeA / LID_BAND_FULL), lidRimW: lidT > 0 ? lidRimW(lidLaws[idx], lidR) : LID_BACK_W, lidDens,
+      lidRows: lidT > 0 ? lidRowsT[idx] : null };
   fizzStrokeR[idx] = strokeR; fizzStrokeL[idx] = strokeL;   // with fizzSurf / fizzSurfL: the vertical step's endpoint rule
   for (let ry = 0; ry < H; ry++) {
     const lo = edgesL[ry], hi = edges[ry];
@@ -3024,7 +3034,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
           const u = Math.max(0, Math.min(1, ((lo + hi) / 2 + bandHw) * (1 / (w + bandHw)))), us = u * u * (3 - 2 * u), up = (lo + hi) / (2 * w);
           const rw = Math.min(lidRimV, w / 3);   // (at most a third of the lid's height on this row, as lid())
           const af = Math.min(1, lidPbV * Math.min(1, w) * lidOpacity(lawV, lidQV[iy] * lidDens, up) * c * (1 - pullR * us));
-          const ab = Math.min(1, bk * lidGloss(lawV, up) * Math.max(0, Math.min(hi, w - rw) - lo));
+          const ab = Math.min(1, bk * lidGlossRow(lidRowsT[idx], iy, up) * Math.max(0, Math.min(hi, w - rw) - lo));
           const arF = Math.min(1, rm * Math.max(0, Math.min(hi, 0.5) - Math.max(lo, -0.5)));
           const arB = Math.min(1, lidA * Math.min(1, w / 2) * lidRimB * Math.max(0, hi - Math.max(lo, w - rw)));
           keep *= (1 - af) * (1 - ab) * (1 - arF) * (1 - arB);
