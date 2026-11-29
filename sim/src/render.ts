@@ -2328,6 +2328,7 @@ function wallXL(ry: number, xs: number, tanA: number, p: Params, c: CapShape, k:
 // from above: see-through liquid. The back line's centre-row apex sits at the time edge's centre xe (the time is read
 // there): x0 + h_m = the wall ring (wallX, its tilt skew and across sag) less its lead k·h, less T·R. Time edge only
 // (the home edge of a free slug keeps its band); off (0) without vertical or at viewElevation 0.
+const LID_UNDER = 0.35;   // the meniscus seen from below: its light relative to the stroke (lidUnder; firmware LID_UNDER)
 const LID_BACK_W = 0.5;   // px: the back contour, thinner than the front rim's 1 px
 /** [τ clamped to poseBackTilt's range (signed: < 0 forward), δ = min(e − τ, LID_DELTA_MAX)] in float32 (firmware
  *  lidAngles): tipped forward past e − 75° the eye would graze the glass (tan δ → ∞ at 90°: T and the fizz's 1 / cos δ
@@ -2971,7 +2972,23 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
     // the fizz's pinpoint), surfaceBlick its strength. The side view's blick (a patch mid-dish at liquidHi's luma) is
     // not drawn on the lid.
     const lidRimPx = lidT > 0 ? lidRimW(lidLaw, lidR) : LID_BACK_W, lidGlossN = q(scale([255, 255, 255], p.brightness));
+    /** The meniscus seen from below under the front line (lidRows uS: a mirror of the lit liquid), the band
+     *  [xm - k uS, xm) in the light's colour at LID_UNDER x stroke opacity, with the light's fades (lightK, the pull, the
+     *  lid's size), coverage-integrated: on the lid's rows and past the bore to the water's reach (the front edge runs on
+     *  past the lens tips). Firmware lidDraw. */
+    const lidUnder = (ry: number, xm: number, lk: number, xlo: number, xhi: number): void => {
+      const hU = F(lidK * lidRw.uS[ry]);
+      if (!(hU > 0)) return;
+      const k = F(F(F(strokeA * LID_UNDER) * F(Math.min(1, lk) * (1 - pullR))) * Math.min(1, lidK));
+      if (!(k >= 1 / 255)) return;
+      const y = y0 + ry, c = shadeRow(lidGlossN, ry), x0 = F(xm - hU);
+      for (let x = Math.max(xlo, Math.floor(x0)), xb = Math.min(xhi, Math.ceil(xm)); x < xb; x++) {
+        const cov = F(Math.min(x + 1, xm) - Math.max(x, x0));
+        if (cov > 0) pxaT(x, y, c, Math.min(1, F(k * cov)));
+      }
+    };
     const lid = (ry: number, xm: number, w: number, lk: number, xlo: number, xhi: number): number => {
+      lidUnder(ry, xm, lk, xlo, xhi);
       if (!(w > 0)) return 0;
       const y = y0 + ry, a = strokeA * Math.min(1, w);
       if (a < 1 / 255) return 0;
@@ -2981,7 +2998,8 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
       const invWidth = 1 / (w + hw), pull = pullR, invW2 = 0.5 / w;
       // the light's rows: the key light's band (blickRow) and, toward the walls, the room mirrored by the side meniscus on
       // both sides, half the blick at the walls ((b / r)^4: model.md "The sides"; firmware lidTerms)
-      const bS = F(F(Math.abs(F(ry - lidYc))) / lidR), blickK = Math.max(blickRow(ry), p.surfaceBlick * 0.5 * Math.min(1, bS*bS*bS*bS)) * Math.min(1, lk) * (1 - pull);
+      // the light follows the drawn lid's size (lidFade: the presentation shrinks it; model.md "Light with the lid's size")
+      const bS = F(F(Math.abs(F(ry - lidYc))) / lidR), blickK = Math.max(blickRow(ry), p.surfaceBlick * 0.5 * Math.min(1, bS*bS*bS*bS)) * Math.min(1, lk) * (1 - pull) * Math.min(1, lidK);
       const backK = backKs[ry];
       const rimK = p.surfaceRim * Math.min(1, w / 2) * (1 - pull) * ((1 - backK) * (0.5 + 0.5 * rowKs[ry]) * Math.min(1, lk) + backK);
       const rimC = shadeRow(blend565(hiC, blend565(pal.rows[ry], darkC, 0.75), backK), ry);

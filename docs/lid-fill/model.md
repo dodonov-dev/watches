@@ -195,3 +195,20 @@ sides, where backs warp (that's also slightly missing) into fronts, and at the b
 - Tried and dropped: a light strip past the bore between the body's edge and a top rising from the lid's tip to the
   ring's height (the dry side wall's total reflection, Astra review 2's "reflected wall-band imagery"). The front line
   rises too fast there: the strip was < 1 px and added ~4/255.
+
+### Light with the lid's size; the ends; the tilt (2026-11-29; Astra: astra-model3.md, astra-model4.md)
+The user: "when the meniscus gets smaller through tilt the blick should become less strong (model)"; "the ends should
+not be a perfect oval / lens of the back size but slightly warp towards almost meeting the front ends (model)"; the
+reaction to forward / back tilt "should be slightly less twitchy, now it behaves closer to a fluttering gel"; and,
+having seen the physics, "if physics says it should be almost air-size, it's fine" (the image through the surface).
+- Light: tilting does not change the eye's elevation over the level surface (T_geo is a screen slope); the shrinking is
+  the presentation (lidFade). The light follows it: blickK x min(1, lidFade), the side term too (Astra: one scalar a
+  frame; stand 1, tau 30 deg 0.5, 40 deg 0.07).
+- The ends: no mirrored back contour exists past the bore (a dry-wall total reflection never re-enters the bore). The
+  physical continuation is the meniscus seen from below through the wet front wall, a narrow band under the front
+  contact line [s_U, s_F] (total reflection at the water-air surface: a mirror of the lit liquid), ~2 px at the
+  centre, 0.42 px at the lens tips, carried past them toward the walls (to b / r ~1.23 on the stand). Drawn as a light
+  band, coverage-integrated, under the front line: the front edge runs on past where the back closes. s_U per row from
+  Astra's closed form (H_n(t*) with the liquid's transverse index), built with the rows.
+- Tilt: the lid's tau follows the stand's through the contact line's pinning (contact-angle hysteresis): changes within
+  0.75 deg move nothing (tremor flexes the meniscus, the line stays), beyond it tau slides after it one-pole at 4 Hz.

@@ -661,8 +661,36 @@ for (const e of [20, 30]) {
     let m = 0; for (let x = 0; x < 536; x++) m = Math.max(m, delta([f1[ry * 536 + x]], [f0[ry * 536 + x]]));
     lit[ry < yc ? 0 : 1] = Math.max(lit[ry < yc ? 0 : 1], m);
   }
+  // the light follows the lid's size (lidFade): tipped back to 30 deg (fade 0.5) the light is about half (both to the native parity)
+  const g1 = render('lid-sides-blick-30', { ...sc, surfaceBlick: 1 }, { backTilt: 30 * DEG }), g0 = render('lid-sides-none-30', { ...sc, surfaceBlick: 0 }, { backTilt: 30 * DEG });
+  let m13 = 0, m30 = 0; for (let i = 0; i < f1.length; i++) { m13 = Math.max(m13, delta([f1[i]], [f0[i]])); m30 = Math.max(m30, delta([g1[i]], [g0[i]])); }
+  assert.ok(m30 < 0.75 * m13 && m30 > 0.2 * m13, `the light fades with the lid's size (tau 13: ${m13.toFixed(1)}, tau 30: ${m30.toFixed(1)})`);
+  console.log(`Desk-view lid light by its size: the largest light ${m13.toFixed(1)}/255 at tau 13, ${m30.toFixed(1)}/255 at tau 30 (lidFade 0.5)`);
   assert.ok(lit[0] >= 30 && lit[1] >= 30, `the lid lit toward both walls (${lit.map((v) => v.toFixed(1)).join(' / ')}/255)`);
   console.log(`Desk-view lid sides: the light toward the walls ${lit.map((v) => v.toFixed(1)).join(' / ')}/255 (surfaceBlick 1 vs 0)`);
+}
+// The meniscus seen from below (model.md "Light with the lid's size; the ends"; Astra astra-model4.md): the rows' uS
+// against the check's own double restatement of Astra's closed form, and her pins (stand, r 18.5, Ro 25, theta 50:
+// 1.979 px at the centre, 0.421 px at b = r; 0 past the water's reach).
+{
+  const DEGR = Math.PI / 180, tau = 13 * DEGR, delta = 9 * DEGR, r = 18.5, Ro = 25, th = 50, H = 51, nl = 4 / 3, ng = 1.5;
+  const law = newLidLaw(); lidLawBuild(law, tau, delta, th, 0.86, Ro / r);
+  const o = newLidRows(H); lidRowsBuild(o, law, H, tau, delta, r, Ro);
+  const ref = (b) => {
+    const tT = Math.tan(tau), tD = Math.tan(delta), p = Math.sin(delta), C = Math.cos(delta), G = Math.sqrt(ng * ng - p * p), W = Math.sqrt(nl * nl - p * p);
+    const bL = Math.min(Ro, r * W / C), bb = Math.min(b, bL), q = C * bb / G, u = bb / Ro, v = q / Ro, co = Math.sqrt(1 - u * u), cg = Math.sqrt(1 - v * v);
+    const sa = u * cg - v * co, ca = co * cg + u * v, hg = Math.sqrt(Math.max(0, r * r - q * q)), lg = (Ro * Ro - r * r) / (Ro * cg + hg);
+    const YF = q * ca + hg * sa, ZF = hg * ca - q * sa, sF = -ZF * tT + (-Ro * co * tD + p / G * lg), beta = C * b / W;
+    if (beta >= r) return 0;
+    const h = Math.sqrt(r * r - beta * beta), Dz = (-h * ZF - beta * YF) / (r * r), m = p / W - tT * Dz, a = r / Math.cos(th * DEGR), ah = Math.sqrt(a * a - r * r);
+    const ts = Math.min(2 * h, Math.max(0, h - m * Math.sqrt(a * a - beta * beta) / Math.sqrt(1 + m * m)));
+    return Math.max(0, sF - (sF + m * ts + ts * (ts - 2 * h) / (ah + Math.sqrt(ah * ah + ts * (2 * h - ts)))));
+  };
+  let worst = 0;
+  for (let ry = 0; ry < H; ry++) worst = Math.max(worst, Math.abs(o.uS[ry] - ref(Math.abs(ry - (H - 1) / 2))));
+  const c0 = ref(0), cr = ref(r);
+  assert.ok(worst < 2e-3 && Math.abs(c0 - 1.979) < 0.01 && Math.abs(cr - 0.421) < 0.01 && ref(1.25 * r) === 0, `the meniscus seen from below (worst ${worst}, centre ${c0}, b = r ${cr})`);
+  console.log(`Desk-view lid underside band: rows vs the check's restatement worst ${worst.toExponential(2)} px; centre ${c0.toFixed(3)}, b = r ${cr.toFixed(3)} px (Astra 1.979 / 0.421)`);
 }
 // The lid's budget (Astra review 4 item 1): the front line never passes the home profile (a short free slug keeps its
 // body's bounds ordered; the stepper's surfaces too), the lid shuts as the time edge closes against the end glass
@@ -718,17 +746,24 @@ for (const cap of [-4, 4]) for (const fillVel of [0, 10, -10]) {
     assert.ok(Math.abs(w - wT) < 1e-3, `lid height at tau ${deg} deg: ${w} vs ${wT}`);
     rows.push(`${deg}° T ${T.toFixed(4)} (${w.toFixed(2)} px)`);
   }
-  let prev = null, prevW = null, worstW = 0, worstD = 0, worstAt = 0, worstPx = null;
+  // (a frame step is allowed 17/255 plus half a full-contrast edge's sweep of the row's front line, 128 x |d xm|: the
+  // meniscus' underside band under the front line (model.md "the ends") is a bright band whose soft front edge moves
+  // with the line, an anti-aliased edge's motion, not a jump)
+  let prev = null, prevW = null, prevXm = null, worstW = 0, worstD = 0, worstAt = 0, worstPx = null;
   for (let q = -900; q <= 900; q++) {   // 0.05 deg steps: the height follows T(tau) exactly, each frame within a rounding step of the last
     const tau = q * 0.05 * DEG, f = render('lid-sweep', { ...lidBase, viewElevation: e }, { backTilt: tau }); jobs.pop();
     const H = R.tubeLayout({ ...base, ...lidBase }).H, w = R.markBounds[0].band.w[0][30], wT = lidHk(lidFadeC(e, tau), lidRowsNow(Rb, H, `sweep ${q}`), 30);   // a lid under 1/255 opacity draws nothing (render lid())
     const wX = Math.min(1, 1.6 * { ...base, ...lidBase }.surfaceBand) * Math.min(1, wT) < 1 / 255 ? 0 : wT;
     assert.ok(Math.abs(w - wX) < 1e-3, `lid height off T(tau) at ${(tau / DEG).toFixed(2)} deg: ${w} vs ${wX}`);
-    if (prev) { worstW = Math.max(worstW, Math.abs(w - prevW)); const dd = Math.abs(w - prevW) <= 0.2 ? delta(prev, f) : 0; if (dd > worstD) { worstD = dd; worstAt = tau / DEG;   // (steeper steps: the front line itself moves; its height is checked above)
-      let k = 0; for (let i = 0; i < f.length; i++) if (delta([f[i]], [prev[i]]) === dd) { k = i; break; } worstPx = [k % 536, Math.floor(k / 536), w]; } }
-    prev = f; prevW = w;
+    const xmNow = Float32Array.from(R.markBounds[0].band.xm[0]);
+    if (prev) { worstW = Math.max(worstW, Math.abs(w - prevW));
+      if (Math.abs(w - prevW) <= 0.2) for (let i = 0; i < f.length; i++) {   // (steeper steps: the front line itself moves; its height is checked above)
+        const ry = Math.floor(i / 536), dd = Math.max(0, delta([f[i]], [prev[i]]) - 128 * Math.abs(xmNow[ry] - prevXm[ry]));
+        if (dd > worstD) { worstD = dd; worstAt = tau / DEG; worstPx = [i % 536, ry, w]; }
+      } }
+    prev = f; prevW = w; prevXm = xmNow;
   }
-  assert.ok(worstD <= 17, `lid frame jumps while tau sweeps: ${worstD}/255 in a 0.05 deg step moving the lid <= 0.2 px, at ${worstAt.toFixed(2)} deg, px ${worstPx}`);
+  assert.ok(worstD <= 17, `lid frame jumps while tau sweeps: ${worstD}/255 (past the front line's sweep) in a 0.05 deg step moving the lid <= 0.2 px, at ${worstAt.toFixed(2)} deg, px ${worstPx}`);
   console.log(`Desk-view lid tilt (e ${e}): ${rows.join(', ')}; sweep -45..45 deg in 0.05 deg: height = k (sB - sF) throughout, worst step ${worstW.toFixed(3)} px, frame step <= ${worstD.toFixed(2)}/255 where the lid moves <= 0.2 px (at ${worstAt.toFixed(2)} deg, px ${worstPx}).`);
 }
 console.log(`Desk-view lid budget: ${lidBudget} scenes (short slugs, empty / full / closed, remaining, +-cap still and moving) passed.`);

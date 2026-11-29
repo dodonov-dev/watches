@@ -62,6 +62,18 @@ export function poseBackTilt(pose: Readonly<Pose>): number {
   const F = Math.fround, t = F(Math.atan2(F(pose.z), F(pose.x))), hi = F(F(BACK_TILT_MAX_DEG * F(Math.PI)) / 180);
   return t > hi ? hi : t < -hi ? -hi : t;
 }
+/** The lid's τ follows the stand's through the contact line's pinning (contact-angle hysteresis): a change within
+ *  LID_TAU_HYST of the last settled τ moves nothing (hand tremor: the meniscus flexes, the contact line stays), beyond it
+ *  the τ slides after it one-pole at LID_TAU_HZ, keeping that lag (the user: the lid reacted like a fluttering gel).
+ *  Float32, firmware lidTauStep. */
+export const LID_TAU_HYST = 0.75, LID_TAU_HZ = 4;   // degrees, Hz
+export function lidTauStep(cur: number, target: number, dt: number): number {
+  const F = Math.fround, h = F(F(LID_TAU_HYST * F(Math.PI)) / 180), e = F(target - cur);
+  const ex = e > h ? F(e - h) : e < -h ? F(e + h) : 0;
+  if (ex === 0) return cur;
+  const a = F(1 - F(Math.exp(F(F(F(-2 * F(Math.PI)) * LID_TAU_HZ) * F(dt)))));
+  return F(cur + F(ex * a));
+}
 /** Sets `pose` to normalize(-along, -across, normal) and returns true; a vector shorter than POSE_MIN_G or not
  *  finite leaves `pose` as it was (the last valid orientation) and returns false. Same maths in physics.cpp. */
 export function updatePose(pose: Pose, along: number, across: number, normal: number): boolean {
@@ -591,8 +603,10 @@ export class ImuFilter {
   readonly pose: Pose = { ...POSE_DEFAULT };
   /** A valid sample has set pose (before it POSE_DEFAULT, face up): the desk view's lid keeps τ 0 until then (firmware). */
   poseValid = false;
-  /** Desk view: the stand's back tilt τ of the pose, 0 before a valid sample (firmware ImuFilter::backTilt). */
-  backTilt(): number { return this.poseValid ? poseBackTilt(this.pose) : 0; }
+  /** Desk view: the stand's back tilt τ for the lid, 0 before a valid sample (firmware ImuFilter::backTilt): the pose's
+   *  τ through the contact line's pinning (lidTauStep: a hysteresis, then a smooth follow), not every tremor of it. */
+  backTilt(): number { return this.poseValid ? this.lidTau : 0; }
+  private lidTau = 0; private lidTauInit = false;
   private hpPrevIn = 0; private hpPrevOut = 0;
   private lpGyroAcross = 0; private lpGyroAlong = 0;
   private init = false;
@@ -615,6 +629,10 @@ export class ImuFilter {
     this.lpNormal += (inNormal - this.lpNormal) * a;
     this.lpNormal2 += (this.lpNormal - this.lpNormal2) * a;
     if (updatePose(this.pose, this.lpAlong2, this.lpAcross2, this.lpNormal2)) this.poseValid = true;
+    if (this.poseValid) {
+      const t = poseBackTilt(this.pose);
+      if (!this.lidTauInit) { this.lidTau = t; this.lidTauInit = true; } else this.lidTau = lidTauStep(this.lidTau, t, dt);
+    }
     let g: number;
     if (p.gyroHpHz <= 0) g = raw.gyroAcross;
     else {

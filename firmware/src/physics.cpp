@@ -358,6 +358,13 @@ bool updatePose(Pose &pose, float along, float across, float normal) {
   return true;
 }
 
+float lidTauStep(float cur, float target, float dt) {
+  const float h = LID_TAU_HYST * (float)M_PI / 180, e = target - cur;
+  const float ex = e > h ? e - h : e < -h ? e + h : 0.0f;
+  if (ex == 0) return cur;
+  const float a = 1 - expf(-2 * (float)M_PI * LID_TAU_HZ * dt);
+  return cur + ex * a;
+}
 TiltInput ImuFilter::step(const TiltInput &raw, const Params &p, float dt) {
   const float inAlong = clampf(raw.along, -1.2f, 1.2f), inAcross = clampf(raw.across, -1.2f, 1.2f);
   const float inNormal = clampf(raw.normal, -1.2f, 1.2f);
@@ -370,6 +377,10 @@ TiltInput ImuFilter::step(const TiltInput &raw, const Params &p, float dt) {
   lpNormal += (inNormal - lpNormal) * a;
   lpNormal2 += (lpNormal - lpNormal2) * a;
   if (updatePose(pose, lpAlong2, lpAcross2, lpNormal2)) poseValid = true;
+  if (poseValid) {
+    const float t = poseBackTilt(pose);
+    if (!lidTauInit) { lidTau = t; lidTauInit = true; } else lidTau = lidTauStep(lidTau, t, dt);
+  }
   float g;
   if (p.gyroHpHz <= 0) g = raw.gyroAcross;
   else {

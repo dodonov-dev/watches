@@ -263,20 +263,34 @@ static inline void lidRowLight(const LidLaw &law, const float *FB, float w, floa
 // The rows (sF, sB, q: H entries each; glR: H x LID_GLR_N1, the rows' light from the law's zc / cth) from the pose's trig
 // (tanT = tan tau, tanD = tan delta, p = sin delta, C = cos delta), r the bore, Ro the outer radius (the rows' (H - 1) / 2;
 // Ro <= r: no glass, the ellipse). Sim lidRowsSamples.
+// The meniscus seen from below through the wet front wall (sim lidUnderAt, Astra astra-model4.md): the band under the
+// front contact line, its height s_F - s_U px (0 past the water's reach).
+static inline float lidUnderAt(float b, float r, float tanT, float p, float C, float W, float YF, float ZF, float sF, float a, float ah) {
+  const float beta = (C * b) / W;
+  if (!(beta < r)) return 0;
+  const float r2 = r * r, h = LID_SQRT(fizzMx(0, r2 - beta * beta)), h2 = 2 * h;
+  const float Dz = ((-h) * ZF - beta * YF) / r2, m = p / W - tanT * Dz;
+  const float t0 = h - (m * LID_SQRT(fizzMx(0, a * a - beta * beta))) / LID_SQRT(1 + m * m);
+  const float ts = t0 < 0 ? 0.0f : t0 > h2 ? h2 : t0;
+  const float sU = (sF + m * ts) + (ts * (ts - h2)) / (ah + LID_SQRT(fizzMx(0, ah * ah + ts * (h2 - ts))));
+  return fizzMx(0, sF - sU);
+}
 static inline void lidRowsSamples(float *sF, float *sB, float *q, float *glR, int H, LidRowsK &k, const LidLaw &law, float tanT,
-                                  float tanD, float p, float C, float r, float Ro) {
+                                  float tanD, float p, float C, float r, float Ro, float *uS = nullptr) {
   k.tg = tanT + tanD;
   if (!(r > 0) || !(C > 0)) {
-    for (int i = 0; i < H; i++) sF[i] = sB[i] = q[i] = 0;
+    for (int i = 0; i < H; i++) { sF[i] = sB[i] = q[i] = 0; if (uS) uS[i] = 0; }
     for (int i = 0; i < H * LID_GLR_N1; i++) glR[i] = 0;
     k.sB0 = k.sFr = 0; return;
   }
   const float R = Ro > r ? Ro : r;
   const float G = LID_SQRT(LID_NG * LID_NG - p * p), pG = p / G, bL = lidReachL(r, R, p, C);
+  const float W = LID_SQRT(fizzMx(0, LID_NW * LID_NW - p * p)), aU = r / law.cth, ahU = LID_SQRT(fizzMx(0, aU * aU - r * r));
   const float yc = (H - 1) * 0.5f;
   for (int ry = 0; ry < H; ry++) {
     const float b = fabsf(ry - yc); float FB[4];
     lidRowAt(b, r, R, tanT, tanD, p, C, G, pG, bL, sF[ry], sB[ry], q[ry], FB);
+    if (uS) uS[ry] = lidUnderAt(b, r, tanT, p, C, W, FB[0] * r, FB[1] * r, sF[ry], aU, ahU);
     if (b <= r) lidRowLight(law, FB, (sB[ry] - sF[ry]) / r, glR + ry * LID_GLR_N1);
     else for (int j = 0; j < LID_GLR_N1; j++) glR[ry * LID_GLR_N1 + j] = 0;   // no lid there
   }
@@ -298,8 +312,8 @@ static inline void lidRowLightSample(const LidLaw &law, float b, float tanT, flo
 // tau / delta: the law's pose key (rad). Float transcendentals (the sim's double ones rounded: an ulp apart at most;
 // check_lid_law.py feeds the sim's to lidRowsSamples). When the law's key or the geometry changes (flash, noinline).
 static void __attribute__((noinline)) lidRowsBuild(float *sF, float *sB, float *q, float *glR, int H, LidRowsK &k, const LidLaw &law,
-                                                   float tau, float delta, float r, float Ro) {
-  lidRowsSamples(sF, sB, q, glR, H, k, law, tanf(tau), tanf(delta), sinf(delta), cosf(delta), r, Ro);
+                                                   float tau, float delta, float r, float Ro, float *uS = nullptr) {
+  lidRowsSamples(sF, sB, q, glR, H, k, law, tanf(tau), tanf(delta), sinf(delta), cosf(delta), r, Ro, uS);
 }
 
 // Foam under the lid (model.md "Foam"; sim lidFoamPf): the drawn disc's protrusion over the level line at its centre's

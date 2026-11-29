@@ -158,13 +158,20 @@ struct GravityNorm {
 
 // accel: two cascaded one-pole LPs; gyro: one-pole HP + deadzone + clamp.
 // pose: the physical pose of the last step (updatePose of the filtered gravity, no inputGain); kept over a reset.
+// The lid's tau follows the stand's through the contact line's pinning (sim lidTauStep): a hysteresis of LID_TAU_HYST
+// degrees, then a one-pole slide at LID_TAU_HZ.
+#define LID_TAU_HYST 0.75f
+#define LID_TAU_HZ 4.0f
+float lidTauStep(float cur, float target, float dt);
 struct ImuFilter {
   float lpAlong = 0, lpAcross = 0, lpAlong2 = 0, lpAcross2 = 0, hpPrevIn = 0, hpPrevOut = 0, lpGyroAcross = 0, lpGyroAlong = 0;
   float lpNormal = 0, lpNormal2 = 0;
   Pose pose = POSE_DEFAULT;
   bool poseValid = false;   // a valid sample has set pose (before it: POSE_DEFAULT, face up; the lid's tau stays 0, backTilt())
   bool init = false;
-  float backTilt() const { return poseValid ? poseBackTilt(pose) : 0.0f; }   // desk view: the stand's back tilt, 0 before a valid sample
+  // desk view: the stand's back tilt for the lid, 0 before a valid sample: through the contact line's pinning (sim)
+  float backTilt() const { return poseValid ? lidTau : 0.0f; }
+  float lidTau = 0; bool lidTauInit = false;
   void reset() { init = false; hpPrevIn = hpPrevOut = lpGyroAcross = lpGyroAlong = 0; }
   TiltInput step(const TiltInput &raw, const Params &p, float dt = PHYS_DT);
 };

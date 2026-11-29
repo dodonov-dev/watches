@@ -184,8 +184,24 @@ function sinCosS32(a: number): [number, number] {
  *  q: the row's chord share for the law, (Z_F − Z_B) / 2r. tg = tan τ + tan δ (the lid's slope at that pose, the drawn
  *  slope's divisor), sB0 = sB at b = 0, sFr = sF at b = r (where the two lines meet). A thin wall (Ro = r) gives the
  *  ellipse ±tg √(r² − b²). Float32, the firmware's order (lid_law.h lidRowsSamples). */
-export interface LidRows { sF: Float32Array; sB: Float32Array; q: Float32Array; tg: number; sB0: number; sFr: number; glR: Float32Array }
-export const newLidRows = (n: number): LidRows => ({ sF: new Float32Array(n), sB: new Float32Array(n), q: new Float32Array(n), tg: 0, sB0: 0, sFr: 0, glR: new Float32Array(n * (LID_GLR_N + 1)) });
+export interface LidRows { sF: Float32Array; sB: Float32Array; q: Float32Array; tg: number; sB0: number; sFr: number; glR: Float32Array; uS: Float32Array }
+export const newLidRows = (n: number): LidRows => ({ sF: new Float32Array(n), sB: new Float32Array(n), q: new Float32Array(n), tg: 0, sB0: 0, sFr: 0, glR: new Float32Array(n * (LID_GLR_N + 1)), uS: new Float32Array(n) });
+/** The meniscus seen from below through the wet front wall (model.md "Light with the lid's size; the ends"; Astra
+ *  astra-model4.md): the band [s_U, s_F] under the front contact line, a mirror of the lit liquid (total reflection at the
+ *  water-air surface); its height s_F - s_U px per row (0 past the water's reach). The liquid's transverse index
+ *  W = √(n_l² − p²), β = C b / W, h = √(r² − β²), D_z = (−h Z_F − β Y_F) / r², m = p / W − tan τ D_z, a = r / cos θ,
+ *  a_h = √(a² − r²); t* = clamp(h − m √(a² − β²) / √(1 + m²), 0, 2h); s_U = s_F + m t* + t*(t* − 2h) / (a_h +
+ *  √(a_h² + t*(2h − t*))). Firmware lidUnderAt. */
+function lidUnderAt(b: number, r: number, tanT: number, p: number, C: number, W: number, YF: number, ZF: number, sF: number, a: number, ah: number): number {
+  const beta = F(F(C * b) / W);
+  if (!(beta < r)) return 0;
+  const r2 = F(r * r), h = F(Math.sqrt(Math.max(0, F(r2 - F(beta * beta))))), h2 = F(2 * h);
+  const Dz = F(F(F(-h * ZF) - F(beta * YF)) / r2), m = F(F(p / W) - F(tanT * Dz));
+  const t0 = F(h - F(F(m * F(Math.sqrt(Math.max(0, F(F(a * a) - F(beta * beta)))))) / F(Math.sqrt(F(1 + F(m * m))))));
+  const ts = t0 < 0 ? 0 : t0 > h2 ? h2 : t0;
+  const sU = F(F(sF + F(m * ts)) + F(F(ts * F(ts - h2)) / F(ah + F(Math.sqrt(Math.max(0, F(F(ah * ah) + F(ts * F(h2 - ts)))))))));
+  return Math.max(0, F(sF - sU));
+}
 /** The meniscus' light all round (model.md "Seen through the surface; the meniscus lit all round"): per lid row,
  *  LID_GLR_N + 1 samples over the law's u (every other sample of its LID_N: u_j hits the law's own zc there), glR. */
 export const LID_GLR_N = 16;
@@ -252,13 +268,15 @@ function lidRowLight(law: LidLaw, Fy: number, Fz: number, By: number, Bz: number
  *  rows' light glR): the sample loop lidRowsBuild runs. */
 export function lidRowsSamples(o: LidRows, law: LidLaw, H: number, tanT: number, tanD: number, p: number, C: number, r: number, Ro: number): void {
   o.tg = F(tanT + tanD);
-  if (!(r > 0) || !(C > 0)) { o.sF.fill(0, 0, H); o.sB.fill(0, 0, H); o.q.fill(0, 0, H); o.glR.fill(0, 0, H * (LID_GLR_N + 1)); o.sB0 = o.sFr = 0; return; }
+  if (!(r > 0) || !(C > 0)) { o.sF.fill(0, 0, H); o.sB.fill(0, 0, H); o.q.fill(0, 0, H); o.uS.fill(0, 0, H); o.glR.fill(0, 0, H * (LID_GLR_N + 1)); o.sB0 = o.sFr = 0; return; }
   const R = Ro > r ? Ro : r;   // glassWall 0: no glass (l_g 0, the ellipse)
   const G = F(Math.sqrt(F(F(LID_NG * LID_NG) - F(p * p)))), pG = F(p / G), bL = lidReachL(r, R, p, C);
+  const W = F(Math.sqrt(Math.max(0, F(F(NW * NW) - F(p * p))))), aU = F(r / law.cth), ahU = F(Math.sqrt(Math.max(0, F(F(aU * aU) - F(r * r)))));
   const yc = F((H - 1) / 2);
   for (let ry = 0; ry < H; ry++) {
     const b = F(Math.abs(F(ry - yc))), [sF, sB, q, Fy, Fz, By, Bz] = lidRowAt(b, r, R, tanT, tanD, p, C, G, pG, bL);
     o.sF[ry] = sF; o.sB[ry] = sB; o.q[ry] = q;
+    o.uS[ry] = lidUnderAt(b, r, tanT, p, C, W, F(Fy * r), F(Fz * r), sF, aU, ahU);
     if (b <= r) lidRowLight(law, Fy, Fz, By, Bz, F(F(sB - sF) / r), o.glR, ry * (LID_GLR_N + 1));
     else o.glR.fill(0, ry * (LID_GLR_N + 1), (ry + 1) * (LID_GLR_N + 1));   // no lid there
   }

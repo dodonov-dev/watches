@@ -495,6 +495,7 @@ static inline float sqrtExact(float x) {
 // further toward the composed band, x [1 - C_B (1 - a)]. kV: the endpoint coefficient's front exemption from the veil
 // (tilted-fizz point 7: every vertical bubble, veil opacity x (1 - k); k a while popping; fizzVeilK). See sim step 5.
 #define LID_BACK_W 0.5f   // px: the lid's back contour, thinner than the front rim's 1 px (sim LID_BACK_W)
+#define LID_UNDER 0.35f   // the meniscus seen from below: its light relative to the stroke (sim LID_UNDER, lidUnder)
 // The desk-view lid's liquid per tube (sim lidLaws / lidLawKey / lidQs): the law, what it was built for (lidTau, lidDelta,
 // contactAngle, liquidTransparency; the angles as their steps, lidKey; NaN before the first build) and per row the
 // chord share q = (Z_F - Z_B) / 2r (lidRowsBuild). PSRAM, one per tube
@@ -509,7 +510,8 @@ struct LidLawState { LidLaw law; float key[4]; float pb; float q[TUBE_HEIGHT_MAX
                      // the rear marks' along-tube offset through the surface per panel column (1/16 px), its largest whole px,
                      // and the lid rows' run (buildWetShare; sim lidOff16 / lidOffMax / wetRunL)
                      int16_t off[PANEL_W]; int16_t runL[PANEL_W + 1]; int offMax;
-                     float cov[PANEL_W]; };   // cov: the lid rows' fractional overlap per column (sim lidCov)
+                     float cov[PANEL_W];   // cov: the lid rows' fractional overlap per column (sim lidCov)
+                     float uS[TUBE_HEIGHT_MAX]; };   // the meniscus seen from below: its band's height per row (sim lidRows uS)
 struct BandVeil {
   float sR, sL, bR, bL, veilA, pullR, pullL;   // surface fronts, band widths, FOAM_VEIL x stroke opacity, pulls
   float pR, pL, hw, bkR, bkL, rmR, rmL, ivR, ivL;   // the band's profiles in the bubble's columns, its overlap into the body, blick / rim weights, 1 / (width + hw)
@@ -5773,7 +5775,7 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
     if (!(ls.key[0] == kT && ls.key[1] == kD && ls.key[2] == p.contactAngle && ls.key[3] == p.liquidTransparency && ls.keyG[0] == lidR &&
           ls.keyG[1] == lidYc && ls.keyG[2] == (float)H)) {
       lidLawBuild(ls.law, kT, kD, p.contactAngle, p.liquidTransparency, lidYc > lidR ? lidYc / lidR : 1.0f);
-      lidRowsBuild(ls.sF, ls.sB, ls.q, ls.glR, H, ls.rk, ls.law, kT, kD, lidR, lidYc);
+      lidRowsBuild(ls.sF, ls.sB, ls.q, ls.glR, H, ls.rk, ls.law, kT, kD, lidR, lidYc, ls.uS);
     }
     ls.key[0] = kT; ls.key[1] = kD; ls.key[2] = p.contactAngle; ls.key[3] = p.liquidTransparency;
     ls.keyG[0] = lidR; ls.keyG[1] = lidYc; ls.keyG[2] = (float)H;
@@ -5914,7 +5916,7 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
     if (a < 1 / 255.0f) return false;
     // the key light's rows and, toward the walls, the side meniscus on both sides, half the blick at the walls (sim lid())
     const float bS = fabsf(ry - lidYc) / lidR, bS2 = bS * bS;
-    blickK = fmx(blickRow(ry), p.surfaceBlick * 0.5f * fmn(1, bS2 * bS2)) * fmn(1, lk) * (1 - pullR);
+    blickK = fmx(blickRow(ry), p.surfaceBlick * 0.5f * fmn(1, bS2 * bS2)) * fmn(1, lk) * (1 - pullR) * fmn(1, lidK);   // (the lid's size: sim)
     const float backK = palCache->bandBackK[ry];
     rimK = p.surfaceRim * fmn(1, w / 2) * (1 - pullR) * ((1 - backK) * (0.5f + 0.5f * pal.rowK[ry]) * fmn(1, lk) + backK);
     return true;
@@ -6522,6 +6524,23 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
     auto lidDraw = [&](int ry, int xlo, int xhi) __attribute__((noinline)) {
       const float w = strokeR[ry], xm = edges[ry];
       float a, blickK, rimK;
+      {   // the meniscus seen from below under the front line, on every row it reaches (sim lidUnder)
+        const float hU = lidK * lidLaw->uS[ry];
+        if (hU > 0) {
+          const float kU = ((strokeA * LID_UNDER) * (fmn(1, lightK) * (1 - pullR))) * fmn(1, lidK);
+          if (kU >= 1 / 255.0f) {
+            const uint16_t gloss = lidLaw->gloss, cU = sp ? shade565(gloss, rc.shadeF[ry]) : gloss;
+            uint16_t *row = FB + ry * PANEL_W;
+            TCLIP(row, PANEL_W);
+            const float x0 = xm - hU;
+            const int xa0 = (int)ffloor(x0), xb0 = (int)fceil(xm);
+            for (int x = xa0 > xlo ? xa0 : xlo, xe = xb0 < xhi ? xb0 : xhi; x < xe; x++) {
+              const float cov = fmn((float)(x + 1), xm) - fmx((float)x, x0);
+              if (cov > 0) rowPxa(row, x, cU, fmn(1, kU * cov));
+            }
+          }
+        }
+      }
       if (!(w > 0)) return;
       if (!lidTerms(ry, w, lightK, a, blickK, rimK)) return;
       const float shade = 0.6f * (1 - fmn(1, lightK));
