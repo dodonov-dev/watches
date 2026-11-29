@@ -65,3 +65,25 @@ for q, one for 1 / sq (only when sF > 0); no sqrt, no trig.
 - test_compare_device.py: a foam scene (46 bubbles placed under both tubes' lids: parked at four depths, rising
   across the front line, one popping), sim replay vs native (analytic) within 12/255 at the fixture's fizzPhys and 1;
   control: native -DFIZZ_MENISCUS_OFF must differ (it does by ~850 px).
+
+# Floating foam: size-dependent domes (fizzFloat, 2026-11-29)
+
+Request: foam sitting on the surface is "cut" by it, whatever the view; bubbles still under stay round. The user bent
+physics for the look: the bigger bubbles float as domes (soap-film-on-water photo), the small ones hang under.
+Briefs: brief2.md (Astra), brief-impl2.md (implementation, binding); Astra: astra-model2.md (true-scale cap is
+sub-pixel; S vs U: the lid's visible lower edge is the underside band U = S - 2.4 px, not the waterline; front foam
+sits ~0.5 r higher than its physical wall image), astra-model3.md (shape fit in Bo, pieces, pf(b)).
+
+- `fizzFloat` = G: b = G (r_mm / capLength)^2, r_mm = r DESIGN_MM_PER_PX / PX_SCALE_FIZZ, b <= 10. G 0 = d438da4
+  byte for byte. Board look: G ~800 gives Astra's intended domes (her G 220 table assumed 0.157 mm/px).
+- Shape per size class: Astra's Chebyshev fit (H, rho, d, R_f, m) + her b < 0.01 continuation -> F, eta, v, C, the look
+  weight q = smoothstep(F / 0.5); rebuilt when G, fizzSize, fizzSizeVar or capLength change.
+- Stepper: pf(b) = (1 + v_s) / 2 + D C per class (b 0: lidFoamPf) in catch, settle and the endpoint rules.
+- Drawing: act = smoothstep(clamp((1 - |f.x - x_target| / r) 1.1)) for parked foam (0 rising), b_draw = b act.
+  Pieces anchored on today's disc pivot (= Astra's c_s / L_a at sF 1; without a lid the waterline is today's disc top):
+  cavity (ellipsoid surrogate, wall/surface by d438da4's sF, contrast x (1 - 0.9 q)); waterline ring (dry-air ellipse,
+  near 0.70 q / far 0.35 q, light colour; a capsule below ~1 px minor axis); dome (outline FIZZ_DOME_OUTLINE 0.60 q
+  in the rim colour — taste: the film's grazing reflection is its silhouette; 0.12 vanished on the cream lid — film
+  0.025 q, highlight 0.30 q). One write per pixel. Firmware: planDome / DomePlan (PSRAM, per tube) / domeRowT (flash).
+- Stand-in review (Opus; Astra out of credits): M1 waterline blob at b -> 0 and doubled edge-on ring, M2 side-chart
+  waterline drift, M3 per-frame shape fit (deadband), M4 per-pixel divisions — all fixed; act -> 0 check added.

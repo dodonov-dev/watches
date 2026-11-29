@@ -41,6 +41,11 @@ the trig agrees, else within 1e-3 px / 1e-4 in q; finite, q in [0, 1]. The stand
 every geometry: sB >= sF on the lid's rows, sF non-decreasing in |b| from the centre outward. Pins (lidRowSample):
 r 16.5, Ro 25: b / r 0 / .5 / 1 / 1.2 / 1.33723 -> sF -6.878 / -6.237 / -3.997 / -2.327 / -0.639, sB 5.968 / 4.872 /
 -3.997 within 5e-3; thin wall (Ro = r): sF = -T sqrt(r^2 - b^2), sB = +T sqrt(r^2 - b^2) within 1e-4.
+Floating foam (docs/fizz-meniscus/brief-impl2.md; Astra astra-model3.md): lidFoam's pose constants (D, K, Ja, Js, Jw,
+Kw, Tw, 1 / cos delta) bit for bit on the grid and pinned at the board pose (tau 13, delta 6 deg) to Astra's J_a, K, J_w,
+K_w, J_s, a, D within 5e-6; lidFloatShape on 417 b in [0, 50] bit for bit, pinned at b 0.01 / 0.1 / 1 / 3 / 10 to her H,
+rho0, d, rho, eta, F (and C, v at 0 .. 10) within 1e-3, b 0 the round limits exactly, no jump at the 0.01 seam, b > 10
+= 10; lidFloatPf on 907 (pose, b) bit for bit, the board pose's pf(b) within 1e-3 of hers, b 0 = lidFoamPf.
 The foam's pf (lidFoamPf, sim lidFoamPf) and lidFoam's a, R, hz, wb (docs/fizz-meniscus/model.md): a grid of tau -0.5..0.6, delta -0.5..1.3 rad bit for bit; pins tau 13 deg,
 delta 9 deg -> 0.309 within 3e-3 (and a double model's D 0.455 / a 0.528 within 2e-3), tau 0 / e 10 -> 0.44 and
 tau 25 / e 22 -> 0.22 within 1e-2.
@@ -182,7 +187,13 @@ int main(int argc, char **argv) {
       printf("Xg"); for (float v : o) ph(v); printf("\n");
     } else if (n == 3 && !strcmp(w[0], "Q") && !nudge) {   // the foam's pf (no libm: the same on both modes)
       const LidFoam lf = lidFoam(fh(w[1]), fh(w[2]));
-      printf("Pf"); ph(lf.pf); ph(lf.a); ph(lf.R); ph(lf.hz); ph(lf.wb); ph(lidFoamPf(fh(w[1]), fh(w[2]))); printf("\n");
+      printf("Pf"); ph(lf.pf); ph(lf.a); ph(lf.R); ph(lf.hz); ph(lf.wb); ph(lf.D); ph(lf.K); ph(lf.Ja); ph(lf.Js); ph(lf.Jw); ph(lf.Kw); ph(lf.Tw); ph(lf.icd);
+      ph(lidFoamPf(fh(w[1]), fh(w[2]))); printf("\n");
+    } else if (n == 2 && !strcmp(w[0], "B") && !nudge) {   // the floating foam's shape (lidFloatShape)
+      const LidFloat sh = lidFloatShape(fh(w[1]));
+      printf("Bs"); ph(sh.b); ph(sh.H); ph(sh.rho0); ph(sh.d); ph(sh.rho); ph(sh.Rf); ph(sh.m); ph(sh.F); ph(sh.eta); ph(sh.v); ph(sh.C); ph(sh.q); printf("\n");
+    } else if (n == 4 && !strcmp(w[0], "BP") && !nudge) {   // its park position (lidFloatPf)
+      printf("Bp"); ph(lidFloatPf(lidFoam(fh(w[1]), fh(w[2])), lidFloatShape(fh(w[3])))); printf("\n");
     } else if (n == 3 && !strcmp(w[0], "K") && !nudge) {
       printf("Y"); ph(lidKey(fh(w[1]), fh(w[2]))); printf("\n");
     } else if (n == 2 && !strcmp(w[0], "R") && have && !nudge) {   // the back contact band on S's hm (fed: the sim's)
@@ -237,6 +248,19 @@ PF_PINS = [((math.radians(13), math.radians(9)), 0.309, 3e-3), ((0.0, math.radia
 GL_PINS = [((math.radians(13), math.radians(11), 64, 0.08), 0.829, 2e-3), ((math.radians(13), math.radians(11), 45, 0.08), 1.0, 0.0),
            ((math.radians(13), math.radians(11), 85, 0.08), 0.0, 0.0)]
 
+# floating foam (docs/fizz-meniscus/brief-impl2.md; Astra astra-model3.md): the board pose (e 19, tau 13, delta 6 deg) and her
+# pose constants there (J_a, K, J_w, K_w, J_s; a, D), her shape table (b: H, rho0, d, rho, eta, F; C, v) and her pf(b)
+BOARD_POSE = (math.radians(13), math.radians(6))
+FLOAT_POSE_PINS = {'Ja': 0.950727, 'K': 0.327361, 'Jw': 0.956680, 'Kw': 0.301574, 'Js': 0.329251, 'a': 0.464297, 'D': 0.404829}
+FLOAT_SHAPE_PINS = {0.01: (0.034, 0.292, 1.947, 0.115, 0.031, 0.003), 0.1: (0.188, 0.682, 1.703, 0.353, 0.155, 0.033),
+                    1: (0.638, 1.099, 0.987, 0.870, 0.381, 0.257), 3: (0.882, 1.160, 0.589, 1.097, 0.386, 0.496),
+                    10: (1.074, 1.155, 0.263, 1.227, 0.302, 0.772)}
+FLOAT_CV_PINS = {0: (-1.000, 1.000), 0.01: (-0.986, 0.992), 0.1: (-0.899, 0.959), 0.3: (-0.770, 0.921), 1: (-0.522, 0.847),
+                 3: (-0.265, 0.710), 10: (-0.086, 0.479)}
+FLOAT_PF_PINS = [(0.0, 0.327320), (0.01, 0.332428), (0.1, 0.365234), (0.3, 0.416677), (1.0, 0.517212), (3.0, 0.618815), (10.0, 0.684114)]
+FLOAT_BS = sorted({0.0, 1e-6, 1e-4, 0.003, 0.0099, 0.0099999, 0.01, 0.0100001, 0.03, 0.1, 0.3, 1.0, 3.0, 9.99, 10.0, 10.5, 50.0}
+                  | {10 ** (-6 + 7 * i / 400) for i in range(401)})
+
 ROR_SET = [1, 25 / 18.5, 1.25, 1.5, 2.0]   # Ro / r of the laws' back glass (dS), by law index: no rnd draw
 def Wl(v, ror=1):   # a law line: tau delta contactAngle transparency Ro / r
     return 'W ' + ' '.join(hx(x) for x in (*v[:4], v[4] if len(v) > 4 else ror))
@@ -288,6 +312,10 @@ def make_job(laws, points, seed):
     lines += key_job(rnd)
     lines.extend(f'Q {hx(t)} {hx(d)}' for (t, d), _, _ in PF_PINS)
     lines.extend(f'Q {hx(-0.5 + 0.02 * i)} {hx(-0.5 + 0.02 * j)}' for i in range(56) for j in range(91))
+    lines.append(f'Q {hx(BOARD_POSE[0])} {hx(BOARD_POSE[1])}')   # the floating foam's board pose (Astra astra-model3)
+    lines.extend(f'B {hx(b)}' for b in FLOAT_BS)
+    lines.extend(f'BP {hx(BOARD_POSE[0])} {hx(BOARD_POSE[1])} {hx(b)}' for b, _ in FLOAT_PF_PINS)
+    lines.extend(f'BP {hx(-0.4 + 0.1 * i)} {hx(-0.4 + 0.1 * j)} {hx(b)}' for i in range(10) for j in range(15) for b in (0.0, 0.004, 0.05, 0.7, 4.0, 12.0))
     return '\n'.join(lines) + '\n'
 
 def nextf(v, n):   # the float n ulps from float v (finite, n may be negative)
@@ -319,7 +347,7 @@ def key_job(rnd):
 
 EXTRA = {}
 def parse(text, tag=None):
-    L = []; O = []; Y = []; M = []; X = {'Rw': [], 'Sr': [], 'Pf': [], 'Rl': [], 'Rg': [], 'Xg': []}
+    L = []; O = []; Y = []; M = []; X = {'Rw': [], 'Sr': [], 'Pf': [], 'Rl': [], 'Rg': [], 'Xg': [], 'Bs': [], 'Bp': []}
     for line in text.split('\n'):
         w = line.split()
         if not w: continue
@@ -524,7 +552,7 @@ def check_rows(X, nl, iStand, fails):
     pfDiff = sum(1 for x, y, z in zip(pS, pN, pF) if not (x == y == z)) + abs(len(pS) - len(pN))
     # lidFoam's other values (a, R, hz, wb; docs/fizz-meniscus/model.md) and lidFoamPf = its pf, every word bit for bit
     wS, wN, wF = (X_['Pf'] for X_ in (S, N, Fd))
-    lfDiff = sum(1 for x, y, z in zip(wS, wN, wF) if not (x == y == z)) + sum(1 for w in wN if len(w) != 6 or w[5] != w[0])
+    lfDiff = sum(1 for x, y, z in zip(wS, wN, wF) if not (x == y == z)) + sum(1 for w in wN if len(w) != 14 or w[13] != w[0])
     if lfDiff: fails.append('foam lidFoam (bits)')
     def foam(t, d):   # the double model: a, R(90 - e), sin(theta_w / 2), min(1, F(theta_w / 2) / F_ref) 48 / 49
         n = 4 / 3; e = t + d; Q = math.sqrt(n * n - math.cos(e) ** 2); se = math.sin(e)
@@ -553,6 +581,42 @@ def check_rows(X, nl, iStand, fails):
     D, aa, _ = model(*PF_PINS[0][0]); pfBad += abs(D - 0.455) > 2e-3 or abs(aa - 0.528) > 2e-3
     if pfBad: fails.append('foam pf pins')
     out.append(f'foam pf: {len(pS)} (tau, delta), sim vs native {pfDiff} differ in a bit; ' + '; '.join(got) + f'; want 0.309 / 0.44 / 0.22: {"ok" if not pfBad else "MOVED"}')
+    # floating foam: the pose constants at the board pose (the last Q line), the shape fit and pf(b), bit for bit and pinned
+    bw = wS[-1]; names = ['pf', 'a', 'R', 'hz', 'wb', 'D', 'K', 'Ja', 'Js', 'Jw', 'Kw', 'Tw', 'icd']
+    pv = {n: fl(h) for n, h in zip(names, bw)}
+    poseBad = [n for n, w in FLOAT_POSE_PINS.items() if abs(pv[n] - w) > 5e-6]
+    t, d = BOARD_POSE; tw = math.tan(math.asin(math.sin(d) / (4 / 3)))   # T_w and 1 / cos delta in double
+    poseBad += [n for n, w in (('Tw', math.tan(t) + tw), ('icd', 1 / math.cos(d))) if abs(pv[n] - w) > 5e-6]
+    if poseBad: fails.append('floating foam pose constants')
+    out.append('floating foam, board pose (tau 13, delta 6 deg): ' + ' '.join(f'{n} {pv[n]:.6f}' for n in ('Ja', 'K', 'Jw', 'Kw', 'Js', 'a', 'D', 'Tw', 'icd'))
+               + f'; Astra J_a 0.950727 K 0.327361 J_w 0.956680 K_w 0.301574 J_s 0.329251 a 0.464297 D 0.404829 within 5e-6: {"ok" if not poseBad else "MOVED " + str(poseBad)}')
+    bS, bN, bF = (X_['Bs'] for X_ in (S, N, Fd))
+    bDiff = sum(1 for x, y, z in zip(bS, bN, bF) if not (x == y == z)) + abs(len(bS) - len(bN)) + abs(len(bS) - len(FLOAT_BS)) + sum(1 for w in bN if len(w) != 12)
+    if bDiff or not bS: fails.append('floating foam shape (bits)')
+    shape = {round(b, 7): [fl(h) for h in w] for b, w in zip(FLOAT_BS, bS)}
+    shBad = 0; shWorst = 0.0; shGot = []
+    for b, want in FLOAT_SHAPE_PINS.items():
+        v = shape[round(b, 7)]; got = (v[1], v[2], v[3], v[4], v[8], v[7])
+        e = max(abs(x - y) for x, y in zip(got, want)); shWorst = max(shWorst, e); shBad += e > 1e-3
+        shGot.append(f'b {b:g}: H {got[0]:.4f} rho0 {got[1]:.4f} d {got[2]:.4f} rho {got[3]:.4f} eta {got[4]:.4f} F {got[5]:.4f}')
+    for b, (cw, vw) in FLOAT_CV_PINS.items():
+        v = shape[round(b, 7)]; e = max(abs(v[10] - cw), abs(v[9] - vw)); shWorst = max(shWorst, e); shBad += e > 1e-3
+    z = shape[0.0]; shBad += z[1:12] != [0, 0, 2, 0, 2, 1, 0, 0, 1, -1, 0]   # b 0: the round limits exactly
+    # continuity: no jump between neighbouring b (the 0.01 seam, the cap at 10) larger than the grid's own steps allow
+    seam = [shape[round(b, 7)] for b in (0.0099999, 0.01, 0.0100001)]
+    jump = max(abs(a_ - b_) for a_, b_ in zip(seam[0][1:], seam[2][1:]))
+    shBad += jump > 2e-4 or shape[round(10.5, 7)][1:] != shape[round(10.0, 7)][1:]
+    if shBad: fails.append('floating foam shape pins')
+    out.append(f'floating foam shape: {len(bS)} b, sim vs native {bDiff} differ in a bit; ' + '; '.join(shGot)
+               + f'; worst vs Astra (H rho0 d rho eta F; C v) {shWorst:.2g}, the 0.01 seam {jump:.2g}, b > 10 = b 10: {"ok" if not shBad else "MOVED"}')
+    pS2, pN2, pF2 = (X_['Bp'] for X_ in (S, N, Fd))
+    bpDiff = sum(1 for x, y, z in zip(pS2, pN2, pF2) if not (x == y == z)) + abs(len(pS2) - len(pN2))
+    if bpDiff or not pS2: fails.append('floating foam pf (bits)')
+    bpGot = [(b, fl(w[0])) for (b, _), w in zip(FLOAT_PF_PINS, pS2)]
+    bpBad = sum(abs(v - w) > 1e-3 for (b, v), (_, w) in zip(bpGot, FLOAT_PF_PINS)) + (pS2[0][0] != wS[-1][0])   # b 0: lidFoam's pf, bit for bit
+    if bpBad: fails.append('floating foam pf pins')
+    out.append(f'floating foam pf: {len(pS2)} (pose, b), sim vs native {bpDiff} differ in a bit; board pose ' + ', '.join(f'b {b:g} {v:.6f}' for b, v in bpGot)
+               + f'; Astra 0.327320 / 0.332428 / 0.365234 / 0.416677 / 0.517212 / 0.618815 / 0.684114 within 1e-3, b 0 = lidFoamPf: {"ok" if not bpBad else "MOVED"}')
     return out
 
 def main():

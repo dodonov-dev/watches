@@ -1053,10 +1053,21 @@ SIM_JOBS = {
     # bubbles pile up there), then its end opens under the pile (the board's settleFoam watchdog panic, 2026-11-23)
     'pile-up, 480 then spring 240': (LID_OVER, [_run(400, STAND, fizzSource=0, fizzCount=480), _fill(_run(100, STAND), {0: FULL}),
                                                _run(300, STAND, fizzSource=1, fizzSourceRate=20, fizzCount=240)]),
+    # floating foam (fizzFloat; docs/fizz-meniscus/brief-impl2.md): under the lid each size class parks at its own pf(b)
+    'float 220, lid stand 13 back, 30 s': ({**LID_OVER, 'fizzFloat': 220}, [_run(1500, (-0.976, -0.01, 0.22))]),
+    'float 440, lid back 15': ({**LID_OVER, 'fizzFloat': 440}, [_run(100, UP), _run(250, _tilt(15))]),
+    'float 1000, lid upright, shaking': ({**LID_OVER, 'fizzFloat': 1000}, [_run(80, UP), *_shake(200), _run(70, UP)]),
+    'float 220, lid forward 30': ({**LID_OVER, 'fizzFloat': 220}, [_run(100, UP), _run(250, _tilt(-30))]),
+    'float 440, lid e 45, back 40': ({**LID_OVER, 'viewElevation': 45, 'fizzFloat': 440}, [_run(100, UP), _run(250, _tilt(40))]),
+    'float 440, wrap retract, both tubes': ({**LID_OVER, 'fizzFloat': 440}, _wrap([0, 1])),
+    'float 440, sizes change': ({**LID_OVER, 'fizzFloat': 440}, [_run(100, STAND), _run(60, STAND, fizzSize=9), _run(60, STAND, fizzSizeVar=1),
+                                                               _run(60, STAND, fizzFloat=110), _run(60, STAND, capLength=2.7)]),
+    'float 440, no lid': ({'fizzFloat': 440}, [_run(100, UP), _run(250, _tilt(15))]),
 }
 JOB_TUBES = {'spring dry, slug away': {'hours': {'slugPos': 220.0}},   # TubeState over FILLS: the slug slid off its spring
              'wrap retract, minutes': {'minutes': {'fillTarget': FULL}},
              'wrap retract, both tubes': {'hours': {'fillTarget': FULL}, 'minutes': {'fillTarget': FULL}},
+             'float 440, wrap retract, both tubes': {'hours': {'fillTarget': FULL}, 'minutes': {'fillTarget': FULL}},
              'pile-up, 480 then spring 240': {'hours': {'fillTarget': 1.0}, 'minutes': {'fillTarget': 0.992}}}
 
 def _clock_held(lines, err):   # at the pool cap a birth waits: the spring clock sits at its one birth of credit

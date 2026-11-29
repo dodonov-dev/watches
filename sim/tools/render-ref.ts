@@ -14,7 +14,7 @@
 // F lines). lockstep (a file of the firmware's lines): each step starts from the firmware's state, surfaces and strokes.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const fs = require('fs'); declare const process: any; declare const Buffer: any; declare function require(m: string): any;
-import { renderFrame, fb, setSprite, setLightKey, setHiTop, stepFizz, fizzTestState, fizzTestLoad, fizzTestInputs } from '../src/render';
+import { renderFrame, fb, setSprite, setLightKey, setHiTop, stepFizz, fizzTestState, fizzTestLoad, fizzTestInputs, setFizzFloatDrawOff } from '../src/render';
 import { newTube, poseBackTilt, type TubeState } from '../src/physics';
 import { tubeParams, migrateParams, DEFAULT_PARAMS, type Params } from '../src/params';
 import { TUBE_COUNT, TUBE_LENGTH_PX, SPRITE_CELL_H } from '@spec/layout';
@@ -58,6 +58,7 @@ if (Array.isArray(job.hiTops)) job.hiTops.forEach((v: number | null, i: number) 
 // fizzLoad (firmware/tools/test_compare_device.py's foam scene): per tube the native's placed bubbles, rendered as they
 // are (no step; a spring's pool, fizzSource 1, so the frame adds none): { bodyH, slots: [x, y, v, life, z, body y, body z,
 // contact] per slot, the firmware's floats as decimals }.
+if (job.floatDrawOff) setFizzFloatDrawOff(true);   // floating foam drawn as today (test_compare_device's limit check)
 if (Array.isArray(job.fizzLoad)) job.fizzLoad.forEach((t: { bodyH: number; slots: number[][] } | null, i: number) => {
   if (!t) return;
   const f32 = Math.fround, n = t.slots.length, body = new Float32Array(2 * n), contact = new Uint8Array(n);

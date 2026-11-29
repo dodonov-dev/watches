@@ -16,6 +16,7 @@
 // sim's roundings.
 #pragma once
 #include "fizz_light.h"
+#include <string.h>
 #ifndef LID_SQRT
 #define LID_SQRT sqrtf
 #endif
@@ -326,7 +327,11 @@ static void __attribute__((noinline)) lidRowsBuild(float *sF, float *sB, float *
 // weight against fizzBlick's calibration, min(1, F(theta_w / 2) / F_ref) x 48 / 49.
 #define LID_FREF 0.0463394f
 #define LID_T0 ((float)(48.0 / 49))
-struct LidFoam { float pf, a, R, hz, wb; };
+// Then the floating foam's pose constants (Astra docs/fizz-meniscus/astra-model3.md section 6; sim lidFoam's words 5 ..
+// 12): D (pf's), K = sin e / cos delta, Ja = cos e / cos delta (dry air), Js = D - T sin tau = rho (the surface route),
+// Jw = cos tau - sin tau tan delta_w, Kw = sin tau + cos tau tan delta_w (the wet wall), Tw = tan tau + tan delta_w
+// (sin delta_w = sin delta / n), icd = 1 / cos delta.
+struct LidFoam { float pf, a, R, hz, wb, D, K, Ja, Js, Jw, Kw, Tw, icd; };
 static inline LidFoam lidFoam(float tau, float delta) {
   float st, ct, sd, cd, se, ce; lidSinCosS(tau, st, ct); lidSinCosS(delta, sd, cd); lidSinCosS(tau + delta, se, ce);
   const float Q = LID_SQRT(LID_NL * LID_NL - ce * ce), K = se / cd, rho = (K * ce) / Q;
@@ -342,7 +347,66 @@ static inline LidFoam lidFoam(float tau, float delta) {
     fb = (bs * bs + bp * bp) * 0.5f;
   }
   const float q = fb / LID_FREF, wb = (q < 1 ? q : 1.0f) * LID_T0;
-  return {(1 + a) * 0.5f - D, a, R, hz, wb};
+  const float sw = sd / LID_NL, tw = sw / LID_SQRT(1 - sw * sw);
+  const float Ja = ce / cd, Jw = ct - st * tw, Kw = st + ct * tw, Tw = st / ct + tw, icd = 1 / cd;
+  return {(1 + a) * 0.5f - D, a, R, hz, wb, D, K, Ja, rho, Jw, Kw, Tw, icd};
 }
 static inline float lidFoamPf(float tau, float delta) { return lidFoam(tau, delta).pf; }
+
+// Floating foam (docs/fizz-meniscus/brief-impl2.md; Astra astra-model3.md section 5; sim lidFloatShape): the shape of a
+// bubble on the surface at effective Bond number b (0 .. LID_FLOAT_BMAX), per its equivalent radius: Astra's Chebyshev
+// fit (0.01 <= b <= 10, t = (log10 b + 0.5) / 1.5) of H, rho0, d, rho, R_f, m; below 0.01 her continuation in lambda =
+// b / 0.01 to the round limits; then F (the dome over the rim), eta = H - F, the cavity ellipsoid's v and C, the look's
+// weight q = smoothstep(clamp(F / 0.5)). No libm but LID_SQRT; log10 by lidLog10. Per size class when its inputs change
+// (FizzLook), per morphing bubble at its b_draw.
+#define LID_FLOAT_BMAX 10.0f
+static const float LID_SHAPE_C[6][9] = {
+  { 0.481691569f,  0.558628023f,  0.085736118f, -0.041553609f, -0.015581638f,  0.002941158f,  0.002212939f, -0.000126828f, -0.000281227f },
+  { 0.810928047f,  0.474072486f, -0.099370703f, -0.049318675f,  0.012538719f,  0.008040707f, -0.000878665f, -0.001167782f,  0.000040506f },
+  { 1.228757977f, -0.900743127f, -0.145267159f,  0.062389296f,  0.024091115f, -0.004268937f, -0.003054602f,  0.000362261f,  0.000417258f },
+  { 0.643670380f,  0.609444082f,  0.039624076f, -0.058768686f, -0.014978213f,  0.005494642f,  0.003299087f, -0.000192877f, -0.000553141f },
+  { 1.713724852f, -0.342855632f, -0.047974411f,  0.033453394f,  0.010021182f, -0.004055803f, -0.001770575f,  0.000505579f,  0.000266250f },
+  { 1.092284083f,  0.128623068f,  0.039303973f, -0.004600134f, -0.007972692f, -0.001775876f,  0.000805655f,  0.000540955f,  0.000000376f }
+};
+static inline float lidShapeEval(const float *c, float t) {   // Clenshaw (Astra's shapeEval)
+  float b1 = 0, b2 = 0;
+  for (int j = 8; j >= 1; --j) { const float b0 = 2 * t * b1 - b2 + c[j]; b2 = b1; b1 = b0; }
+  return t * b1 - b2 + c[0];
+}
+// log10 x, x finite > 0 (sim lidLog10, the same bits): x = m 2^e, m in [sqrt 1/2, sqrt 2), ln m = 2 atanh s to s^9.
+static inline float lidLog10(float x) {
+  uint32_t u; memcpy(&u, &x, 4);
+  int e = (int)((u >> 23) & 255) - 127;
+  u = (u & 0x7fffffu) | 0x3f800000u; float m; memcpy(&m, &u, 4);
+  if (m > 1.41421356f) { m = m * 0.5f; e += 1; }
+  const float s = (m - 1) / (m + 1), s2 = s * s;
+  const float p = (float)(1.0 / 3) + s2 * (0.2f + s2 * ((float)(1.0 / 7) + s2 * (float)(1.0 / 9)));
+  const float ln = (2 * s) * (1 + s2 * p);
+  return ((float)e * 0.693147181f + ln) * 0.434294482f;
+}
+struct LidFloat { float b, H, rho0, d, rho, Rf, m, F, eta, v, C, q; };
+static inline LidFloat lidFloatShape(float b) {
+  float H = 0, rho0 = 0, d = 2, rho = 0, Rf = 2, m = 1;
+  b = b < LID_FLOAT_BMAX ? b : LID_FLOAT_BMAX;
+  if (b >= 0.01f) {
+    float t = (lidLog10(b) + 0.5f) / 1.5f; t = t < -1 ? -1 : t > 1 ? 1 : t;
+    H = lidShapeEval(LID_SHAPE_C[0], t); rho0 = lidShapeEval(LID_SHAPE_C[1], t); d = lidShapeEval(LID_SHAPE_C[2], t);
+    rho = lidShapeEval(LID_SHAPE_C[3], t); Rf = lidShapeEval(LID_SHAPE_C[4], t); m = lidShapeEval(LID_SHAPE_C[5], t);
+  } else if (b > 0) {
+    const float l = b * 100, sl = LID_SQRT(l), t = -1;
+    H = l * lidShapeEval(LID_SHAPE_C[0], t); rho0 = sl * lidShapeEval(LID_SHAPE_C[1], t); d = 2 + l * (lidShapeEval(LID_SHAPE_C[2], t) - 2);
+    rho = sl * lidShapeEval(LID_SHAPE_C[3], t); Rf = 2 + l * (lidShapeEval(LID_SHAPE_C[4], t) - 2); m = 1 + l * (lidShapeEval(LID_SHAPE_C[5], t) - 1);
+  } else b = 0;
+  const float r2 = rho * rho, rr = Rf * Rf - r2, Fd = r2 / (Rf + LID_SQRT(rr > 0 ? rr : 0)), eta = H - Fd;
+  const float qq = 1 - r2 / (m * m), qc = LID_SQRT(qq > 0 ? qq : 0), v = (d + eta) / (1 + qc), C = -qc * v;
+  const float pp = Fd * 2 < 1 ? Fd * 2 : 1.0f, q = (pp * pp) * (3 - 2 * pp);
+  return {b, H, rho0, d, rho, Rf, m, Fd, eta, v, C, q};
+}
+// The park position of a floating bubble (Astra "Park position"; sim lidFloatPf): pf(b) = (1 + v_s) / 2 + D C, v_s =
+// sqrt((Js v)^2 + (K m)^2); b 0: lidFoam's pf, bit for bit.
+static inline float lidFloatPf(const LidFoam &lf, const LidFloat &sh) {
+  if (!(sh.b > 0)) return lf.pf;
+  const float jv = lf.Js * sh.v, km = lf.K * sh.m, vs = LID_SQRT(jv * jv + km * km);
+  return (1 + vs) * 0.5f + lf.D * sh.C;
+}
 #pragma GCC pop_options

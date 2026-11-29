@@ -447,6 +447,7 @@
       "fizzDepth",
       "fizzBlick",
       "fizzPhys",
+      "fizzFloat",
       "fizzSquash",
       "fizzAcrossGain",
       "fizzSource",

@@ -1302,3 +1302,12 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
   not built: the double image near the front line, foam faded with the lid's presentation; squashed foam is drawn
   analytically (off the mask path): its board cost unmeasured beyond the frame-rate reading.
 
+- Floating foam (fizzFloat, docs/fizz-meniscus/brief-impl2.md), not built: front foam's placement vs its physical wall
+  image (drawn ~0.5 r high, astra-model2); bright rings overwrite the meniscus underside band (fizzEndClampX's veil
+  exemption k 1 under the lid); two-route double images; raft elevation.
+- fizzFloat's mm/px: DESIGN_MM_PER_PX (0.083) gives board-look-7's classes b 0.33..0.83 at G 220; Astra's G 220 table
+  assumed ~0.157 mm/px (b 1.17..2.96, ~G 790 here). Calibrate G by eye.
+- fizzFloat: a resting parked bubble whose render target (lens-squashed support) sits above the stepper's has act just
+  under 1 and re-evaluates its shape every frame (lidFloatShape, ~1-2 us on the S3): snap or cache if the board shows it.
+- fizzFloat under the lid: the cavity keeps today's pivot (Astra's c_s at sF 1); at sF 0 (the wall route) its waterline
+  drifts ~0.34 r from the wall image's (review M2). The side chart (no lid / home edge) pins it to today's disc top.

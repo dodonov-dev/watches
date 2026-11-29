@@ -324,7 +324,13 @@ export function lidFoamPf(tau: number, delta: number): number { return lidFoam(t
  *  wb its weight against fizzBlick's calibration (the stand's 77° between light and view): min(1, F(θ_w / 2) / F_ref) x
  *  (1 − R(0)) = 48 / 49 (the key's entry), F water to air. Float32 by fizzSinCos32 (firmware lidFoam). */
 const LID_FREF = F(0.0463394), LID_T0 = F(48 / 49);
-export function lidFoam(tau: number, delta: number): [number, number, number, number, number] {
+/** lidFoam's values, in order: [pf, a, R, hz, wb] (above), then the pose constants of the floating foam (Astra
+ *  docs/fizz-meniscus/astra-model3.md §6 "Pose constants"; brief-impl2.md point 6): D (the surface image's centre depth
+ *  per r_b, pf's), K = sin e / cos δ, J_a = cos e / cos δ (dry air), J_s = D − T sin τ = ρ (the surface route), J_w = cos τ
+ *  − sin τ tan δ_w, K_w = sin τ + cos τ tan δ_w (the wet wall), T_w = tan τ + tan δ_w, sin δ_w = sin δ / n, and 1 / cos δ
+ *  (the dome's axial stretch). Float32 by fizzSinCos32 (firmware lidFoam). */
+export const LID_FOAM_N = 13;
+export function lidFoam(tau: number, delta: number): number[] {
   const [st, ct] = sinCosS32(tau), [sd, cd] = sinCosS32(delta), [se, ce] = sinCosS32(F(tau + delta));
   const Q = F(Math.sqrt(F(F(LID_NL * LID_NL) - F(ce * ce)))), K = F(se / cd), rho = F(F(K * ce) / Q);
   const Tg = F(F(st / ct) + F(sd / cd)), D = F(F(st * Tg) + rho), a = F(F(LID_NL * se) / F(cd * Q));
@@ -339,5 +345,69 @@ export function lidFoam(tau: number, delta: number): [number, number, number, nu
     fb = F(F(F(bs * bs) + F(bp * bp)) * 0.5);
   }
   const wb = F(Math.min(1, F(fb / LID_FREF)) * LID_T0);
-  return [F(F(F(1 + a) * 0.5) - D), a, R, hz, wb];
+  const sw = F(sd / LID_NL), tw = F(sw / F(Math.sqrt(F(1 - F(sw * sw)))));
+  const Ja = F(ce / cd), Jw = F(ct - F(st * tw)), Kw = F(st + F(ct * tw)), Tw = F(F(st / ct) + tw), icd = F(1 / cd);
+  return [F(F(F(1 + a) * 0.5) - D), a, R, hz, wb, D, K, Ja, rho, Jw, Kw, Tw, icd];
+}
+
+/** Floating foam (docs/fizz-meniscus/brief-impl2.md; Astra docs/fizz-meniscus/astra-model3.md §5): the shape of a bubble
+ *  on the surface at effective Bond number b (0 .. LID_FLOAT_BMAX), per its equivalent radius r: Astra's Chebyshev fit
+ *  of the Young-Laplace cavity and film (0.01 <= b <= 10; t = (log10 b + 0.5) / 1.5) for H (apex over the far level),
+ *  rho0 (the cavity at that level), d (bottom depth), rho (the film rim), R_f (the film's radius), m (the widest cavity);
+ *  below 0.01 her continuation in lambda = b / 0.01 to the round limits (H 0, rho0 / rho 0, d 2, R_f 2, m 1). Then the
+ *  dome over the rim F = rho² / (R_f + √(R_f² − rho²)), the rim's rise eta = H − F, the cavity ellipsoid's vertical
+ *  semi-axis v = (d + eta) / (1 + q_c) and centre C = −q_c v (q_c = √(1 − rho² / m²)), and the look's weight q =
+ *  smoothstep(clamp(F / 0.5)). Float32, the firmware's order (lid_law.h lidFloatShape); log10 by lidLog10 (no libm). */
+export const LID_FLOAT_BMAX = 10;
+const SHAPE_C: Float32Array[] = [
+  [0.481691569, 0.558628023, 0.085736118, -0.041553609, -0.015581638, 0.002941158, 0.002212939, -0.000126828, -0.000281227],
+  [0.810928047, 0.474072486, -0.099370703, -0.049318675, 0.012538719, 0.008040707, -0.000878665, -0.001167782, 0.000040506],
+  [1.228757977, -0.900743127, -0.145267159, 0.062389296, 0.024091115, -0.004268937, -0.003054602, 0.000362261, 0.000417258],
+  [0.643670380, 0.609444082, 0.039624076, -0.058768686, -0.014978213, 0.005494642, 0.003299087, -0.000192877, -0.000553141],
+  [1.713724852, -0.342855632, -0.047974411, 0.033453394, 0.010021182, -0.004055803, -0.001770575, 0.000505579, 0.000266250],
+  [1.092284083, 0.128623068, 0.039303973, -0.004600134, -0.007972692, -0.001775876, 0.000805655, 0.000540955, 0.000000376],
+].map((r) => Float32Array.from(r));
+function shapeEval32(c: Float32Array, t: number): number {   // Clenshaw (Astra's shapeEval)
+  let b1 = 0, b2 = 0;
+  for (let j = 8; j >= 1; j--) { const b0 = F(F(F(F(2 * t) * b1) - b2) + c[j]); b2 = b1; b1 = b0; }
+  return F(F(F(t * b1) - b2) + c[0]);
+}
+const lgF = new Float32Array(1), lgU = new Uint32Array(lgF.buffer);
+/** log10 x for a finite x > 0 in float32 + − × / only (firmware lidLog10, the same bits): x = m 2^e, m in [√½, √2),
+ *  ln m = 2 atanh s, s = (m − 1) / (m + 1), to s⁹ (|s| < 0.172: error < 1e-8). */
+export function lidLog10(x: number): number {
+  lgF[0] = x; const u = lgU[0];
+  let e = ((u >>> 23) & 255) - 127;
+  lgU[0] = (u & 0x7fffff) | 0x3f800000; let m = lgF[0];
+  if (m > F(1.41421356)) { m = F(m * 0.5); e += 1; }
+  const s = F(F(m - 1) / F(m + 1)), s2 = F(s * s);
+  const p = F(F(1 / 3) + F(s2 * F(F(0.2) + F(s2 * F(F(1 / 7) + F(s2 * F(1 / 9)))))));
+  const ln = F(F(2 * s) * F(1 + F(s2 * p)));
+  return F(F(F(e * F(0.693147181)) + ln) * F(0.434294482));
+}
+export interface LidFloatShape { b: number; H: number; rho0: number; d: number; rho: number; Rf: number; m: number; F: number; eta: number; v: number; C: number; q: number }
+export function lidFloatShape(b: number): LidFloatShape {
+  let H = 0, rho0 = 0, d = 2, rho = 0, Rf = 2, m = 1;
+  b = F(Math.min(F(LID_FLOAT_BMAX), b));
+  if (b >= F(0.01)) {
+    const t = clamp1(F(F(lidLog10(b) + F(0.5)) / F(1.5)));
+    H = shapeEval32(SHAPE_C[0], t); rho0 = shapeEval32(SHAPE_C[1], t); d = shapeEval32(SHAPE_C[2], t);
+    rho = shapeEval32(SHAPE_C[3], t); Rf = shapeEval32(SHAPE_C[4], t); m = shapeEval32(SHAPE_C[5], t);
+  } else if (b > 0) {
+    const l = F(b * 100), sl = F(Math.sqrt(l)), t = -1;
+    H = F(l * shapeEval32(SHAPE_C[0], t)); rho0 = F(sl * shapeEval32(SHAPE_C[1], t)); d = F(2 + F(l * F(shapeEval32(SHAPE_C[2], t) - 2)));
+    rho = F(sl * shapeEval32(SHAPE_C[3], t)); Rf = F(2 + F(l * F(shapeEval32(SHAPE_C[4], t) - 2))); m = F(1 + F(l * F(shapeEval32(SHAPE_C[5], t) - 1)));
+  } else b = 0;
+  const r2 = F(rho * rho), Fd = F(r2 / F(Rf + F(Math.sqrt(Math.max(0, F(F(Rf * Rf) - r2)))))), eta = F(H - Fd);
+  const qc = F(Math.sqrt(Math.max(0, F(1 - F(r2 / F(m * m)))))), v = F(F(d + eta) / F(1 + qc)), C = F(-qc * v);
+  const pp = Math.min(1, F(Fd * 2)), q = F(F(pp * pp) * F(3 - F(2 * pp)));
+  return { b, H, rho0, d, rho, Rf, m, F: Fd, eta, v, C, q };
+}
+const clamp1 = (t: number): number => t < -1 ? -1 : t > 1 ? 1 : t;
+/** The park position of a floating bubble (Astra "Park position"): pf(b) = (1 + v_s) / 2 + D C, v_s = √((J_s v)² + (K m)²)
+ *  the surface cavity's axial semi-axis per r_b; b 0: lidFoam's pf (bit for bit). lf: lidFoam's values. Firmware lidFloatPf. */
+export function lidFloatPf(lf: number[], sh: LidFloatShape): number {
+  if (!(sh.b > 0)) return lf[0];
+  const jv = F(lf[8] * sh.v), km = F(lf[6] * sh.m), vs = F(Math.sqrt(F(F(jv * jv) + F(km * km))));
+  return F(F(F(1 + vs) * 0.5) + F(lf[5] * sh.C));
 }
