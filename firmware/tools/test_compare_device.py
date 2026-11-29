@@ -333,7 +333,7 @@ def main():
                             *(['-DBOARD_LCD316', *boardtag.res_flags(a.res, 2)] if lcd else []),
                             '-I', str(tmp), '-I', str(ROOT / 'firmware/src'), '-I', str(ROOT / 'spec'),
                             str(tmp / 'f.cpp'), str(ROOT / 'firmware/src/physics.cpp'), '-o', str(tmp / name)], check=True)
-        build('f', ['-DFOAM_ANALYTIC']); build('fm', []); build('f0', ['-DFOAM_ANALYTIC', '-DFIZZ_MENISCUS_OFF'])
+        build('f', ['-DFOAM_ANALYTIC']); build('fm', []); build('f0', ['-DFOAM_ANALYTIC', '-DFIZZ_MENISCUS_OFF']); build('fg', ['-DFOAM_ANALYTIC', '-DFIZZ_RIM_GAP_OFF'])
         if a.foam_ref:   # the reference revision's sources (firmware/, spec/), its harness the same
             refDir = tmp / 'ref'; refDir.mkdir()
             tar = subprocess.run(['git', 'archive', a.foam_ref, 'firmware/src', 'spec'], cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout
@@ -379,6 +379,10 @@ def main():
             if float(fixture.get('viewElevation', 0)) >= 15 and fl == 0:
                 n0, big0, worst0 = off(outs['f0'][0], refF, a.tolerance)
                 check(big0 > 0, f'control, foam scene {tag}, native -DFIZZ_MENISCUS_OFF vs replay: {n0} px off, {big0} > {a.tolerance}/255, worst {worst0}')
+            if fl > 0 and float(fixture.get('viewElevation', 0)) > 0:   # the front rim's gap under front domes must show (native without it)
+                devNG = cd.parse_dump(subprocess.run([str(tmp / 'fg')], input='\n'.join(fscript) + '\n', stdout=subprocess.PIPE, text=True, check=True).stdout, fp)[4]
+                nG, bigG, worstG = off(devF, devNG, a.tolerance)
+                (check if fl >= 440 else lambda ok, what: print('info ' + what))(nG > 0, f'control, foam scene {tag}: native vs -DFIZZ_RIM_GAP_OFF (the front rim drawn whole): {nG} px differ, {bigG} > {a.tolerance}/255, worst {worstG}')
             if fl > 0 and (ph, 0) in devG:   # the floating foam must show: its native canvas against fizzFloat 0's
                 n1, big1, worst1 = off(devF, devG[(ph, 0)], a.tolerance)
                 check(big1 > 0, f'control, foam scene fizzPhys {ph:g}: native fizzFloat {fl:g} vs 0: {n1} px differ, {big1} > {a.tolerance}/255, worst {worst1}')

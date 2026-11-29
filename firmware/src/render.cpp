@@ -3565,6 +3565,9 @@ struct FizzLook {
   // change (flKey; flOn: fizzFloat > 0); this frame's park positions pf(b_k) under the lid (Tube::lid.pfK points here
   // while the lid is on and flOn) and lidFoam's pose constants (lfF: the drawn pieces). fizzFloatFrame, drawTube.
   float flKey[4]; bool flValid, flOn; LidFloat flCls[FIZZ_SIZES]; float flPfK[FIZZ_SIZES]; LidFoam lfF;
+  // the floating foam's gap in the front contact line per row, 0..1 (planFizz, from the planned domes; sim fizzRimGap32):
+  // the lid's front rim and the meniscus underside x (1 - rimGap) (lidDraw, bandRim). rimGapAny false: none this frame.
+  float rimGap[TUBE_HEIGHT_MAX]; bool rimGapAny;
 };
 static_assert(FIZZ_DEPTHS <= FIZZ_RIM_LEVELS && FIZZ_LIGHTS <= FIZZ_RIM_LEVELS && FIZZ_RIM_LEVELS <= 255, "cRim holds every level b.lvl names");
 static_assert(sizeof(BubblePlan) == 64, "one cache line a bubble");
@@ -6097,6 +6100,7 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
   const Warp digitWarp(p.digitsOnTop ? nullptr : wetShare, !p.digitsOnTop && lidT > 0 ? lidLaw->off : nullptr, !p.digitsOnTop && lidT > 0 ? lidLaw->offMax : 0);
   if (haveLabels) planLabels(labels, digitWarp, y0);
   // 5: fizz — AA discs, pre-squashed by the local lens magnification (see sim step 5)
+  if (look) look->rimGapAny = false;   // (planFizz: this frame's)
   if (p.fizz) {
     FZ_T0(fz0);
 #ifdef FIZZ_PROF
@@ -6112,6 +6116,7 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
     fzBandDx = xs - xsI; fzBandHw = softW * 0.5f;   // the band's footprint for the foam veil (bandVeil)
     fzLid = lidT > 0; fzLidRimB = lidT > 0 ? lidRimB : 0.0f;
     planFizz(p, ff, st.light);
+    if (look->rimGapAny) for (int ry = 0; ry < H; ry++) bandRim[0][ry] *= 1 - look->rimGap[ry];   // (sim lid(): a x rimK x (1 - gap))
     FZ_ADD(fizzProf, FZ_CYC, fz0);
   }
   // 6: bubble
@@ -6634,7 +6639,8 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
       {   // the meniscus seen from below under the front line, on every row it reaches (sim lidUnder)
         const float hU = lidK * lidLaw->uS[ry];
         if (hU > 0) {
-          const float kU = ((strokeA * LID_UNDER) * (fmn(1, lightK) * (1 - pullR))) * fmn(1, lidK);
+          float kU = ((strokeA * LID_UNDER) * (fmn(1, lightK) * (1 - pullR))) * fmn(1, lidK);
+          if (look->rimGapAny && look->rimGap[ry] > 0) kU = kU * (1 - look->rimGap[ry]);   // the floating foam's gap (fizzRimGap)
           if (kU >= 1 / 255.0f) {
             const uint16_t gloss = lidLaw->gloss, cU = sp ? shade565(gloss, rc.shadeF[ry]) : gloss;
             uint16_t *row = FB + ry * PANEL_W;
@@ -6650,6 +6656,7 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
       }
       if (!(w > 0)) return;
       if (!lidTerms(ry, w, lightK, a, blickK, rimK)) return;
+      if (look->rimGapAny && look->rimGap[ry] > 0) rimK = rimK * (1 - look->rimGap[ry]);   // the front rim breaks under a dome at the front line
       const float shade = 0.6f * (1 - fmn(1, lightK));
       const PalCache &pc = *palCache;
       const uint16_t gloss = lidLaw->gloss, blickC = sp ? shade565(gloss, rc.shadeF[ry]) : gloss;   // the light (sim lidGlossN)
@@ -6905,6 +6912,8 @@ static float __attribute__((noinline, optimize("fp-contract=off"))) fizzEndClamp
 // The b_draw over which a masked bubble hands over to its dome (planDome, domeRowT; the sim has no masks: its limit is
 // today's analytic disc).
 #define FIZZ_DOME_HANDOFF_B 0.02f
+// The floating cavity's contrast x (1 - this q): the dome's lower contour (sim FIZZ_CAVITY_FADE).
+#define FIZZ_CAVITY_FADE 0.8f
 // Floating foam (fizzFloat; docs/fizz-meniscus/brief-impl2.md; Astra astra-model3.md; sim step 5's floating block): a
 // parked bubble's activation act = smoothstep(clamp(t x 1.1))^2 (t: the stepped body from its capture boundary to its target) (stateless; 0 far from its endpoint
 // target; 1 within 0.09 r of it: the render's target and the stepper's differ by the lens), its size class's b x act its
@@ -6958,7 +6967,7 @@ static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f
   dp.oH = oL + ((0.7f * (Ja * sh.F)) * r);
   const float hx = (0.2f * (Ja * sh.F)) * r, hy = (0.25f * sh.rho) * r, ex2 = hx * hx + 0.25f, ey2 = hy * hy + 0.25f;
   dp.iex2 = 1 / ex2; dp.iey2 = 1 / ey2; dp.hAmp = 0.3f * (sh.q * fmn(1, (2 * (hx * hy)) * rsqrtApprox(ex2 * ey2)));
-  dp.tR = fmn(0.45f, (0.18f * sh.rho) * r); dp.qW = sh.q; dp.cavK = 1 - 0.9f * sh.q; dp.popD = popD; dp.cLight = blickC;
+  dp.tR = fmn(0.45f, (0.18f * sh.rho) * r); dp.qW = sh.q; dp.cavK = 1 - FIZZ_CAVITY_FADE * sh.q; dp.popD = popD; dp.cLight = blickC;
   dp.oIn = 0.5f - clampf(p.fizzDomeWidth, 1, 2); dp.tDark = (int16_t)(int)(clampf(p.fizzDomeDark, 0, 1) * 256 + 0.5f);   // (inside the cap: no wider support)
   // the support: every piece's reach (the cavity's AA 1 px, the waterline's and the dome's first-order distance 2 px)
   const float AwM = fmx(Aw, AwC), mk = masked ? 1.0f : 0.0f;   // (today's masked disc: within 1 px of the cavity's)
@@ -7067,6 +7076,32 @@ static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, 
     const uint16_t cX = wO > 0 ? (wC > 0 ? blend565(c1, cOut, wO * domeRecip(wC + wO)) : cOut) : c1;
     rowPxa(px, 0, aL > 0 ? blend565(cX, cLight, aL * domeRecip(A)) : cX, A);
   }
+}
+// The floating foam's gap in the front contact line (planFizz, after the bubbles are planned; sim fizzRimGap32): per row
+// 0..1, the max over the time edge's domes of q x their pop fade x their waterline's closeness to the front line, 1 -
+// smoothstep(clamp((L - Aw) - S, 0, 1)) (L the waterline's centre, Aw the dry ring's axial semi-axis, S the front line
+// on its row: 1 while the ring reaches S, 0 a px behind it) x the rows' coverage clamp(rho r + 0.5 - |dy|, 0, 1).
+static void __attribute__((noinline)) fizzRimGap(FizzLook &fl, const MarkPlan &mp, int H, const float *S) {
+  bool any = false;
+#ifdef FIZZ_RIM_GAP_OFF   // test_compare_device's control: the rim drawn whole
+  fl.rimGapAny = false; return;
+#endif
+  for (int i = 0; i < mp.nBub; i++) {
+    const BubblePlan &b = mp.bub[i];
+    if (b.cls != -2) continue;
+    const DomePlan &dp = mp.dome[b.qt];
+    if (!(dp.sd > 0)) continue;
+    const int fy = (int)clampf(jround(b.y), 0, H - 1);
+    const float L = b.fx + dp.oL, c0 = clampf((L - dp.Aw) - S[fy], 0, 1), w = ((1 - (c0 * c0) * (3 - 2 * c0)) * dp.qW) * dp.popD;
+    if (!(w > 0)) continue;
+    const float m = b.m, Bw = dp.Bw;
+    const int a = (int)fmx(0, ffloor(b.y - (Bw + 1) / m)), e = (int)fmn(H - 1, fceil(b.y + (Bw + 1) / m));
+    for (int iy = a; iy <= e; iy++) {
+      const float k = w * clampf((Bw + 0.5f) - fabsf((iy + 0.5f - b.y) * m), 0, 1);
+      if (k > 0) { if (!any) { for (int j = 0; j < H; j++) fl.rimGap[j] = 0; any = true; } if (k > fl.rimGap[iy]) fl.rimGap[iy] = k; }
+    }
+  }
+  fl.rimGapAny = any;
 }
 // Step 5, one bubble (drawTube): its disc setup (planBubble, once a frame), then its rows (bubbleRows, discRow; step 9:
 // band by band). Out of drawTube (noinline, in IRAM on the LCD): inside it the setup spilled and its code competed for
@@ -7478,6 +7513,7 @@ void Tube::planFizz(const Params &p, const FizzFrame &ff, float light) {
         const float fx = planBubble(fizz[k], p, ff, b, bd);
         if (fl.phys > 0) planBubbleLit(fizz[k], p, ff, b, bd, fx, k);   // fizzPhys: lit where it is
       }
+  if (mp.nDome && lid.on) fizzRimGap(fl, mp, H, fizzSurf);   // the domes at the front line break its rim (lidDraw)
 #if TILE_RENDER
   const int nb = (H + TUBE_BAND - 1) / TUBE_BAND;
   int16_t *const start = mp.bandStart;
@@ -7582,7 +7618,7 @@ bool render_init(bool fast) {
     tb.look = (FizzLook *)heap_caps_malloc(sizeof(FizzLook), MALLOC_CAP_SPIRAM);   // ~5 KB
     if (tb.look) {
       FizzLook &fl = *tb.look;
-      fl.valid = fl.masks = fl.depthValid = fl.litValid = fl.flValid = fl.flOn = false; fl.mask = nullptr; fl.phys = 0; fl.depthPhysT = -1; fl.fizzUp = POSE_DEFAULT;
+      fl.valid = fl.masks = fl.depthValid = fl.litValid = fl.flValid = fl.flOn = fl.rimGapAny = false; fl.mask = nullptr; fl.phys = 0; fl.depthPhysT = -1; fl.fizzUp = POSE_DEFAULT;
       fl.litFrame = 0;
       fl.litMemo = (FizzLitMemo *)heap_caps_malloc(FIZZ_POOL * sizeof(FizzLitMemo), MALLOC_CAP_SPIRAM);   // 21,120 B a tube
       if (fl.litMemo) memset(fl.litMemo, 0, FIZZ_POOL * sizeof(FizzLitMemo));   // frame 0: never taken

@@ -88,3 +88,7 @@ sits ~0.5 r higher than its physical wall image), astra-model3.md (shape fit in 
 - Astra review (d438da4..f102c80): masks handoff over b_draw 0..0.02, the cavity's own closing disc (K_e), act from the stepper's capture boundary with act = smoothstep(t)^2 (capture jump 0.28 -> 0.08 at 0.02 s), no per-pixel division/root left — fixed.
 - Stand-in review (Opus; Astra out of credits): M1 waterline blob at b -> 0 and doubled edge-on ring, M2 side-chart
   waterline drift, M3 per-frame shape fit (deadband), M4 per-pixel divisions — all fixed; act -> 0 check added.
+- Board check (user): the lower contour a little more (cavity fade FIZZ_CAVITY_FADE 0.8, was 0.9); the front rim breaks
+  under front foam (physically: a bubble at the glass keeps the liquid off it, the contact line wraps around it): per row
+  g = max over parked domes (q x pop fade x closeness of the waterline ellipse to S over 1 px x row coverage rho r + 0.5);
+  the front rim stroke and the underside band x (1 - g). G 0 byte-identical.
