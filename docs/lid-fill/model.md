@@ -169,3 +169,18 @@ warped, strongest toward the walls.
    bore, F + s (B - F), F = (Y_F, Z_F) / r, B = (Y_B, Z_B) / r (the thick-glass rows' contact points), s = (1 - z_c(u)) / 2
    from the centre plane's own trace. Tabulated per row when the rows or the law change; read per pixel as gl is now.
    The rim (back contact band) stays.
+
+### Revised after Astra (astra-review6.md part 2), 2026-11-29
+- The full behind-liquid warp under the lid (c2ea5df) is wrong for this dish: the concave surface is a diverging lens.
+  A float64 trace at the stand pose (outer rear wall) gives, relative to the dry image: across x0.87 / 0.95 / 0.99 /
+  1.01 at u .25 / .5 / .75 / .9 (the renderer's full wet: x1.71), along the tube x0.37 / 0.56 / 0.69 / 0.74 and the
+  image displaced toward the back line by +9.1 / +5.0 / +2.8 / +2.0 px. The liquid warp seen through the surface is an
+  along-tube one: marks under the lid look squashed and lifted toward the back contact line, sharply below the front
+  line (where the image jumps to the body's) and fading toward the back; across they stay about as dry.
+- So: lid rows count LID_WARP_W = 0.1 of a wet row in a column's share (Astra's whole-lid fit 0.065..0.1); and a rear
+  mark column under the lid takes an extra along-tube offset dS(u) R (px), u the column's position on the centre row's
+  lid, from a new law table: the refracted ray's landing point on the outer rear wall minus the dry ray's (centre plane,
+  the back glass as a flat slab), weighted by the column's lid coverage. The compression follows from dS falling with u.
+- Light: kept (bright back and sides is plausible; an artistic illumination, Astra: the sides would be ~2.8x the back
+  under an even room by Fresnel), but the dish point of row b at u is the row chord's first cap intersection
+  (Astra's quadratic) instead of the centre plane's z_c(u) mapped onto the chord (up to 1.1 px off at b / r 0.9).
