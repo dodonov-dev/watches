@@ -1,0 +1,7 @@
+Read the brief below, look at the two reference images in ref/ (relative to this folder), then invent 4 DIFFERENT design concepts of your own for this object. Make them really different from each other (how it opens, how it is carried, which old medical box it recalls, which metals).
+
+For each concept: a name, 3-4 lines of description (how it opens, how it is carried, materials, how it is made from metallic PLA / sheet metal / off-the-shelf parts), then ONE photorealistic product image of it (use your generate_image tool, one image per concept, no re-renders, no revisions: 4 images in total). Show the object at true proportions (tall and narrow, about 45 x 95 x 18 mm), ideally held in a hand or lying on an old workbench / doctor's desk next to familiar objects for scale, with the face visible (lid open if it has one).
+
+Do not run shell commands and do not create other files. At the end, list the concepts and the full saved path of each image.
+
+----- BRIEF -----

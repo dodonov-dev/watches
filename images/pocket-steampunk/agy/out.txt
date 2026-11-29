@@ -1,0 +1,39 @@
+Generating one photorealistic product render for each of the four design concepts now; I will present the full set once all four images finish.
+Here are four distinct pocket/wearable concepts for the liquid watch (~45 × 95 × 18 mm), inspired by the display tubes in [current-desk-shell.png](file:///home/aadod/_PROJECTS/watches/.claude/worktrees/pocket_steampunk/images/pocket-steampunk/ref/current-desk-shell.png) and [tubes-closeup.jpg](file:///home/aadod/_PROJECTS/watches/.claude/worktrees/pocket_steampunk/images/pocket-steampunk/ref/tubes-closeup.jpg).
+
+---
+
+### 1. The Pravaz Pocket Tin
+Recalls a late-19th-century nickel-plated hypodermic syringe sterilizer tin. A full-length side-hinged clamshell lid on a narrow brass-pin piano hinge opens like a book via a spring thumb-catch on the right edge, doubling as an angled desk easel when propped open ~115° while revealing a riveted `"HORA / MIN. / EH"` brass plaque inside the cover. Carried in a waistcoat pocket on a top-mounted antique brass pocket-watch bow and tarnished nickel curb chain (leaving the bottom short edge clear for the recessed USB-C port). Built from a wet-sanded steel-filled metallic PLA display cradle and front bezel inside a folded 0.3 mm nickel-plated brass/tinplate sheet shell, finished with brass micro-screws, a miniature piano hinge, rubbed brass wear on edges, and a riveted cream-and-red-cross `"EH"` enamel badge.
+
+![The Pravaz Pocket Tin](file:///home/aadod/.gemini/antigravity-cli/brain/b27a861d-40b7-411c-9890-05d23a7b5fb7/concept_1_pravaz_tin_1795900909249.jpg)
+
+---
+
+### 2. The Apothecary Slide-Case
+Recalls an early-1900s raw copper and brass field ampoule or surgical lancet tin. Its face is shielded by a thin stamped brass vertical shutter (`"TEMPUS"` and `"EH"` hallmark) with a knurled thumb-knob that rides inside folded brass C-channel side tracks and slides cleanly off the top while staying tethered by a short fine brass retaining chain. Carried clipped inside a coat pocket or on a belt via an off-the-shelf blued spring-steel clip riveted to the rear plate, paired with a fold-out wire bail tucked behind it for desk standing and a bottom USB-C cutout. Made from a matte copper-filled metallic PLA core wrapped in thin folded sheet copper and raw tarnished brass edge rails, joined with peened copper corner rivets and accented with subtle verdigris patina in seam crevices and dark wax.
+
+![The Apothecary Slide-Case](file:///home/aadod/.gemini/antigravity-cli/brain/b27a861d-40b7-411c-9890-05d23a7b5fb7/concept_2_apothecary_slide_1795900907863.jpg)
+
+---
+
+### 3. The Surgeon's Swivel-Shield
+Recalls a Victorian brass folding pocket lancet and apothecary pill-box case. A stamped yellow-brass hunter cover with two beveled peek-slits and engraved `"DOSIS TEMPORIS"` + `"EH"` pivots ~115° open around a single turned brass Chicago screw at the bottom-left corner (snapping closed onto a small friction dimple at the top-right), allowing quick glances at the liquid levels even when shut. Carried suspended from a lapel chain, belt loop, or chatelaine hook via an off-the-shelf Victorian brass swivel-clasp riveted to the top-right ear, keeping the bottom USB-C port unobstructed. Built around a chamfered blackened antique bronze-filled metallic PLA body sandwiched between thin 0.5 mm aged yellow brass sheet plates, fastened with four flush corner rivets, liver-of-sulfur/dark wax patina, and the corner brass pivot bolt.
+
+![The Surgeon's Swivel-Shield](file:///home/aadod/.gemini/antigravity-cli/brain/b27a861d-40b7-411c-9890-05d23a7b5fb7/concept_3_surgeon_swivel_1795900913022.jpg)
+
+---
+
+### 4. The Field Medic's Sterilizer
+Recalls a WWI-era military field medic's blackened ("japanned") sheet-steel sterilizer or morphia tablet box. A stamped steel lid hinged across the top short edge flips 135°+ upward on a small brass butt-hinge (exposing stamped `"TEMPUS · STERILISATUM"` lettering inside the hood) and secures at the bottom front with a miniature brass wire draw-latch toggle right above the bottom-edge USB-C slot. Carried threaded directly onto a belt or satchel strap via a slim hand-stitched oxblood saddle-leather strap harness and tarnished brass roller buckle bolted to the rear with Chicago screws. Fabricated from a matte charcoal iron-filled metallic PLA internal bezel seated inside a folded 0.35 mm blackened steel sheet tin with hand-scuffed bright steel wear along corners, brass rivets, and a riveted off-white `"E [red cross] H"` enamel plate on the lower chin.
+
+![The Field Medic's Sterilizer](file:///home/aadod/.gemini/antigravity-cli/brain/b27a861d-40b7-411c-9890-05d23a7b5fb7/concept_4_medic_sterilizer_1795900909713.jpg)
+
+---
+
+### Summary of Concepts & Saved Image Paths
+
+1. **The Pravaz Pocket Tin** — [`/home/aadod/.gemini/antigravity-cli/brain/b27a861d-40b7-411c-9890-05d23a7b5fb7/concept_1_pravaz_tin_1795900909249.jpg`](file:///home/aadod/.gemini/antigravity-cli/brain/b27a861d-40b7-411c-9890-05d23a7b5fb7/concept_1_pravaz_tin_1795900909249.jpg)
+2. **The Apothecary Slide-Case** — [`/home/aadod/.gemini/antigravity-cli/brain/b27a861d-40b7-411c-9890-05d23a7b5fb7/concept_2_apothecary_slide_1795900907863.jpg`](file:///home/aadod/.gemini/antigravity-cli/brain/b27a861d-40b7-411c-9890-05d23a7b5fb7/concept_2_apothecary_slide_1795900907863.jpg)
+3. **The Surgeon's Swivel-Shield** — [`/home/aadod/.gemini/antigravity-cli/brain/b27a861d-40b7-411c-9890-05d23a7b5fb7/concept_3_surgeon_swivel_1795900913022.jpg`](file:///home/aadod/.gemini/antigravity-cli/brain/b27a861d-40b7-411c-9890-05d23a7b5fb7/concept_3_surgeon_swivel_1795900913022.jpg)
+4. **The Field Medic's Sterilizer** — [`/home/aadod/.gemini/antigravity-cli/brain/b27a861d-40b7-411c-9890-05d23a7b5fb7/concept_4_medic_sterilizer_1795900909713.jpg`](file:///home/aadod/.gemini/antigravity-cli/brain/b27a861d-40b7-411c-9890-05d23a7b5fb7/concept_4_medic_sterilizer_1795900909713.jpg)

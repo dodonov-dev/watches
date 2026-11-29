@@ -1,0 +1,7 @@
+Study the two attached reference images first (current-desk-shell.png, tubes-closeup.jpg: they are also in your working folder). Then read the brief below.
+
+YOUR TASK: invent 4 DIFFERENT design concepts of your own for this pocket version. Make them really different from each other (how it opens, how it is carried, which old medical box it recalls, which metals and finishes). Then, for each concept, generate ONE photorealistic product image with your image generation tool (4 images in total, one per concept, no re-renders). Show the object at true proportions (tall and narrow, about 45 x 95 x 18 mm), held in a hand or lying on an old workbench / doctor's desk next to familiar objects for scale, with the face and both tubes visible (lid open if it has one).
+
+Save the images in your working folder as concept-1.png, concept-2.png, concept-3.png, concept-4.png. Do not create any other files and do not run anything else. At the end, reply with, for each concept: the file name, a name, and 3-4 lines (how it opens, how it is carried, materials, how it would be made from metallic PLA / sheet metal / off-the-shelf parts).
+
+----- BRIEF -----
