@@ -1289,4 +1289,12 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - check-meniscus' tau sweep: worst frame step 16.45/255 against the 17 limit (tau -44.95 deg, e 20): 0.55 of margin.
 - Board A/B of the thick-glass lid against 9c46fdc not measured (the agent's baseline flash was not permitted);
   steady state on the user's transparent look, new build: ~44 fps, render 21.1 ms, 86 + 91 bubbles.
+- Lid warp perf (Astra review 7, suspects, not measured): the board went ~40-42 -> ~38.6 fps on the user's look with
+  c2ea5df + c7d4e0d (cores h 19.4 -> 21.0, m 16.9 -> 18.2 ms). Suspects: the wet share rebuilt every frame under a
+  lid (its cache disabled), more columns on the glyph ramp path + offMax-widened planning, bandVeil's q x dens per
+  pixel, 17 quadratic samples per row on a re-key. Price each with a -D switch in one build.
+- Lid warp, ticks: whole-px destination mapping only (no fractional coverage as the glyphs have): a thin tick under a
+  strongly compressed lid can snap a column frame to frame.
+- Lid warp, per row: the along-tube offset is per column (u_c on the centre row); the side rows' own distortion through
+  the steep side meniscus is not modelled.
 

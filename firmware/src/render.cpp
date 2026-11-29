@@ -5912,7 +5912,9 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
   auto lidTerms = [&](int ry, float w, float lk, float &a, float &blickK, float &rimK) __attribute__((always_inline)) -> bool {
     a = strokeA * fmn(1, w);
     if (a < 1 / 255.0f) return false;
-    blickK = blickRow(ry) * fmn(1, lk) * (1 - pullR);
+    // the key light's rows and, toward the walls, the side meniscus on both sides, half the blick at the walls (sim lid())
+    const float bS = fabsf(ry - lidYc) / lidR, bS2 = bS * bS;
+    blickK = fmx(blickRow(ry), p.surfaceBlick * 0.5f * fmn(1, bS2 * bS2)) * fmn(1, lk) * (1 - pullR);
     const float backK = palCache->bandBackK[ry];
     rimK = p.surfaceRim * fmn(1, w / 2) * (1 - pullR) * ((1 - backK) * (0.5f + 0.5f * pal.rowK[ry]) * fmn(1, lk) + backK);
     return true;
@@ -6520,7 +6522,8 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
     auto lidDraw = [&](int ry, int xlo, int xhi) __attribute__((noinline)) {
       const float w = strokeR[ry], xm = edges[ry];
       float a, blickK, rimK;
-      if (!(w > 0) || !lidTerms(ry, w, lightK, a, blickK, rimK)) return;
+      if (!(w > 0)) return;
+      if (!lidTerms(ry, w, lightK, a, blickK, rimK)) return;
       const float shade = 0.6f * (1 - fmn(1, lightK));
       const PalCache &pc = *palCache;
       const uint16_t gloss = lidLaw->gloss, blickC = sp ? shade565(gloss, rc.shadeF[ry]) : gloss;   // the light (sim lidGlossN)

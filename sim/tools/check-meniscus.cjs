@@ -646,6 +646,24 @@ for (const e of [20, 30]) {
   const f1 = render('astra7-cov-b', { ...sc, viewElevation: 22 }, { fillPos: 0.368, backTilt: 13 * DEG });
   console.log(`Astra review 7: grazing sweep (tau -44.1..-43.1 deg in 0.01, e 20) offset step <= ${w1 / 16} px (at ${w1At}); fillPos 0..1 in 0.005 (e 22, tau 13) <= ${w2 / 16} px (at ${w2At}); fillPos 0.367 -> 0.368: ${delta(f0, f1).toFixed(2)}/255`);
 }
+// The sides (model.md "The sides"): the lid's light toward the walls on both sides (the room mirrored by the side
+// meniscus, half the blick at the walls), not only on the key light's rows. A dark liquid, so the white light reads; both
+// scenes also go to the native parity.
+{
+  const sc = { ...lidBase, viewElevation: 22, glassWall: 6.5, contactAngle: 50, surfaceRim: 0, surfaceFill: 0, liquidTransparency: 0.9,
+    liquid: '#203060', liquidHi: '#203060', liquidLo: '#203060', tubeBack: '#303030' };
+  const f1 = render('lid-sides-blick', { ...sc, surfaceBlick: 1 }, { backTilt: 13 * DEG });
+  const H = R.tubeLayout({ ...base, ...sc }).H, Rb = (H - 1) / 2 - 6.5, yc = (H - 1) / 2;
+  const f0 = render('lid-sides-none', { ...sc, surfaceBlick: 0 }, { backTilt: 13 * DEG });
+  const lit = [0, 0];
+  for (let ry = 0; ry < H; ry++) {
+    const d = Math.abs(ry - yc); if (!(d > Rb - 2.5 && d <= Rb)) continue;
+    let m = 0; for (let x = 0; x < 536; x++) m = Math.max(m, delta([f1[ry * 536 + x]], [f0[ry * 536 + x]]));
+    lit[ry < yc ? 0 : 1] = Math.max(lit[ry < yc ? 0 : 1], m);
+  }
+  assert.ok(lit[0] >= 30 && lit[1] >= 30, `the lid lit toward both walls (${lit.map((v) => v.toFixed(1)).join(' / ')}/255)`);
+  console.log(`Desk-view lid sides: the light toward the walls ${lit.map((v) => v.toFixed(1)).join(' / ')}/255 (surfaceBlick 1 vs 0)`);
+}
 // The lid's budget (Astra review 4 item 1): the front line never passes the home profile (a short free slug keeps its
 // body's bounds ordered; the stepper's surfaces too), the lid shuts as the time edge closes against the end glass
 // (fizzExposed bit 1 clear: no lid published), empty columns finite, remaining mode (vertical: not mirrored) the same. Item 2: under a cap (+-,

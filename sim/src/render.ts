@@ -2979,7 +2979,9 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
       const inner = shadeRow(tone(blend565(pal.rows[ry], darkC, 0.3)), ry);
       const outer = shadeRow(tone(blend565(blend565(lensC, pal.rows[ry], 0.2), darkC, shade)), ry);
       const invWidth = 1 / (w + hw), pull = pullR, invW2 = 0.5 / w;
-      const blickK = blickRow(ry) * Math.min(1, lk) * (1 - pull);
+      // the light's rows: the key light's band (blickRow) and, toward the walls, the room mirrored by the side meniscus on
+      // both sides, half the blick at the walls ((b / r)^4: model.md "The sides"; firmware lidTerms)
+      const bS = F(F(Math.abs(F(ry - lidYc))) / lidR), blickK = Math.max(blickRow(ry), p.surfaceBlick * 0.5 * Math.min(1, bS*bS*bS*bS)) * Math.min(1, lk) * (1 - pull);
       const backK = backKs[ry];
       const rimK = p.surfaceRim * Math.min(1, w / 2) * (1 - pull) * ((1 - backK) * (0.5 + 0.5 * rowKs[ry]) * Math.min(1, lk) + backK);
       const rimC = shadeRow(blend565(hiC, blend565(pal.rows[ry], darkC, 0.75), backK), ry);

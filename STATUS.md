@@ -1,6 +1,6 @@
 # Liquid Watch — STATUS
 
-_Last update: 2026-11-28 (lid: dense body + slope light on the board, review 4 fixed; the thick-glass lid shape and foam lift on the board; Astra's review of them owed)_
+_Last update: 2026-11-29 (lid: the warp seen through the surface, the meniscus lit at the back and both sides, reviews 6-7 fixed, board look tuned)_
 
 ## Lid fill (2026-11-27), branch `fizz-light`: the desk-view lid's liquid by absorption; on the board (lcd316@320w8-8)
 
@@ -74,8 +74,21 @@ _Last update: 2026-11-28 (lid: dense body + slope light on the board, review 4 f
   ~44 fps, render 21.1 ms (86 + 91 bubbles); no A/B against 9c46fdc (KAIZEN).
 - Process (the user, 2026-11-28): implementation by an Opus subagent, review by Astra via the codex CLI, Fable keeps
   taste and concept.
-- Open: the user's look check (shape, foam lift, the tuned surface); Astra's review of dd0e5bf.. when credits are back;
-  a board A/B; refraction of rear marks under the lid (KAIZEN); lidRow's per-pixel cost.
+- 2026-11-29 (photos of the board and a real vial: docs/lid-fill/photo-*-2026-11-29.png): "the back side of the surface
+  should show more, light on the sides and the back, distortion; the rim should be barely visible; the liquid warp seen
+  through the surface is gone". Built (model.md "Seen through the surface", "Revised after Astra", "The sides"):
+  - c2ea5df + c7d4e0d: rear marks under the lid seen through the surface: per Astra's trace the dish is a diverging lens,
+    so the across warp stays about dry (lid rows 26/256 of a wet row) and the image is squashed and lifted along the tube
+    toward the back line (law table dS: +9.1 / +5.0 / +2.8 / +2.0 px at u .25 / .5 / .75 / .9 on the stand), a per-column
+    offset in the marks' parallax; near the surface a digit shows twice, as at a real water surface.
+  - The meniscus' light per row (glR: back and sides, the dish point by the row chord's cap intersection), on both sides
+    toward the walls (not only the key light's rows).
+  - Astra review 6 (one medium: the keyed pose collapsed the lid near zero elevation) and review 7 (three medium: a
+    grazing jump of the offsets, whole-row coverage steps, ticks mapped the wrong way) fixed (dbb3da6 and after).
+  - Board look tuned with the user (board-look-5.json): surfaceRim 0.08, surfaceFill 0.3, contactAngle 50,
+    surfaceBlick 0.6.
+  - Cost: ~38.6 fps vs ~40-42 before on the user's look (KAIZEN: suspects, not measured).
+- Open: the user's look check of the sides on the board; the warp's cost; per-row side distortion (KAIZEN).
 
 ## Fizz light (2026-11-25 / 26), branch `fizz-light` on edge-ends 41121d2: fizzPhys; board-benched (lcd316@320w8-8), look check pending
 

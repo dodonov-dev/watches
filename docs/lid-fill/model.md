@@ -184,3 +184,14 @@ warped, strongest toward the walls.
 - Light: kept (bright back and sides is plausible; an artistic illumination, Astra: the sides would be ~2.8x the back
   under an even room by Fresnel), but the dish point of row b at u is the row chord's first cap intersection
   (Astra's quadratic) instead of the centre plane's z_c(u) mapped onto the chord (up to 1.1 px off at b / r 0.9).
+
+### The sides (2026-11-29)
+The user, after the rim went faint (surfaceRim 0.08): the light "adds to the perceived shape because it's present at the
+sides, where backs warp (that's also slightly missing) into fronts, and at the back"; surfaceBlick 0.6 is enough.
+- The lid's light had both terms of glR (back and sides) but was multiplied by blickRow, the key light's band of rows
+  around the cylinder's highlight: one side lit, the other dim. The side term is the room mirrored by the side
+  meniscus, not the key light, so the light's row weight is max(blickRow, surfaceBlick x 0.5 x min(1, (b / r)^4)):
+  half the blick at the walls on both sides, the key light's band in the middle (firmware lidTerms).
+- Tried and dropped: a light strip past the bore between the body's edge and a top rising from the lid's tip to the
+  ring's height (the dry side wall's total reflection, Astra review 2's "reflected wall-band imagery"). The front line
+  rises too fast there: the strip was < 1 px and added ~4/255.
