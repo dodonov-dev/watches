@@ -3240,10 +3240,10 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
       // Vertical (tilted-fizz point 5): its own endpoint targets instead, the whole drawn disc against this frame's
       // profiles (fizzEndClampX; k per edge from its body and this frame's bands).
       // Its continuous depth zc, 0 on the front glass .. 1 on the back (the body's (a - z) / 2a; else the level's f.z).
-      let fx: number, kR = 0, kL = 0, zc = f.z, tgt = NaN;
+      let fx: number, kR = 0, kL = 0, zc = f.z, tgt = NaN, cap = NaN;
       if (vb) {
         const a0 = F(R32 - fizzR32(p, f.v)), bz0 = bodyV[2 * slot + 1];
-        [fx, kR, kL, tgt] = fizzEndClampX(p, H, f, bodyV[2 * slot], bz0, R32, mag, surf, surfL, strokeR, strokeL, lidRule,
+        [fx, kR, kL, tgt, cap] = fizzEndClampX(p, H, f, bodyV[2 * slot], bz0, R32, mag, surf, surfL, strokeR, strokeL, lidRule,
           flCls && f.life !== 0 ? (f.life > 0 ? 1 : -1) : 0);   // a parked bubble's target: the floating foam's activation
         if (a0 > 0) zc = clamp32(F(F(a0 - bz0) / F(2 * a0)), 0, 1);
       } else fx = Math.max(-foamFront(surfL, H, f.y, -1), Math.min(foamFront(surf, H, f.y, 1), f.x));
@@ -3327,8 +3327,10 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
       // today's disc below, byte for byte.
       let flS: LidFloatShape | null = null;
       if (flCls && f.life !== 0 && tgt === tgt && !fizzFloatDrawOff) {
-        // (x 1.1: a deadband, act exactly 1 within 0.09 r of the target: the render's target and the stepper's differ by the lens)
-        const t = clamp32(F(F(1 - F(F(Math.abs(F(fx - tgt))) / F(r))) * F(1.1)), 0, 1), act = F(F(t * t) * F(3 - F(2 * t)));
+        // the stepped body (f.x) from the capture boundary (0: where the stepper parks a rising bubble, its zone's start) to
+        // its target (1), both by the stepper's support; x 1.1: a deadband, act exactly 1 within 9 % of that run below it
+        const sdA = f.life > 0 ? 1 : -1;
+        const t = clamp32(F(F(F(F(sdA * f.x) - cap) / Math.max(F(tgt - cap), F(1e-3))) * F(1.1)), 0, 1), ss = F(F(t * t) * F(3 - F(2 * t))), act = F(ss * ss);   // s²: a slow start (the capture step)
         const shK = flCls[fizzClass32(f.v)], bD = F(shK.b * act);
         if (bD > 0) flS = act >= 1 ? shK : lidFloatShape(bD);
       }
@@ -3357,6 +3359,9 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         const Xc = Je > F(1e-4) ? F(F(F(-flS.C * rr) * F(axC * axC)) / F(Je * F(flS.v * flS.v))) : Infinity;
         const Aw = F(F(Kd * flS.rho) * rr), Bw = F(flS.rho * rr), Lh = Math.max(0, F(Bw - Aw));
         const sW0 = clamp32(F(F(Aw - F(0.5)) * F(1 / 0.75)), 0, 1), sW = F(F(sW0 * sW0) * F(3 - F(2 * sW0)));   // capsule .. ellipse
+        // the cavity's own closing disc: the waterline in the cavity's route (Ke rho r), not the dry air's
+        const AwC = F(F(Ke * flS.rho) * rr), LhC = Math.max(0, F(Bw - AwC));
+        const sC0 = clamp32(F(F(AwC - F(0.5)) * F(1 / 0.75)), 0, 1), sWC = F(F(sC0 * sC0) * F(3 - F(2 * sC0)));
         const kW0 = Math.min(1, Bw), kW = F(F(kW0 * kW0) * F(3 - F(2 * kW0)));   // the waterline disc in the cavity, faded in over rho r 0 .. 1 px
         const oA = F(oL + F(F(Ja * F(flS.F - flS.Rf)) * rr)), axA = F(F(flS.Rf * rr) * icd), ayA = F(flS.Rf * rr);
         const Xa = F(oL + F(F(F(F(flS.Rf - flS.F) * F(Kd * Kd)) / Ja) * rr));
@@ -3366,7 +3371,8 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         // the outline: a band of fizzDomeWidth px just inside the cap's arc (its inner edge at dA = 0.5 - width over the
         // pixel), in the rim colour x (1 - fizzDomeDark) (firmware DomePlan oIn / tDark)
         const oIn = F(0.5 - clamp32(F(p.fizzDomeWidth), 1, 2)), tDark = opacityT(clamp32(F(p.fizzDomeDark), 0, 1));
-        const oMax = Math.max(F(F(axC * rr) + 1), F(F(oL + Aw) + 2), F(F(oA + axA) + 2)), oMin = Math.min(F(F(-axC * rr) - 1), F(F(oL - Aw) - 2));
+        const AwM = Math.max(Aw, AwC);
+        const oMax = Math.max(F(F(axC * rr) + 1), F(F(oL + AwM) + 2), F(F(oA + axA) + 2)), oMin = Math.min(F(F(-axC * rr) - 1), F(F(oL - AwM) - 2));
         const latR = Math.max(F(F(flS.m * rr) + 1), F(Bw + 2), F(ayA + 2)), popD = vPop ? popA : pop;
         const xa = sd > 0 ? cC + oMin : cC - oMax, xb = sd > 0 ? cC + oMax : cC - oMin;
         const ell = (u: number, w: number, A: number, B: number): number => {   // signed distance px to the ellipse (u / A)² + (w / B)² = 1, first order
@@ -3388,8 +3394,12 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
             const u = o - oL, dS = Math.sqrt(u * u + Math.max(0, Math.abs(dy) - Lh) ** 2);
             let covW = cover(dS, Aw), sR = cover(dS, tR / 2);
             if (sW > 0) { const dW = ell(u, dy, Aw, Bw); covW += (Math.max(0, Math.min(1, 0.5 - dW)) - covW) * sW; sR += (cover(dW, tR / 2) - sR) * sW; }
-            // the cavity: its clipped ellipse with the waterline disc
-            let cov = Math.max(Math.max(0, Math.min(1, r + 0.5 - d)) * Math.max(0, Math.min(1, Xc - o + 0.5)), covW * kW) * wallT;
+            const dSC = Math.sqrt(u * u + Math.max(0, Math.abs(dy) - LhC) ** 2);
+            let covWC = cover(dSC, AwC);
+            if (sWC > 0) covWC += (Math.max(0, Math.min(1, 0.5 - ell(u, dy, AwC, Bw))) - covWC) * sWC;
+            // the cavity: its clipped ellipse with its closing disc
+            // (the clip and the closing disc fade in with the waterline, kW: at b_draw 0 the cavity is today's disc)
+            let cov = Math.max(Math.max(0, Math.min(1, r + 0.5 - d)) * (1 - kW * (1 - Math.max(0, Math.min(1, Xc - o + 0.5)))), covWC * kW) * wallT;
             let a1 = 0, cC1 = 0, cOld = 0;
             if (cov > 0) {
               cov = bandVeil(ix, iy, cov, popV, kV);
@@ -3733,27 +3743,32 @@ export function lensSourceRows(H: number, p: Params): Int16Array | null {
   return src;
 }
 
-/** The render-time endpoint clamp of a vertical bubble (firmware fizzEndClampX; tilted-fizz point 5): [x, kR, kL, tgt] — its
+/** The render-time endpoint clamp of a vertical bubble (firmware fizzEndClampX; tilted-fizz point 5): [x, kR, kL, tgt, cap] — its
  *  centre u = s x at most its own endpoint target on each edge, the whole-disc support of L + P against this frame's
  *  profiles and bands (the stepper ran on an older frame's), over the footprint it is drawn with: r along the tube, r / m
  *  across (m = fizzMag: the lens magnifies the rows, so the sprite is pre-squashed). Once per bubble; an edge farther
  *  than r from every row of the footprint skips its roots (u ≤ min s S − r + min(0, P) ≤ every row's L + P − h; fizzEndNegP32).
- *  tgt: side `need`'s target x (the floating foam's x_target), its roots always taken (NaN for need 0). */
+ *  tgt, cap: side `need`'s target and capture boundary (its zone's start, uc − FOAM_CATCH) in outward u = s x, by the
+ *  stepper's own support (where it parks the bubble and catches it: the floating foam's activation), its roots always
+ *  taken (NaN for need 0). */
 function fizzEndClampX(p: Params, H: number, f: { x: number; y: number; v: number }, by: number, bz: number, R: number, mag: Float32Array,
                        surf: Float32Array, surfL: Float32Array, strokeR: Float32Array, strokeL: Float32Array, lid: FizzLid | null = null,
-                       need = 0): [number, number, number, number] {
+                       need = 0): [number, number, number, number, number] {
   const r = fizzR32(p, f.v), a = F(R - r), m = F(fizzMag(mag, H, f.y, r)), ry = F(r / m), lidB = fizzLidV32(lid, f.v);   // lidB: its size class's pf
   const kR = fizzEndKS32(lid, 1, by, bz, a, r, strokeR, H, f.y), kL = fizzEndK32(by, bz, a, r, rowLerp32(strokeL, H, f.y));
   const a0 = Math.max(0, Math.ceil(F(f.y - ry))), b0 = Math.min(H - 1, Math.floor(F(f.y + ry)));
-  let x = f.x, tgt = NaN;   // tgt: side need's target x (floating foam's activation; need 0: none), never skipped
+  let x = f.x, tgt = NaN, cap = NaN;   // side need's target and capture boundary, outward u (floating foam's activation; need 0: none), never skipped
   for (let s = 1; s >= -1; s -= 2) {   // the time edge, then the home edge (the last word, as before)
     const S = s > 0 ? surf : surfL, B = s > 0 ? strokeR : strokeL, u = F(s * x);
     if (s !== need && a0 <= b0) { let lo = Infinity; for (let iy = a0; iy <= b0; iy++) lo = Math.min(lo, F(s * S[iy])); if (!(u > F(F(lo - r) - fizzEndNegP32(lidB, s, r)))) continue; }
     const ut = fizzEndSupportE32(S, B, H, s, f.y, r, ry, m, s > 0 ? kR : kL, fizzEndLp32(lidB, s))[1];
-    if (s === need) tgt = F(s * ut);
+    if (s === need) {   // the stepper's own support (its footprint: r across, no lens), where it captures and parks
+      const [ucS, utS] = fizzEndSupport32(S, B, H, s, f.y, r, s > 0 ? kR : kL, fizzEndLp32(lidB, s));
+      tgt = utS; cap = F(ucS - FOAM_CATCH32);
+    }
     if (u > ut) x = F(s * ut);
   }
-  return [x, lid ? 1 : kR, kL, tgt];   // under the lid the foam is seen from above through the surface: veil x 0
+  return [x, lid ? 1 : kR, kL, tgt, cap];   // under the lid the foam is seen from above through the surface: veil x 0
 }
 /** Magnification for a bubble of radius r centred at float row y: mean of the row table over the rows
  *  the (pre-squashed) sprite covers, iterated once since that height depends on it. Reading a single row

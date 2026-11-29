@@ -3579,6 +3579,10 @@ static_assert(sizeof(BubblePlan) == 64, "one cache line a bubble");
 struct DomePlan {
   float sd, axC, sxC, syC, Xc, oL, Aw, Bw, Lh, sW, kW, iW, jW, oA, axA, ayA, iA, jA, Xa, oH, iex2, iey2, hAmp, tR, qW, cavK, popD;
   float oIn;                 // the outline band's inner edge over a pixel, 0.5 - fizzDomeWidth (-0.5: the 1 px band)
+  float AwC, LhC, sWC, iWC;  // the cavity's own closing disc (its route's Ke rho r: semi-axis, capsule half-length, blend, 1 / AwC^2)
+  float hand, act;           // the dome's share against today's masked bubble (FIZZ_DOME_HANDOFF_B; 1: none), the activation
+  int16_t mq; int8_t mCls;   // today's masked bubble: its anchor qt (x = mq / FIZZ_MQ) and size class (-1: not masked)
+  int16_t mIyA, mIyB;        // its rows (planBubble's: maskRows draws only these)
   uint16_t cLight; int16_t tDark;   // tDark: the outline's rim colour toward black, fizzDomeDark in 1/256 (0: the rim colour)
 };
 
@@ -6868,14 +6872,16 @@ static int fizzMaskWorst() {
 // than r from every row of the footprint (u <= min s S - r + min(0, P) <= every row's L + P - h; fizzEndNegP) skips its roots.
 // kR / kL: its endpoint coefficients (the body, the band at its row; the veil's front exemption). See sim fizzEndClampX.
 // Pinned like the stepper (no fused multiply-add; its helpers inline into it): the drawn endpoint the host computes.
-// tgt: side `need`'s target x (the floating foam's x_target: its roots always taken; need 0: none, NaN).
+// tgt, cap: side `need`'s target and capture boundary (its zone's start, uc - FOAM_CATCH) in outward u = s x, by the
+// stepper's own support (where it parks and catches the bubble: the floating foam's activation; its roots always taken;
+// need 0: none, NaN).
 static float __attribute__((noinline, optimize("fp-contract=off"))) fizzEndClampX(const Tube &t, const Params &p, const Fizz &f, const FizzBody &bd, const float *mag, float &kR, float &kL,
-                                                                                 int need = 0, float *tgt = nullptr) {
+                                                                                 int need = 0, float *tgt = nullptr, float *cap = nullptr) {
   const int H = t.H; const float r = fizzR(p, f.v), a = boreR(p) - r, m = fizzMag(mag, H, f.y, r), ry = r / m;
   FizzLid lt; const FizzLid *const lid = fizzLidV(t.lid.on ? &t.lid : nullptr, f.v, lt);   // its size class's pf (fizzFloat)
   kR = fizzEndKS(lid, 1, bd.y, bd.z, a, r, t.strokeR, H, f.y); kL = fizzEndK(bd.y, bd.z, a, r, rowLerp(t.strokeL, H, f.y));
   const int a0 = (int)fmx(0, fceil(f.y - ry)), b0 = (int)fmn(H - 1, ffloor(f.y + ry));
-  float x = f.x; if (tgt) *tgt = NAN;
+  float x = f.x; if (tgt) *tgt = *cap = NAN;
   for (int s = 1; s >= -1; s -= 2) {   // the time edge, then the home edge (the last word, as before)
     const float *const S = s > 0 ? t.fizzSurf : t.fizzSurfL, *const B = s > 0 ? t.strokeR : t.strokeL; const float u = s * x;
     if (s != need && a0 <= b0) {
@@ -6888,14 +6894,19 @@ static float __attribute__((noinline, optimize("fp-contract=off"))) fizzEndClamp
       }
     }
     float uc, ut; fizzEndSupportE(S, B, H, s, f.y, r, ry, m, s > 0 ? kR : kL, uc, ut, fizzEndLp(lid, s));
-    if (s == need && tgt) *tgt = s * ut;
+    if (s == need && tgt) {   // the stepper's own support (its footprint: r across, no lens), where it captures and parks
+      float ucS, utS; fizzEndSupport(S, B, H, s, f.y, r, s > 0 ? kR : kL, ucS, utS, fizzEndLp(lid, s)); *tgt = utS; *cap = ucS - FOAM_CATCH;
+    }
     if (u > ut) x = s * ut;
   }
   if (lid) kR = 1;   // the veil's exemption: under the lid the foam is seen from above through the surface, no wedge in front (veil x 0)
   return x;
 }
+// The b_draw over which a masked bubble hands over to its dome (planDome, domeRowT; the sim has no masks: its limit is
+// today's analytic disc).
+#define FIZZ_DOME_HANDOFF_B 0.02f
 // Floating foam (fizzFloat; docs/fizz-meniscus/brief-impl2.md; Astra astra-model3.md; sim step 5's floating block): a
-// parked bubble's activation act = smoothstep(clamp((1 - |x - x_target| / r) x 1.1)) (stateless; 0 far from its endpoint
+// parked bubble's activation act = smoothstep(clamp(t x 1.1))^2 (t: the stepped body from its capture boundary to its target) (stateless; 0 far from its endpoint
 // target; 1 within 0.09 r of it: the render's target and the stepper's differ by the lens), its size class's b x act its
 // shape (the class's at act 1, else lidFloatShape: per morphing bubble), and with b_draw > 0 its pieces in one sprite
 // (DomePlan; b.cls -2, b.qt its index; b.fx the cavity's drawn centre). Under the lid (the time edge) the cavity's route
@@ -6903,17 +6914,24 @@ static float __attribute__((noinline, optimize("fp-contract=off"))) fizzEndClamp
 // dome and the ring take the dry-air chart (Ja, K, 1 / cos delta). No lid (or the home edge): the side view (J 1, K 0),
 // the waterline pinned to today's disc top. b_draw 0: the bubble stays today's (byte for byte). -DFIZZ_FLOAT_DRAW_OFF
 // (test_compare_device's limit check): parked at pf(b), drawn as today.
-static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f, BubblePlan &b, MarkPlan &mp, float fx, float tgt, float r, float m,
+static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f, BubblePlan &b, MarkPlan &mp, float fx, float tgt, float cap, float r, float m,
                                                float sF, int sqQ, float popD, uint16_t blickC, bool lidOn, const Params &p) {
 #ifdef FIZZ_FLOAT_DRAW_OFF
   return;
 #endif
-  const float t = clampf((1 - fabsf(fx - tgt) / r) * 1.1f, 0, 1), act = (t * t) * (3 - 2 * t);
+  // the stepped body (f.x) from the capture boundary (0) to its target (1), both the stepper's; x 1.1: act exactly 1
+  // within 9 % of that run below the target
+  const int sd = f.life > 0 ? 1 : -1;
+  const float t = clampf(((sd * f.x - cap) / fmx(tgt - cap, 1e-3f)) * 1.1f, 0, 1), ss = (t * t) * (3 - 2 * t), act = ss * ss;   // s^2: a slow start (the capture step)
   const LidFloat &shK = fl.flCls[fizzClass(f.v)];
   const float bD = shK.b * act;
   if (!(bD > 0)) return;
+  // today's bubble drawn by its mask (a class bubble, masks built: planBubble left b.cls / b.qt): handed over to the
+  // dome over b_draw 0 .. FIZZ_DOME_HANDOFF_B, both drawn in one write (domeRowT); else the dome's limit is today's disc
+  const bool masked = b.cls >= 0 && fl.masks;
+  const float hb = clampf(bD * (1 / FIZZ_DOME_HANDOFF_B), 0, 1);
   LidFloat shM; const LidFloat &sh = act >= 1 ? shK : (shM = lidFloatShape(bD));
-  const int sd = f.life > 0 ? 1 : -1; const bool onLid = lidOn && sd > 0;
+  const bool onLid = lidOn && sd > 0;
   const LidFoam &lf = fl.lfF;
   const float Jr = onLid ? lf.Jw + (lf.Js - lf.Jw) * sF : 1.0f, Kr = onLid ? lf.Kw + (lf.K - lf.Kw) * sF : 0.0f;
   const float Ja = onLid ? lf.Ja : 1.0f, Kd = onLid ? lf.K : 0.0f, icd = onLid ? lf.icd : 1.0f;
@@ -6921,6 +6939,8 @@ static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f
   const float jv = Je * sh.v, km = Ke * sh.m, axC = sqrtApprox(jv * jv + km * km);
   const float cC = onLid ? fx + (sd * ((1 - axC) * r)) * 0.5f : fx + sd * ((1 + sh.C) * r);
   DomePlan &dp = mp.dome[mp.nDome];
+  dp.act = act; dp.hand = masked ? (hb * hb) * (3 - 2 * hb) : 1.0f; dp.mq = masked ? b.qt : 0; dp.mCls = (int8_t)(masked ? b.cls : -1);
+  dp.mIyA = b.iyA; dp.mIyB = b.iyB;
   dp.sd = (float)sd; dp.axC = axC; dp.sxC = 1 / axC; dp.syC = 1 / sh.m;
   const float oL = (-Je * sh.C) * r;
   dp.oL = oL;
@@ -6929,7 +6949,9 @@ static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f
   dp.Aw = Aw; dp.Bw = Bw; dp.Lh = fmx(0, Bw - Aw);
   const float s0 = clampf((Aw - 0.5f) * (1 / 0.75f), 0, 1), k0 = fmn(1, Bw);
   dp.sW = (s0 * s0) * (3 - 2 * s0); dp.kW = (k0 * k0) * (3 - 2 * k0);
-  dp.iW = dp.sW > 0 ? 1 / (Aw * Aw) : 0; dp.jW = dp.sW > 0 ? 1 / (Bw * Bw) : 0;
+  dp.iW = dp.sW > 0 ? 1 / (Aw * Aw) : 0; dp.jW = 1 / fmx(Bw * Bw, 1e-12f);
+  const float AwC = (Ke * sh.rho) * r, c0 = clampf((AwC - 0.5f) * (1 / 0.75f), 0, 1);   // the cavity's closing disc: its route's Ke
+  dp.AwC = AwC; dp.LhC = fmx(0, Bw - AwC); dp.sWC = (c0 * c0) * (3 - 2 * c0); dp.iWC = dp.sWC > 0 ? 1 / (AwC * AwC) : 0;
   const float oA = oL + (Ja * (sh.F - sh.Rf)) * r, axA = (sh.Rf * r) * icd, ayA = sh.Rf * r;
   dp.oA = oA; dp.axA = axA; dp.ayA = ayA; dp.iA = 1 / (axA * axA); dp.jA = 1 / (ayA * ayA);
   dp.Xa = oL + ((((sh.Rf - sh.F) * (Kd * Kd)) / Ja) * r);
@@ -6939,12 +6961,14 @@ static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f
   dp.tR = fmn(0.45f, (0.18f * sh.rho) * r); dp.qW = sh.q; dp.cavK = 1 - 0.9f * sh.q; dp.popD = popD; dp.cLight = blickC;
   dp.oIn = 0.5f - clampf(p.fizzDomeWidth, 1, 2); dp.tDark = (int16_t)(int)(clampf(p.fizzDomeDark, 0, 1) * 256 + 0.5f);   // (inside the cap: no wider support)
   // the support: every piece's reach (the cavity's AA 1 px, the waterline's and the dome's first-order distance 2 px)
-  const float oMax = fmx(fmx(axC * r + 1, oL + Aw + 2), oA + axA + 2), oMin = fmn(-axC * r - 1, oL - Aw - 2);
+  const float AwM = fmx(Aw, AwC), mk = masked ? 1.0f : 0.0f;   // (today's masked disc: within 1 px of the cavity's)
+  const float oMax = fmx(fmx(axC * r + 1 + mk, oL + AwM + 2), oA + axA + 2), oMin = fmn(-axC * r - 1 - mk, oL - AwM - 2);
   const float latR = fmx(fmx(sh.m * r + 1, Bw + 2), ayA + 2);
   const float xa = sd > 0 ? cC + oMin : cC - oMax, xb = sd > 0 ? cC + oMax : cC - oMin;
   b.fx = cC; b.cls = -2; b.qt = (int16_t)mp.nDome++;
   b.ixa = (int16_t)(int)ffloor(xa); b.ixb = (int16_t)(int)fceil(xb);
-  b.iyA = (int16_t)(int)ffloor(f.y - latR / m); b.iyB = (int16_t)(int)fceil(f.y + latR / m);
+  const int iyA = (int)ffloor(f.y - latR / m), iyB = (int)fceil(f.y + latR / m);
+  b.iyA = (int16_t)(masked && dp.mIyA < iyA ? dp.mIyA : iyA); b.iyB = (int16_t)(masked && dp.mIyB > iyB ? dp.mIyB : iyB);   // (and today's rows)
 }
 // The dome's outline weight x q (bubble rim colour; a thin film reflects most near grazing: its silhouette is the film's
 // strongest feature; sim FIZZ_DOME_OUTLINE).
@@ -6957,16 +6981,25 @@ static inline float domeDist(float u, float w, float iA, float iB) {
 // A band of half-width h at distance c from the pixel's centre: its share of the pixel (box filter).
 static inline float domeCover(float c, float h) { return fmx(0, fmn(0.5f, c + h) - fmx(-0.5f, c - h)); }
 static inline float domeRecip(float x) { const float q = rsqrtApprox(x); return q * q; }   // 1 / x, x > 0 (no division)
+// Today's masked bubble on one row (domeRows: maskRows's row set-up), for the dome's handoff: its mask row m (null: none
+// on this row) up to |FIZZ_MQ ix + base| <= xm, the wall's W256, the core's chord [c0, c1], the pinpoint's reach [p0, p1]
+// (its pixels and the veiled ones take maskPx's float tint, the rest maskRow's integer one) and its geometry at the
+// mask's anchor mfx.
+struct DomeMask { const uint8_t *m; int base, xm, W256, tint256, c0, c1, p0, p1; float mfx, bdy2, bRem, bIn2, rbOut; };
 // One row of a floating foam bubble (domeRows; sim step 5's floating block): every piece composed, one write a pixel;
 // the row visits the union of its pieces' chords only. d: the cavity's disc (discOf, discRowOf's per-row fields: wallT
-// the cavity's, x the surface's transmission and cavK), wallT0 the dry pieces' fade, cRim / cLight this row's colours.
-// A pixel whose dry pieces are all under 1e-3: the cavity's write alone, as discRowT. Flash (few bubbles), noinline.
-static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, const DiscRow &d, const DomePlan &dp, float wallT0, uint16_t cLight, uint16_t cOut) {
-  const float dy = d.dy, ady = fabsf(dy), Y = dy * dp.syC, Y2 = Y * Y, r = d.r, wallT = d.wallT, qW = dp.qW;
-  // the row's reach in o: the cavity's chord, the waterline's box, the dome's box past Xa
+// the cavity's, x the surface's transmission and cavK), wallT0 the dry pieces' fade, cRim / cLight this row's colours,
+// dm today's masked bubble (null: none; its contribution x (1 - hand), the dome's cavity x hand). A pixel whose dry
+// pieces are all under 1e-3: the cavity's write alone, as discRowT. No division, no exact root per pixel (the core by its
+// chord, per row). Flash (few bubbles), noinline.
+static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, const DiscRow &d, const DomePlan &dp, float wallT0, uint16_t cLight, uint16_t cOut,
+                                               const DomeMask *dm) {
+  const float dy = d.dy, ady = fabsf(dy), Y = dy * dp.syC, Y2 = Y * Y, r = d.r, wallT = d.wallT, qW = dp.qW, hand = dp.hand;
+  // the row's reach in o: the cavity's chord (today's masked disc: 1 px more), the waterline's box, the dome's box past Xa
   float lo = 1e30f, hi = -1e30f;
-  if (Y2 < d.out2) { const float w = dp.axC * sqrtApprox(d.out2 - Y2) + 0.01f; lo = -w; hi = w; }
-  if (ady < dp.Bw + 2) { lo = fmn(lo, dp.oL - dp.Aw - 2); hi = fmx(hi, dp.oL + dp.Aw + 2); }
+  if (Y2 < d.out2 || dm) { const float w = dp.axC * sqrtApprox(fmx(0, d.out2 - Y2)) + (dm ? 1.01f : 0.01f); lo = -w; hi = w; }
+  const float AwM = fmx(dp.Aw, dp.AwC);
+  if (ady < dp.Bw + 2) { lo = fmn(lo, dp.oL - AwM - 2); hi = fmx(hi, dp.oL + AwM + 2); }
   if (ady < dp.ayA + 2) { lo = fmn(lo, fmx(dp.oA - dp.axA - 2, dp.Xa - 1)); hi = fmx(hi, dp.oA + dp.axA + 2); }
   if (!(lo <= hi)) return;
   { const float xl = dp.sd > 0 ? d.fx + lo : d.fx - hi, xh = dp.sd > 0 ? d.fx + hi : d.fx - lo;   // o = sd (ix + 0.5 - fx)
@@ -6975,25 +7008,50 @@ static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, 
   const int x0 = d.mirror ? d.L - 1 - d.xsI : d.xsI, step = d.mirror ? -1 : 1;
   { const int plo = d.mirror ? x0 - (PANEL_W - 1) : -x0, phi = d.mirror ? x0 : PANEL_W - 1 - x0;
     if (plo > ixa) ixa = plo; if (phi < ixb) ixb = phi; }
-  const float bdy = d.blick ? Y - d.bY : 0, dyL = fmx(0, ady - dp.Lh), dyL2 = dyL * dyL, hR = dp.tR * 0.5f;
+  const float bdy = d.blick ? Y - d.bY : 0, hR = dp.tR * 0.5f;
+  const float dyL = fmx(0, ady - dp.Lh), dyL2 = dyL * dyL, dyC = fmx(0, ady - dp.LhC), dyC2 = dyC * dyC;
+  // the core: dc^2 < kc^2 (discRowT's sqrt(dc^2) < kc without the root; per row its cy^2 and kc^2)
+  const float cyq = Y - d.offY, cy2 = cyq * cyq, kc2 = d.core ? d.kc * d.kc : -1.0f;
   for (int ix = ixa; ix <= ixb; ix++) {
     const float xr = ix + 0.5f - d.fx, o = dp.sd * xr, dx = xr * dp.sxC, d2 = dx * dx + Y2;
-    // the waterline: its disc and its ring's stroke (the capsule's below a px of minor semi-axis)
+    // the waterline: its disc and its ring's stroke (the capsule's below a px of minor semi-axis); the cavity's own disc
     const float u = o - dp.oL, dS = sqrtApprox(u * u + dyL2);
     float covW = domeCover(dS, dp.Aw), sR = domeCover(dS, hR);
     if (dp.sW > 0) { const float dW = domeDist(u, dy, dp.iW, dp.jW); covW += (clampf(0.5f - dW, 0, 1) - covW) * dp.sW; sR += (domeCover(dW, hR) - sR) * dp.sW; }
+    float covWC = domeCover(sqrtApprox(u * u + dyC2), dp.AwC);
+    if (dp.sWC > 0) covWC += (clampf(0.5f - domeDist(u, dy, dp.iWC, dp.jW), 0, 1) - covWC) * dp.sWC;
     const float covE = d2 >= d.out2 ? 0.0f : d2 <= d.in2 ? 1.0f : clampf(r + 0.5f - sqrtApprox(d2), 0, 1);
-    float cov = fmx(covE * clampf(dp.Xc - o + 0.5f, 0, 1), covW * dp.kW) * wallT, a1 = 0; uint16_t c1 = 0;
+    float cov = fmx(covE * (1 - dp.kW * (1 - clampf(dp.Xc - o + 0.5f, 0, 1))), covWC * dp.kW) * wallT, a1 = 0; uint16_t c1 = 0;   // (the clip and the disc fade in with the waterline)
+    const bool veiled = ix >= d.veilLo || ix < d.veilHi;
     if (cov > 0) {   // the cavity: as discRowT
-      if (ix >= d.veilLo || ix < d.veilHi) cov = bandVeil(ix, d.v, cov);
-      const float cx = dx - d.offX, cy = Y - d.offY, dc2 = cx * cx + cy * cy;
-      const bool inCore = d.core && (dc2 < d.core2Lo || (dc2 <= d.core2Hi && sqrtExact(dc2) < d.kc));
+      if (veiled) cov = bandVeil(ix, d.v, cov);
       float g = 0;
       if (d.blick) { const float bdx = dx - d.bX, db2 = bdx * bdx + bdy * bdy; if (db2 < d.bOut2) g = d.blickK * (db2 <= d.bIn2 ? 1.0f : clampf(d.rbOut - sqrtApprox(db2), 0, 1)); }
-      if (inCore) {
-        if (g > 0) { const float w = g + d.tintA * (1 - g); c1 = d.tintA > 0 ? blend565(0, d.cBlick, g / w) : d.cBlick; a1 = cov * w; }
+      const float cxq = dx - d.offX;
+      if (cxq * cxq + cy2 < kc2) {
+        if (g > 0) { const float w = g + d.tintA * (1 - g); c1 = d.tintA > 0 ? blend565(0, d.cBlick, g * domeRecip(w)) : d.cBlick; a1 = cov * w; }
         else if (d.tintA > 0) { c1 = 0; a1 = cov * d.tintA; }
       } else { c1 = g > 0 ? blend565(d.cRim, d.cBlick, g) : d.cRim; a1 = cov; }
+    }
+    if (dm) {   // today's masked bubble (maskRow / maskPx), handed over: (1 - hand) of it, hand of the dome's cavity
+      float am = 0; uint16_t cm = 0;
+      int v = FIZZ_MQ * ix + dm->base; v = v < 0 ? -v : v;
+      const int t8 = dm->m && v <= dm->xm ? dm->m[v] : 0, T0 = t8 ? maskT(t8, dm->W256) : 0;
+      if (T0 > 0) {
+        float cv = T0 * (1.0f / 256);
+        if (veiled) cv = bandVeil(ix, d.v, cv);
+        if (cv > 0) {
+          float g = 0;
+          if (dm->bRem > 0) { const float bdx = ix + 0.5f - dm->mfx - d.bX, bdx2 = bdx * bdx;
+            if (bdx2 < dm->bRem) { const float db2 = bdx2 + dm->bdy2; g = d.blickK * (db2 <= dm->bIn2 ? 1.0f : clampf(dm->rbOut - sqrtApprox(db2), 0, 1)); } }
+          if (ix >= dm->c0 && ix <= dm->c1) {
+            if (g > 0) { const float w = g + d.tintA * (1 - g); cm = d.tintA > 0 ? blend565(0, d.cBlick, g * domeRecip(w)) : d.cBlick; am = cv * w; }
+            else if (d.tintA > 0) am = veiled || (ix >= dm->p0 && ix <= dm->p1) ? cv * d.tintA : ((T0 * dm->tint256 + 128) >> 8) * (1.0f / 256);
+          } else { cm = g > 0 ? blend565(d.cRim, d.cBlick, g) : d.cRim; am = cv; }
+        }
+      }
+      const float aD = a1 * hand, aM = am * (1 - hand), aS = aM + aD;
+      c1 = aD > 0 && aM > 0 ? blend565(cm, c1, aD * domeRecip(aS)) : aD > 0 ? c1 : cm; a1 = aS;
     }
     // the dome (its outline, film, highlight) and the waterline ring, through dry air
     const float dA = domeDist(o - dp.oA, dy, dp.iA, dp.jA), clipA = clampf(o - dp.Xa + 0.5f, 0, 1), inA = clampf(0.5f - dA, 0, 1);
@@ -7024,9 +7082,9 @@ FIZZ_IRAM float __attribute__((noinline)) Tube::planBubble(const Fizz &f, const 
   // Vertical (bd: its body; tilted-fizz point 5): its own endpoint targets instead, the whole drawn disc against this
   // frame's profiles (fizzEndClampX; k per edge from its body and this frame's bands).
   // Its continuous depth zc, 0 on the front glass .. 1 on the back (the body's (a - z) / 2a; else the level's f.z).
-  float fx, kR = 0, kL = 0, zc = f.z, tgt = NAN;
+  float fx, kR = 0, kL = 0, zc = f.z, tgt = NAN, cap = NAN;
   if (bd) {
-    fx = fizzEndClampX(*this, p, f, *bd, mag, kR, kL, fl.flOn && f.life != 0 ? (f.life > 0 ? 1 : -1) : 0, &tgt);   // a parked bubble's target: floating foam
+    fx = fizzEndClampX(*this, p, f, *bd, mag, kR, kL, fl.flOn && f.life != 0 ? (f.life > 0 ? 1 : -1) : 0, &tgt, &cap);   // a parked bubble's target: floating foam
     const float a0 = boreR(p) - fizzR(p, f.v);
     if (a0 > 0) zc = clampf((a0 - bd->z) / (2 * a0), 0, 1);   // a division per bubble
   } else fx = fmx(-foamFront(fizzSurfL, H, f.y, -1), fmn(foamFront(fizzSurf, H, f.y, 1), f.x));
@@ -7072,7 +7130,7 @@ FIZZ_IRAM float __attribute__((noinline)) Tube::planBubble(const Fizz &f, const 
   b.iyA = (int16_t)(int)ffloor(f.y - ry - 1); b.iyB = (int16_t)(int)fceil(f.y + ry);
   b.y = f.y; b.m = m; b.pop = vPop ? popA : pop;
   if (sF > 0) b.pop = b.pop * (1 - sF * fl.lfRefl);   // the surface's transmission (sim popW)
-  if (bd && fl.flOn && f.life != 0 && tgt == tgt) planDome(fl, f, b, *plan, fx, tgt, r, m, sF, sqQ, vPop ? popA : pop, ff.blickC, lid.on, p);   // floating foam
+  if (bd && fl.flOn && f.life != 0 && tgt == tgt) planDome(fl, f, b, *plan, fx, tgt, cap, r, m, sF, sqQ, vPop ? popA : pop, ff.blickC, lid.on, p);   // floating foam
   b.vPop = vPop; b.kV = p.vertical ? fizzVeilK(f, kR, kL, fx, fizzSurf[fy], fizzSurfL[fy]) * popA : 0;
 #ifdef FIZZ_PROF
   fizzProf[FZ_BUBBLES]++; FZ_ADD(fizzProf, FZ_CYC_SETUP, fb0);
@@ -7243,9 +7301,26 @@ void Tube::domeRows(const BubblePlan &b, int r0, int r1) {
     }
     d.cRim = look->cRim[b.lvl][iy];
     d.cBlick = shF ? shade565(b.cBlick, shF[iy]) : b.cBlick;
+    DomeMask dm, *dmp = nullptr;
+    if (dp.mCls >= 0 && dp.hand < 1 && iy >= dp.mIyA && iy <= dp.mIyB) {   // today's masked bubble on this row (maskRows's set-up), for the handoff
+      const FizzClass &c = look->k[dp.mCls];
+      const uint8_t *const mk = look->mask + c.maskOff, *const wide = mk + c.dyl * c.xw;
+      const float dyr = d.dy;
+      const int dq = (int)(fabsf(dyr) * FIZZ_MDY + 0.5f), xm = dq < c.dyl ? wide[dq] : 255;
+      dm.m = xm != 255 ? mk + dq * c.xw : nullptr; dm.xm = xm; dm.base = FIZZ_MQ / 2 - dp.mq; dm.mfx = dp.mq * (1.0f / FIZZ_MQ);
+      dm.W256 = pal.dryT[iy]; dm.tint256 = (int)(b.tintA * 256 + 0.5f); dm.bIn2 = c.bIn2; dm.rbOut = c.rbOut;
+      dm.c0 = 1; dm.c1 = 0;
+      if (c.core) { const float cy = dyr - b.offY, rem = c.kc * c.kc - cy * cy;
+        if (rem > 0) { const float hw = sqrtApprox(rem), cxc = dm.mfx + b.offX - 0.5f; dm.c0 = (int)ffloor(cxc - hw) + 1; dm.c1 = (int)fceil(cxc + hw) - 1; } }
+      dm.p0 = 1; dm.p1 = 0; dm.bdy2 = 0; dm.bRem = 0;
+      if (b.blick) { const float bdy = dyr - b.bY; dm.bdy2 = bdy * bdy; dm.bRem = c.bOut2 - dm.bdy2;
+        if (dm.bRem > 0) { const float bw = sqrtApprox(dm.bRem) + 0.01f; dm.p0 = (int)ffloor(dm.mfx + b.bX - bw - 0.5f); dm.p1 = (int)fceil(dm.mfx + b.bX + bw - 0.5f); }
+        else dm.bRem = 0; }
+      dmp = &dm;
+    }
     TCLIP(FB + iy * PANEL_W, PANEL_W);
     domeRowT(FB + iy * PANEL_W, b.ixa, b.ixb, d, dp, wallT0, shF ? shade565(dp.cLight, shF[iy]) : dp.cLight,
-             dp.tDark > 0 ? blend565T(d.cRim, 0, dp.tDark) : d.cRim);   // the outline's colour (fizzDomeDark)
+             dp.tDark > 0 ? blend565T(d.cRim, 0, dp.tDark) : d.cRim, dmp);   // the outline's colour (fizzDomeDark)
   }
 }
 static inline int ifloor(float x) { const int i = (int)x; return i - (x < i); }   // floor for |x| < 2^31

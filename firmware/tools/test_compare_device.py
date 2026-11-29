@@ -135,10 +135,12 @@ static void place(int i, const Params &p) {
   t.bodyH = H; t.bodyR = R; t.bodySize = p.fizzSize; t.bodyVar = p.fizzSizeVar;
 }
 #ifdef FOAM_SWEEP
-// The floating foam's arrival (W dx): one bubble of the largest class on the hours tube's lid, parked, sweepDx of its
-// radius short of its endpoint target (the stepper's support: the render's differs by the lens), its activation
-// smoothstep(1 - dx) (fizzFloat; docs/fizz-meniscus/brief-impl2.md). The minutes tube: none.
-static float sweepDx = -1;
+// The floating foam's arrival (W w): one bubble of the largest class on the hours tube's lid, parked, at w of the run
+// from its capture boundary (uc - FOAM_CATCH) to its endpoint target ut (the stepper's support: the render's differs
+// by the lens), its activation ~smoothstep(1.1 w)^2 (fizzFloat; docs/fizz-meniscus/brief-impl2.md). The minutes tube: none.
+// C n dt: the same bubble rising (life 0) from 3 px short of its capture boundary, stepped n times of dt at the stand (no births,
+// a long foam life), each frame's life and activation printed (CAP lines): the real capture.
+static float sweepDx = 0, capDt = 0.02f; static bool sweepOn = false; static int capN = 0;
 static void placeSweep(int i, const Params &p) {
   Tube &t = tubeAt(i); const int H = t.H; const float R = boreR(p), yc = (H - 1) * 0.5f;
   t.fizzN = 0; t.bodyH = H; t.bodyR = R; t.bodySize = p.fizzSize; t.bodyVar = p.fizzSizeVar;
@@ -148,7 +150,8 @@ static void placeSweep(int i, const Params &p) {
   FizzLid lt; const FizzLid *lid = fizzLidV(t.lid.on ? &t.lid : nullptr, v, lt);
   const float k = fizzEndKS(lid, 1, y, z, a, r, t.strokeR, H, fy); float uc, ut;
   fizzEndSupport(t.fizzSurf, t.strokeR, H, 1, fy, r, k, uc, ut, fizzEndLp(lid, 1));
-  t.fizz[0] = {ut - sweepDx * r, fy, v, 2.0f, (fizzLevel((a - z) / (2 * a)) + 0.5f) * (1.0f / FIZZ_DEPTHS)};
+  const float cap = uc - FOAM_CATCH, x = capN > 0 ? cap - 3 : cap + sweepDx * (ut - cap);
+  t.fizz[0] = {x, fy, v, capN > 0 ? 0.0f : 2.0f, (fizzLevel((a - z) / (2 * a)) + 0.5f) * (1.0f / FIZZ_DEPTHS)};
   t.body[0] = {y, z, 0, {0, 0, 0}}; t.fizzN = 1;
 }
 #endif
@@ -165,7 +168,8 @@ int main() {
     if (in[0] == 'P') { char *eq = strchr(in + 2, '='); if (!eq) return 4; *eq = 0; if (!setParam(design, in + 2, eq + 1)) { fprintf(stderr, "unknown param %s\n", in + 2); return 5; } }
     else if (in[0] == 'S') { int i; float f, l, b; if (sscanf(in + 2, "%d %f %f %f", &i, &f, &l, &b) != 4) return 6; st[i].fillTarget = f; st[i].light = l; st[i].backTilt = b; }
 #ifdef FOAM_SWEEP
-    else if (in[0] == 'W') sweepDx = (float)atof(in + 2);
+    else if (in[0] == 'W') { sweepDx = (float)atof(in + 2); sweepOn = true; }
+    else if (in[0] == 'C') { if (sscanf(in + 2, "%d %f", &capN, &capDt) < 1) return 8; sweepOn = true; }
 #endif
   }
   for (int i = 0; i < TUBE_COUNT; i++) boardParams(design, p[i], TUBE_PX_SCALE(i), PX_SCALE_FIZZ);
@@ -173,9 +177,25 @@ int main() {
   printf("LAYOUT %d %d %d %d %d %d\n", PANEL_W, PANEL_H, l.Hh, l.yH, l.yM, l.Hm);
   for (int i = 0; i < TUBE_COUNT; i++) renderTube(i, st[i], p[i], 1, strip[i], nullptr, l.top(i));   // the front line
 #ifdef FOAM_SWEEP
-  if (sweepDx >= 0) { for (int i = 0; i < TUBE_COUNT; i++) placeSweep(i, p[i]); } else
+  if (sweepOn) { for (int i = 0; i < TUBE_COUNT; i++) placeSweep(i, p[i]); } else
 #endif
   for (int i = 0; i < TUBE_COUNT; i++) place(i, p[i]);
+#ifdef FOAM_SWEEP
+  if (capN > 0) {   // the real capture: render, report, step (the board's stand pose)
+    Pose pose = POSE_DEFAULT; updatePose(pose, -0.976f, -0.01f, 0.22f);
+    for (int k = 0; k <= capN; k++) {
+      for (int i = 0; i < TUBE_COUNT; i++) renderTube(i, st[i], p[i], 1, strip[i], nullptr, l.top(i));
+      const Tube &t = tubeAt(0); const MarkPlan &mp = *t.plan;
+      float uc = 0, ut = 0;
+      if (t.fizzN) { const Fizz &f = t.fizz[0]; const FizzBody &bd = t.body[0]; const float r = fizzR(p[0], f.v), a = boreR(p[0]) - r;
+        FizzLid lt; const FizzLid *lid = fizzLidV(t.lid.on ? &t.lid : nullptr, f.v, lt);
+        fizzEndSupport(t.fizzSurf, t.strokeR, t.H, 1, f.y, r, fizzEndKS(lid, 1, bd.y, bd.z, a, r, t.strokeR, t.H, f.y), uc, ut, fizzEndLp(lid, 1)); }
+      printf("CAP %d %.9g %.9g %.9g %d %.9g %.9g\n", k, t.fizzN ? t.fizz[0].life : 0.0f, mp.nDome ? mp.dome[0].act : 0.0f, t.fizzN ? t.fizz[0].x : 0.0f, mp.nDome, uc - FOAM_CATCH, ut);
+      stepFizzTube(0, p[0], capDt, -0.976f, -0.01f, 0, pose);
+    }
+    return 0;
+  }
+#endif
   for (int i = 0; i < TUBE_COUNT; i++) renderTube(i, st[i], p[i], 1, strip[i], nullptr, l.top(i));
   printf("STATE");
   for (int i = 0; i < TUBE_COUNT; i++) { const int n = formatTubeState(line, sizeof line, st[i]); if (n <= 0 || n >= (int)sizeof line) return 7; fputs(line, stdout); }
@@ -201,10 +221,12 @@ int main() {
 }
 '''
 
-SWEEP_DX = [1.2, 1.0, 0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0]   # the arrival sweep: x_target - dx r
-LIMIT_DX = [0.995, 0.99]   # act ~1e-5 .. 1e-4 (t = (1 - dx) 1.1): b_draw ~1e-4 .. 1e-3 at the largest class
+SWEEP_DX = [-0.1, 0.0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1.0]   # the arrival sweep: w of the run from capture to the target
+LIMIT_DX = [0.02, 0.04]   # act ~1e-6 .. 3e-5 (smoothstep(1.1 w)^2): b_draw ~3e-6 .. 1e-4 at the largest class (inside the masks' handoff, 0 .. 0.02)
+
 LIMIT_TOL = 9   # /255: a dome of b_draw -> 0+ is today's bubble, but for a rounding flip (one 565 step) on at most LIMIT_PX pixels
 LIMIT_PX = 2
+CAP_DT, CAP_T, CAP_ACT = [0.02, 0.01, 0.005], 2.4, 0.05   # the real capture: steps of dt over CAP_T s; act at the parking step falls with dt (<= CAP_ACT at the finest)
 
 def fizz_load(dump):
     """The foam scene's FIZZ lines -> render-ref's fizzLoad (per tube: bodyH, slots of 8 numbers)."""
@@ -317,8 +339,7 @@ def main():
             tar = subprocess.run(['git', 'archive', a.foam_ref, 'firmware/src', 'spec'], cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout
             subprocess.run(['tar', '-x', '-C', str(refDir)], input=tar, check=True)
             refFields = set(re.findall(r'\{"(\w+)", \'[fibc]\'', (refDir / 'firmware/src/gen/params_gen.h').read_text()))
-            refFloat = 'fizzFloat' in refFields   # a reference with floating foam: every fizzFloat and the sweeps compared
-            for name, extra in (('fr', ['-DFOAM_ANALYTIC']), ('frm', [])) + ((('frs', ['-DFOAM_ANALYTIC', '-DFOAM_SWEEP']),) if refFloat else ()):
+            for name, extra in (('fr', ['-DFOAM_ANALYTIC']), ('frm', [])):
                 subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-O2', '-ffp-contract=off', '-fno-strict-aliasing', *extra,
                                 *(['-DBOARD_LCD316', *boardtag.res_flags(a.res, 2)] if lcd else []),
                                 '-I', str(tmp), '-I', str(refDir / 'firmware/src'), '-I', str(refDir / 'spec'),
@@ -330,7 +351,7 @@ def main():
             fscript += [f'S {i} {STATE[t]["fillTarget"]} {STATE[t]["light"]} {STATE[t]["backTilt"]}' for i, t in enumerate(names)]
             tag = f'fizzPhys {ph:g}, fizzFloat {fl:g}' + ('' if not foamSet else ', ' + ', '.join(f'{k} {v}' for k, v in foamSet.items()))
             outs = {}
-            if a.foam_ref and not foamSet and (fl == 0 or refFloat):   # the reference revision's native output byte for byte (its params only)
+            if a.foam_ref and not foamSet and fl == 0:   # the reference revision's native output byte for byte (its params only)
                 rscript = [l for l in fscript if not l.startswith('P ') or l[2:].split('=')[0] in refFields]
                 for name, ref in (('f', 'fr'), ('fm', 'frm')):
                     mine = subprocess.run([str(tmp / name)], input='\n'.join(fscript) + '\n', stdout=subprocess.PIPE, text=True, check=True).stdout
@@ -349,6 +370,11 @@ def main():
             n, big, worst = off(devF, refF, a.tolerance)
             check(nb > 0 and big == 0, f'foam scene, {tag} ({nb} bubbles), replay vs native (analytic): {n} px off, {big} > {a.tolerance}/255, worst {worst}')
             nm, bigm, worstm = off(outs['fm'][0], refF, a.tolerance)
+            if fl == 0:   # the limit with the board's masks: the whole scene at fizzFloat 1e-12 (every parked bubble a dome of b_draw ~0) vs 0
+                tscript = [l if not l.startswith('P fizzFloat=') else 'P fizzFloat=1e-12' for l in fscript]
+                devT = cd.parse_dump(subprocess.run([str(tmp / 'fm')], input='\n'.join(tscript) + '\n', stdout=subprocess.PIPE, text=True, check=True).stdout, fp)[4]
+                nT, _, wT = off(devT, outs['fm'][0], 0)
+                check(wT <= LIMIT_TOL, f'limit with masks, foam scene {tag}: fizzFloat 1e-12 vs 0, native (masks) {nT} px differ, worst {wT} (<= one 565 step)')
             print(f'info foam scene, {tag}, replay vs native with its masks (x on 1/4 px steps): {nm} px off, {bigm} > {a.tolerance}/255, worst {worstm}')
             if float(fixture.get('viewElevation', 0)) >= 15 and fl == 0:
                 n0, big0, worst0 = off(outs['f0'][0], refF, a.tolerance)
@@ -359,6 +385,7 @@ def main():
         # the floating foam's arrival sweep: one large bubble, act 0 -> 1, replay vs native frame by frame
         if a.sweep:
             build('fs', ['-DFOAM_ANALYTIC', '-DFOAM_SWEEP']); build('fso', ['-DFOAM_ANALYTIC', '-DFOAM_SWEEP', '-DFIZZ_FLOAT_DRAW_OFF'])
+            build('fsm', ['-DFOAM_SWEEP']); build('fsmo', ['-DFOAM_SWEEP', '-DFIZZ_FLOAT_DRAW_OFF'])   # the board's masks
             ph = float(fixture.get('fizzPhys', 0))
             for fl in a.sweep:
                 fp = {**fixture, 'fizz': True, 'fizzSource': 1, 'fizzFloat': fl, **foamSet}
@@ -367,18 +394,13 @@ def main():
                     fscript = [f'P {k}={fmt(v)}' for k, v in fp.items() if k != 'v']
                     fscript += [f'S {i} {STATE[t]["fillTarget"]} {STATE[t]["light"]} {STATE[t]["backTilt"]}' for i, t in enumerate(names)] + [f'W {dx}']
                     fd = subprocess.run([str(tmp / 'fs')], input='\n'.join(fscript) + '\n', stdout=subprocess.PIPE, text=True, check=True).stdout
-                    if a.foam_ref and refFloat and not foamSet:   # the reference's sweep frame byte for byte
-                        rscript = [l for l in fscript if not l.startswith('P ') or l[2:].split('=')[0] in refFields]
-                        refSame += fd == subprocess.run([str(tmp / 'frs')], input='\n'.join(rscript) + '\n', stdout=subprocess.PIPE, text=True, check=True).stdout
                     W, H, TH, Y0, devS, jobS = cd.parse_dump(fd, fp)
                     if sprites: jobS['sprites'] = sprites
                     jobS['fizzLoad'] = fizz_load(fd); nf += sum(len(t['slots']) for t in jobS['fizzLoad'] if t)
                     refS = cd.render_ref(jobS, str(tmp), env, cache)
                     n, big, worst = off(devS, refS, a.tolerance); nS += n; bigS += big; worstS = max(worstS, worst)
                     if a.sweep_save: save(Path(a.sweep_save) / f'sweep-float{fl:g}-{j}-dx{dx:g}', W, H, devS, refS, devS)
-                if a.foam_ref and refFloat and not foamSet:
-                    check(refSame == len(SWEEP_DX), f'arrival sweep, fizzFloat {fl:g}: native equals {a.foam_ref}\'s byte for byte in {refSame} of {len(SWEEP_DX)} frames')
-                check(nf == len(SWEEP_DX) and bigS == 0, f'arrival sweep, fizzFloat {fl:g}, fizzPhys {ph:g}{"" if not foamSet else ", " + str(foamSet)}, dx {SWEEP_DX[0]:g} .. {SWEEP_DX[-1]:g} r ({len(SWEEP_DX)} frames): replay vs native {nS} px off, {bigS} > {a.tolerance}/255, worst {worstS}')
+                check(nf == len(SWEEP_DX) and bigS == 0, f'arrival sweep, fizzFloat {fl:g}, fizzPhys {ph:g}{"" if not foamSet else ", " + str(foamSet)}, w {SWEEP_DX[0]:g} .. {SWEEP_DX[-1]:g} ({len(SWEEP_DX)} frames, {nf} bubbles): replay vs native {nS} px off, {bigS} > {a.tolerance}/255, worst {worstS}')
                 # the limit: act just above 0 (b_draw ~1e-4 .. 1e-3) drawn as a dome against the same frame drawn as today
                 # (native -DFIZZ_FLOAT_DRAW_OFF, sim job floatDrawOff), each side
                 for dx in LIMIT_DX:
@@ -392,8 +414,23 @@ def main():
                     jobD['fizzLoad'] = fizz_load(fd); refD = cd.render_ref(jobD, str(tmp), env, cache)
                     refO = cd.render_ref({**jobD, 'floatDrawOff': True}, str(tmp), env, cache)
                     nN, _, wN = off(devD, devO, 0); nR, _, wR = off(refD, refO, 0)
-                    check(domes == 1 and wN <= LIMIT_TOL and wR <= LIMIT_TOL and nN <= LIMIT_PX and nR <= LIMIT_PX,
-                          f'limit act -> 0+, fizzFloat {fl:g}, dx {dx:g} r ({domes} dome): dome vs today, native {nN} px differ, worst {wN}; sim {nR} px, worst {wR} (<= {LIMIT_PX} px, one 565 step)')
+                    fm, fmo = run('fsm'), run('fsmo'); domesM = int(re.search(r'^DOMES (\d+)', fm, re.M).group(1))
+                    devM = cd.parse_dump(fm, fp)[4]; devMO = cd.parse_dump(fmo, fp)[4]; nM, _, wM = off(devM, devMO, 0)
+                    check(domes == 1 and domesM == 1 and wN <= LIMIT_TOL and wR <= LIMIT_TOL and wM <= LIMIT_TOL and nN <= LIMIT_PX and nR <= LIMIT_PX and nM <= LIMIT_PX,
+                          f'limit act -> 0+, fizzFloat {fl:g}, w {dx:g} ({domes} dome): dome vs today, native analytic {nN} px differ, worst {wN}; native masks {nM} px, worst {wM}; sim {nR} px, worst {wR} (<= {LIMIT_PX} px, one 565 step)')
+                # the real capture: a rising bubble stepped into the foam (life 0 -> parked), its activation frame by frame
+                cscript = [f'P {k}={fmt(v)}' for k, v in {**fp, 'fizzSourceRate': 0, 'fizzFoamLife': 30}.items() if k != 'v']
+                cscript += [f'S {i} {STATE[t]["fillTarget"]} {STATE[t]["light"]} {STATE[t]["backTilt"]}' for i, t in enumerate(names)]
+                got = []   # per dt: the activation at the parking step (its frame before: life 0, act 0), the largest step, the end
+                for dt in CAP_DT:
+                    n = int(round(CAP_T / dt))
+                    caps = [l.split() for l in subprocess.run([str(tmp / 'fsm')], input='\n'.join(cscript + [f'C {n} {dt}']) + '\n', stdout=subprocess.PIPE, text=True, check=True).stdout.splitlines() if l.startswith('CAP ')]
+                    life = [float(w[2]) for w in caps]; act = [float(w[3]) for w in caps]
+                    k0 = next((k for k, v in enumerate(life) if v != 0), None)
+                    got.append((dt, k0, act[k0] if k0 else None, max(abs(x - y) for x, y in zip(act, act[1:])), act[-1], k0 and act[k0 - 1] == 0))
+                ok = all(g[1] and g[5] and g[4] >= 0.99 for g in got) and all(b[2] < a_[2] for a_, b in zip(got, got[1:])) and got[-1][2] <= CAP_ACT
+                check(ok, f'real capture, fizzFloat {fl:g} (life 0 -> parked, stepped): act at the parking step by dt ' + ', '.join(f'{g[0]:g} s {g[2]:.3g}' if g[2] is not None else f'{g[0]:g} s none' for g in got)
+                      + f' (falling with dt, <= {CAP_ACT} at {CAP_DT[-1]:g} s), largest step ' + ' / '.join(f'{g[3]:.3g}' for g in got) + f', 1 when settled')
     print(f'{a.board}{"@" + a.res if lcd else ""}: {"FAIL " + str(len(fails)) if fails else "all ok"}')
     sys.exit(1 if fails else 0)
 

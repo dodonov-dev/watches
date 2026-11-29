@@ -85,5 +85,6 @@ sits ~0.5 r higher than its physical wall image), astra-model3.md (shape fit in 
   near 0.70 q / far 0.35 q, light colour; a capsule below ~1 px minor axis); dome (outline FIZZ_DOME_OUTLINE 0.85 q (0.60, then the user: "a little darker"); colour x (1 - fizzDomeDark), band width fizzDomeWidth 1..2 px (params v38; width adds no per-pixel work)
   in the rim colour — taste: the film's grazing reflection is its silhouette; 0.12 vanished on the cream lid — film
   0.025 q, highlight 0.30 q). One write per pixel. Firmware: planDome / DomePlan (PSRAM, per tube) / domeRowT (flash).
+- Astra review (d438da4..f102c80): masks handoff over b_draw 0..0.02, the cavity's own closing disc (K_e), act from the stepper's capture boundary with act = smoothstep(t)^2 (capture jump 0.28 -> 0.08 at 0.02 s), no per-pixel division/root left — fixed.
 - Stand-in review (Opus; Astra out of credits): M1 waterline blob at b -> 0 and doubled edge-on ring, M2 side-chart
   waterline drift, M3 per-frame shape fit (deadband), M4 per-pixel divisions — all fixed; act -> 0 check added.
