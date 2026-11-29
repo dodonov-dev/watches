@@ -503,6 +503,9 @@ for (const fillT of [0, 0.5]) for (const e of [20, 30]) {
   const scene = { ...markScene, ...lidBase, viewElevation: e, surfaceFill: fillT, surfaceRim: 0, surfaceBlick: 0, tickMinorWidthH: 30, tickMajorWidthH: 30, tickPosH: 0 };
   const tag = `e ${e}, surfaceFill ${fillT}`, sfx = fillT ? `-fill${fillT}` : '';
   const f = render(`lid-marks-${e}${sfx}`, scene, { backTilt: 0.26 }), b = R.markBounds[0].band, xm = b.xm[0][30], w = b.w[0][30], hw = b.hw;
+  // (through the surface a column shows the rear wall moved along the tube: destination x the source x - round(off / 16),
+  // the ticks' mapping (render tickLidSpan); the dry frame has no lid, so its mark is read at the source column)
+  const offF = Int16Array.from(R.lidOffTest()), srcX = (x) => x - ((offF[x] + 8) >> 4);
   const g = render(`lid-marks-noticks-${e}${sfx}`, { ...scene, ticksH: false }, { backTilt: 0.26 });
   // dry past the body: a band below visible opacity (strokeA < 1/255: no lid layers; surfaceBand 0 has no lid at all)
   const d = render('lid-marks-dry', { ...scene, surfaceBand: 0.002 }, { backTilt: 0.26 }); jobs.pop();
@@ -517,7 +520,7 @@ for (const fillT of [0, 0.5]) for (const e of [20, 30]) {
   let n = 0, shown = 0, hidden = 0, deep = 0;
   assert.ok(b.law && b.lidQ, `the lid publishes its law (${tag})`);
   for (let x = Math.ceil(xm + hw); x + 1 <= xm + w; x++) {
-    const dry = delta([at(d, x)], [at(g, x)]);
+    const dry = delta([at(d, srcX(x))], [at(g, x)]);
     if (dry < 150) continue;   // no mark there
     const u = (x + 0.5 - xm + hw) / (w + hw), seen = delta([at(f, x)], [at(g, x)]);
     // (the law's own coordinate: 0 at the front line itself; surfaceBand's share of it, lidPb)
@@ -551,7 +554,11 @@ for (const e of [20, 30]) {
   render(`lid-share-${e}`, scene, { backTilt: 0.26 }); jobs.pop();
   const b = R.markBounds[0], w = b.band.w[0], H = R.tubeLayout({ ...base, ...scene }).H, share = R.wetShareTest();
   assert.ok(b.band && b.band.lid, `lid share scene draws its lid (e ${e})`);
-  const nL = new Int32Array(536);
+  const nL = new Int32Array(536), cov = new Float32Array(536);
+  for (let ry = 0; ry < H; ry++) {   // the lid rows' fractional overlap per column (Astra review 7: continuous coverage)
+    const s0 = b.hi[ry], hiW = Math.fround(b.hi[ry] + w[ry]);
+    if (hiW > s0) for (let x = Math.max(0, Math.floor(s0)); x < Math.min(536, Math.ceil(hiW)); x++) cov[x] = Math.fround(cov[x] + Math.fround(Math.min(hiW, x + 1) - Math.max(s0, x)));
+  }
   const count = (ext) => { const n = new Int32Array(536 + 1), m = new Int32Array(536 + 1);
     for (let ry = 0; ry < H; ry++) {
       const a = Math.max(0, Math.min(536, Math.ceil(b.lo[ry]))), bb = Math.max(0, Math.min(536, Math.ceil(b.hi[ry])));
@@ -562,7 +569,8 @@ for (const e of [20, 30]) {
     const out = []; for (let x = 0, k = 0, l = 0; x < 536; x++) { k += n[x]; l += m[x]; if (ext) nL[x] = l; out.push(Math.floor((k * 256 + l * LID_WARP_W26_T + (H >> 1)) / H)); } return out; };
   const want = count(true), body = count(false);
   let moved = 0;
-  for (let x = 0; x < 536; x++) { assert.equal(share[x], want[x], `wet share over the lid (e ${e}, column ${x}: ${share[x]} vs ${want[x]}, body only ${body[x]})`); if (want[x] !== body[x]) moved++; }
+  const offR = R.lidOffTest();   // (a column with an offset keeps its share in 1..255: the ramp path takes the offset)
+  for (let x = 0; x < 536; x++) { const wx = offR[x] !== 0 ? Math.max(1, Math.min(255, want[x])) : want[x]; assert.equal(share[x], wx, `wet share over the lid (e ${e}, column ${x}: ${share[x]} vs ${wx}, body only ${body[x]})`); if (want[x] !== body[x]) moved++; }
   assert.ok(moved >= 8, `the lid changes the share of the columns it covers (e ${e}: ${moved} columns)`);
   // the offsets: rebuilt from the renderer's key (its law's dS), the fade k, the bore r = Rb
   const Rb = (H - 1) / 2 - { ...base, ...scene }.glassWall, law = lidRowsNow(Rb, H, `share ${e}`).law, F = Math.fround;
@@ -571,8 +579,8 @@ for (const e of [20, 30]) {
   let offN = 0, offMax = 0, offWorst = 0;
   for (let x = 0; x < 536; x++) {
     let o16 = 0;
-    if (nL[x] > 0) {
-      const c = Math.min(1, F(nL[x] / F(2 * Rb))), uc = Math.max(0, Math.min(1, F(F(F(x + 0.5) - xmC) / wC)));
+    if (cov[x] > 0) {
+      const c = Math.min(1, F(cov[x] / F(2 * Rb))), uc = Math.max(0, Math.min(1, F(F(F(x + 0.5) - xmC) / wC)));
       o16 = Math.floor(F(F(F(F(F(at(law.dS, uc) * Rb) * F(k)) * c) * 16) + 0.5));
     }
     offWorst = Math.max(offWorst, Math.abs(off[x] - o16));   // (k: the check's own double fade, the renderer's float32: a 1/16 px step at most)
@@ -613,6 +621,30 @@ for (const e of [20, 30]) {
     wEnd.push(Math.max(...R.markBounds[0].band.w[0]).toFixed(3)); }
   assert.ok(ew <= 17, `e -> 0+ (0.3 .. 0.001 deg in 0.001 deg at tau -30 / 13): a frame step of ${ew}/255 at ${ewAt}`);
   console.log(`Astra review 6 scenario (e 0.05 deg, tau -29.964 -> -29.963): ${n6} px changed, up to ${d6.toFixed(2)}/255 (was 548 px, 65.8/255); tau sweep -31..-29 deg in 0.002 deg: <= ${sw.toFixed(2)}/255 a step (at ${swAt}); e 0.3 .. 0.001 deg in 0.001 deg at tau -30 / 13: <= ${ew.toFixed(2)}/255 a step (at ${ewAt}), the tallest lid row at e 0.001: ${wEnd.join(' / ')} px.`);
+}
+// Astra review 7 (two mediums): the along-tube offsets of rear marks under the lid move continuously. (1) Near a grazing
+// refracted ray the law's dS fades out (was: 0 -> the clamp, column 255 0 -> 19.3 px for 0.01 deg at e 20, tau -43.6);
+// (2) the lid's coverage of a column is its rows' fractional overlap (was whole rows: 2.44 -> 1.5 px for fillPos
+// 0.367 -> 0.368 at e 22, tau 13). Marks on (digits), the lid's own layers off.
+{
+  const sc = { ...marks, ...lidBase, tubeHeight: 51, glassWall: 6.5, contactAngle: 60, liquidTransparency: 1, surfaceFill: 0, surfaceRim: 0, surfaceBlick: 0 };
+  const offNow = () => Int16Array.from(R.lidOffTest());
+  const step = (a, b) => { let m = 0; for (let x = 0; x < a.length; x++) m = Math.max(m, Math.abs(a[x] - b[x])); return m; };
+  let w1 = 0, w1At = '', prev = null;
+  for (let q = 0; q <= 100; q++) {
+    const tau = (-44.1 + q * 0.01) * DEG; render('astra7-graze', { ...sc, viewElevation: 20 }, { fillPos: 20, backTilt: tau }); jobs.pop();
+    const o = offNow(); if (prev) { const d = step(prev, o); if (d > w1) { w1 = d; w1At = (tau / DEG).toFixed(2); } } prev = o;
+  }
+  assert.ok(w1 <= 16, `Astra review 7 (1): an offset step of ${w1 / 16} px for 0.01 deg at tau ${w1At} deg (e 20, fillPos 20)`);
+  let w2 = 0, w2At = ''; prev = null;
+  for (let q = 0; q <= 200; q++) {
+    const fp = q * 0.005; render('astra7-cov', { ...sc, viewElevation: 22 }, { fillPos: fp, backTilt: 13 * DEG }); jobs.pop();
+    const o = offNow(); if (prev) { const d = step(prev, o); if (d > w2) { w2 = d; w2At = fp.toFixed(3); } } prev = o;
+  }
+  assert.ok(w2 <= 2, `Astra review 7 (2): an offset step of ${w2 / 16} px for fillPos + 0.005 px at ${w2At} (e 22, tau 13)`);
+  const f0 = render('astra7-cov-a', { ...sc, viewElevation: 22 }, { fillPos: 0.367, backTilt: 13 * DEG });
+  const f1 = render('astra7-cov-b', { ...sc, viewElevation: 22 }, { fillPos: 0.368, backTilt: 13 * DEG });
+  console.log(`Astra review 7: grazing sweep (tau -44.1..-43.1 deg in 0.01, e 20) offset step <= ${w1 / 16} px (at ${w1At}); fillPos 0..1 in 0.005 (e 22, tau 13) <= ${w2 / 16} px (at ${w2At}); fillPos 0.367 -> 0.368: ${delta(f0, f1).toFixed(2)}/255`);
 }
 // The lid's budget (Astra review 4 item 1): the front line never passes the home profile (a short free slug keeps its
 // body's bounds ordered; the stepper's surfaces too), the lid shuts as the time edge closes against the end glass

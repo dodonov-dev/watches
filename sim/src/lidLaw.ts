@@ -45,6 +45,9 @@ export const newLidLaw = (): LidLaw => ({ lam: new Float32Array(LID_N + 1), keep
  *  the front wall. LID_WARP_W: a lid row's weight in a column's wet share (1/256 of a row), the across warp the surface
  *  gives (Astra: ~0.1 of the behind-liquid one). Firmware LID_WARP_W26. */
 export const LID_WARP_W26 = 26;
+/** dS fades in over the refracted ray's rear-ward component -tz from LID_DS_TZ0 (none) to LID_DS_TZ0 + 1 / LID_DS_TZINV
+ *  (full). Firmware the same. */
+export const LID_DS_TZ0 = 0.05, LID_DS_TZINV = 5;
 /** The lid's body: surfaceFill multiplies the liquid's optical depth under the lid by 1 + LID_DENS x stroke opacity x
  *  surfaceFill (0: the liquid's own absorption; 1: opaque to the rim). Firmware LID_DENS. */
 export const LID_DENS = 4;
@@ -121,7 +124,10 @@ export function lidLawBuild(o: LidLaw, tau: number, delta: number, thetaDeg: num
       const gx = F(F(NW * tx) / NG32), gxd = F(dx / NG32), Dg = F(ror - 1);
       const x2 = F(x1 + F(F(gx / F(Math.sqrt(Math.max(1e-6, F(1 - F(gx * gx)))))) * Dg));
       const x2d = F(x1d + F(F(gxd / F(Math.sqrt(Math.max(1e-6, F(1 - F(gxd * gxd)))))) * Dg));
-      dS = Math.max(-1, Math.min(1, F(x2d - x2)));
+      // faded out toward a grazing refracted ray (its landing runs off to infinity there: Astra review 7, a jump 0 -> the
+      // clamp), so the warp vanishes continuously before the ray stops reaching the rear wall
+      const g = Math.max(0, Math.min(1, F(F(F(-tz) - F(LID_DS_TZ0)) * LID_DS_TZINV)));
+      dS = F(Math.max(-1, Math.min(1, F(x2d - x2))) * g);
     }
     o.dS[i] = dS;
   }

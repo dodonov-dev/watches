@@ -39,6 +39,8 @@ struct LidLaw { float lam[LID_N + 1], keep[LID_N + 1]; float k8, inv1t; float hm
 // slab; sim LidLaw.dS). LID_WARP_W26: a lid row's weight in a column's wet share, 1/256 of a row (sim).
 #define LID_WARP_W26 26
 #define LID_NGL 1.5f   // the back glass (dS)
+#define LID_DS_TZ0 0.05f   // dS fades in over -tz from LID_DS_TZ0 to LID_DS_TZ0 + 1 / LID_DS_TZINV (sim)
+#define LID_DS_TZINV 5.0f
 // (zc[i]: the centre plane's dish point z at u = i / LID_N, bore radius 1, +1 front .. -1 back; cth = cos theta: the rows'
 // light, lidRowLight)
 // The lid's body: surfaceFill multiplies the liquid's optical depth under the lid by 1 + LID_DENS x stroke opacity x
@@ -110,7 +112,9 @@ static inline void lidLawSamples(LidLaw &o, float tanT, float tanD, float sd, fl
       const float gx = (LID_NW * tx) / LID_NGL, gxd = dx / LID_NGL, Dg = ror - 1;
       const float x2 = x1 + (gx / LID_SQRT(fizzMx(1e-6f, 1 - gx * gx))) * Dg;
       const float x2d = x1d + (gxd / LID_SQRT(fizzMx(1e-6f, 1 - gxd * gxd))) * Dg;
-      dS = fizzMx(-1, fizzMn(1, x2d - x2));
+      // faded out toward a grazing refracted ray (sim: Astra review 7)
+      const float g = fizzMx(0, fizzMn(1, (-tz - LID_DS_TZ0) * LID_DS_TZINV));
+      dS = fizzMx(-1, fizzMn(1, x2d - x2)) * g;
     }
     o.dS[i] = dS;
   }

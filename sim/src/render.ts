@@ -889,36 +889,61 @@ export interface Edges { lo: Float32Array; hi: Float32Array; band?: BandInfo; }
 const wetShare = new Uint16Array(PANEL_W), wetRun = new Int16Array(PANEL_W + 1), wetRunL = new Int16Array(PANEL_W + 1);
 /** Under the lid a rear mark column also takes an along-tube offset (1/16 px; 0 elsewhere): the image through the surface
  *  displaced toward the back contact line, dS(u_c) r k c(x) (the law's dS at the column's place u_c on the centre row's
- *  lid, the rows' px scale r k, the column's lid coverage c = min(1, lid rows / 2r)), quantised once. Applied where the
- *  column's share is strictly between 0 and 256 (every lid column of > H / 52 rows: the meniscus / ramp path); lidOffMax:
- *  the largest |offset| in whole px (the glyphs' column ranges widen by it). Firmware LidLawState off / offMax. */
-const lidOff16 = new Int16Array(PANEL_W); let lidOffMax = 0;
+ *  lid, the rows' px scale r k, the column's lid coverage c = min(1, C / 2r), C the lid rows' fractional overlap of the
+ *  column: continuous as the lid moves (Astra review 7: whole rows stepped the offset by ~1 px)), quantised once. A
+ *  column with an offset keeps its share strictly between 0 and 256 (the meniscus / ramp path, the one that takes it:
+ *  else the offset would be dropped where the share rounds to 0). lidOffMax: the largest |offset| in whole px (the
+ *  glyphs' column ranges widen by it). Firmware LidLawState off / cov / offMax. */
+const lidOff16 = new Int16Array(PANEL_W), lidCov = new Float32Array(PANEL_W); let lidOffMax = 0;
 interface LidWarpIn { law: LidLaw; r: number; k: number }
 function buildWetShare(e: Edges, H: number, lw: LidWarpIn | null = null): void {
   wetRun.fill(0); wetRunL.fill(0); lidOff16.fill(0); lidOffMax = 0;
   const lid = e.band && e.band.lid ? e.band.w[0] : null;   // the desk view's lid on the time edge (never mirrored)
+  if (lid && lw) lidCov.fill(0);
   for (let ry = 0; ry < H; ry++) {
     const a = Math.max(0, Math.min(PANEL_W, Math.ceil(e.lo[ry]))), b = Math.max(0, Math.min(PANEL_W, Math.ceil(e.hi[ry])));
     if (b > a) { wetRun[a]++; wetRun[b]--; }
     if (lid) {   // its rows, up to the back contact line (firmware: the same float sum)
-      const b0 = Math.max(a, b), c = Math.max(0, Math.min(PANEL_W, Math.ceil(F(e.hi[ry] + lid[ry]))));
+      const hiW = F(e.hi[ry] + lid[ry]), b0 = Math.max(a, b), c = Math.max(0, Math.min(PANEL_W, Math.ceil(hiW)));
       if (c > b0) { wetRunL[b0]++; wetRunL[c]--; }
+      if (lw && hiW > e.hi[ry]) {   // the row's fractional overlap of each column it covers, [hi, hi + lid)
+        const s0 = e.hi[ry];
+        for (let x = Math.max(0, Math.floor(s0)), x1 = Math.min(PANEL_W, Math.ceil(hiW)); x < x1; x++)
+          lidCov[x] = F(lidCov[x] + F(Math.min(hiW, x + 1) - Math.max(s0, x)));
+      }
     }
   }
   const ryc = (H - 1) >> 1, xmC = lid ? e.hi[ryc] : 0, wC = lid ? lid[ryc] : 0, two_r = lw ? F(2 * lw.r) : 1;
   for (let x = 0, n = 0, nL = 0; x < PANEL_W; x++) {
     n += wetRun[x]; nL += wetRunL[x];
-    wetShare[x] = Math.floor((n * 256 + nL * LID_WARP_W26 + (H >> 1)) / H);
-    if (lw && nL > 0) {
-      const c = Math.min(1, F(nL / two_r)), uc = wC > 0 ? clamp32(F(F(F(x + 0.5) - xmC) / wC), 0, 1) : 0;
+    let k = Math.floor((n * 256 + nL * LID_WARP_W26 + (H >> 1)) / H);
+    if (lid && lw && lidCov[x] > 0) {
+      const c = Math.min(1, F(lidCov[x] / two_r)), uc = wC > 0 ? clamp32(F(F(F(x + 0.5) - xmC) / wC), 0, 1) : 0;
       const o16 = Math.floor(F(F(F(F(F(lidDS(lw.law, uc) * lw.r) * lw.k) * c) * 16) + 0.5));   // (firmware: + 0.5f in float, then floor)
       lidOff16[x] = o16; lidOffMax = Math.max(lidOffMax, (Math.abs(o16) + 15) >> 4);
+      if (o16 !== 0) k = Math.max(1, Math.min(255, k));   // the ramp path, which takes the offset
     }
+    wetShare[x] = k;
   }
 }
 const shareAt = (x: number): number => (x < 0 || x >= PANEL_W ? 0 : wetShare[x]);
 /** A column's along-tube offset through the surface (1/16 px) for share k: only strictly inside 0..256. */
 const lidOffAt = (x: number, k: number): number => (k > 0 && k < 256 && x >= 0 && x < PANEL_W ? lidOff16[x] : 0);
+/** A rear tick's destination columns under the lid (sim drawTicks, firmware tickLidSpan): source columns [xs, xs + w)
+ *  through the mapping d -> d - round(off(d)) (off in 1/16 px), the first to the last destination landing in them; none
+ *  (a thin tick between two columns of a compressed image): the one landing nearest its middle. No offsets: as is. */
+function tickLidSpan(xs: number, w: number): [number, number] {
+  if (lidOffMax === 0) return [xs, w];
+  const src = (d: number): number => d - ((lidOffAt(d, shareAt(d)) + 8) >> 4);
+  let dA = 0, dB = -1, best = 0, bestD = Infinity;
+  const mid2 = 2 * xs + w - 1;   // twice the middle source column
+  for (let d = xs - lidOffMax - 1; d <= xs + w + lidOffMax; d++) {
+    const sd = src(d);
+    if (sd >= xs && sd < xs + w) { if (dB < dA) dA = d; dB = d; }
+    const m = Math.abs(2 * sd - mid2); if (m < bestD) { bestD = m; best = d; }
+  }
+  return dB >= dA ? [dA, dB - dA + 1] : [best, 1];
+}
 /** The last drawn tube's wet share table and lid offsets (the checks' view: check-meniscus.cjs). */
 export function wetShareTest(): Uint16Array { return wetShare; }
 export function lidOffTest(): Int16Array { return lidOff16; }
@@ -1152,10 +1177,12 @@ function drawTicks(y0: number, p: Params, ticksN: number, wetRows: Int16Array, d
     const xc = flip ? L - Math.round((i * L) / ticksN) : Math.round((i * L) / ticksN);
     const major = majorEvery > 0 && i % majorEvery === 0;
     const h = major ? hMaj : hMin; if (h <= 0) continue;
-    const w = major ? wMaj : wMin, c = major ? cMaj : cMin;
+    const wS = major ? wMaj : wMin, c = major ? cMaj : cMin;
     const share = edges ? shareAt(xc) : 256;
-    // under the lid the tick's image moves along the tube (lidOffAt, in whole px: the tick kernels take whole columns)
-    const x0 = xc - ((w - 1) >> 1) + (edges ? Math.floor((lidOffAt(xc, share) + 8) / 16) : 0);
+    // under the lid the tick is seen through the surface: destination column d shows source column d - off(d) (whole px:
+    // the tick kernels take whole columns), the glyphs' mapping (Astra review 7: not the source's offset added to the
+    // tick, nor a rigid move); the tick's source columns [xs, xs + wS) land on [x0, x0 + w)
+    const [x0, w] = edges ? tickLidSpan(xc - ((wS - 1) >> 1), wS) : [xc - ((wS - 1) >> 1), wS];
     let rows = share === 256 ? wetRows : dryRows;
     if (share > 0 && share < 256) { for (let ry = 0; ry < H; ry++) tickRows[ry] = blendRow(dryRows[ry], wetRows[ry], share); rows = tickRows; }
     const k = share / 256;   // air refracts nothing: the parallax grows with the wet share

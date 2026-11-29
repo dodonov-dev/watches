@@ -508,7 +508,8 @@ struct LidLawState { LidLaw law; float key[4]; float pb; float q[TUBE_HEIGHT_MAX
                      float glR[TUBE_HEIGHT_MAX * LID_GLR_N1];   // glR: the rows' light (lidRowsSamples), LID_GLR_N1 a row
                      // the rear marks' along-tube offset through the surface per panel column (1/16 px), its largest whole px,
                      // and the lid rows' run (buildWetShare; sim lidOff16 / lidOffMax / wetRunL)
-                     int16_t off[PANEL_W]; int16_t runL[PANEL_W + 1]; int offMax; };
+                     int16_t off[PANEL_W]; int16_t runL[PANEL_W + 1]; int offMax;
+                     float cov[PANEL_W]; };   // cov: the lid rows' fractional overlap per column (sim lidCov)
 struct BandVeil {
   float sR, sL, bR, bL, veilA, pullR, pullL;   // surface fronts, band widths, FOAM_VEIL x stroke opacity, pulls
   float pR, pL, hw, bkR, bkL, rmR, rmL, ivR, ivL;   // the band's profiles in the bubble's columns, its overlap into the body, blick / rim weights, 1 / (width + hw)
@@ -1423,21 +1424,30 @@ static void buildWetShare(const Edges &e, int H, uint16_t *share, int16_t *run, 
     for (int x = 0, n = 0; x < PANEL_W; x++) { n += run[x]; share[x] = (uint16_t)((n * 256 + (H >> 1)) / H); }
     return;
   }
-  int16_t *runL = ls->runL, *off = ls->off;
+  int16_t *runL = ls->runL, *off = ls->off; float *cov = ls->cov;
   memset(runL, 0, (PANEL_W + 1) * sizeof(int16_t)); memset(off, 0, PANEL_W * sizeof(int16_t)); ls->offMax = 0;
+  for (int x = 0; x < PANEL_W; x++) cov[x] = 0;
   for (int ry = 0; ry < H; ry++) {   // its rows, up to the back contact line (sim: the same float sum)
-    const int a = key[2 * ry], b = key[2 * ry + 1], b0 = a > b ? a : b, c = (int)fceil(clampf(e.hi[ry] + lid[ry], 0, PANEL_W));
+    const float hiW = e.hi[ry] + lid[ry];
+    const int a = key[2 * ry], b = key[2 * ry + 1], b0 = a > b ? a : b, c = (int)fceil(clampf(hiW, 0, PANEL_W));
     if (c > b0) { runL[b0]++; runL[c]--; }
+    if (hiW > e.hi[ry]) {   // the row's fractional overlap of each column it covers, [hi, hi + lid) (sim lidCov)
+      const float s0 = e.hi[ry];
+      const int xa = (int)ffloor(s0), xb = (int)fceil(hiW);
+      for (int x = xa < 0 ? 0 : xa, x1 = xb > PANEL_W ? PANEL_W : xb; x < x1; x++) cov[x] += fmn(hiW, (float)(x + 1)) - fmx(s0, (float)x);
+    }
   }
   const int ryc = (H - 1) >> 1; const float xmC = e.hi[ryc], wC = lid[ryc], twoR = 2 * r;
   for (int x = 0, n = 0, nL = 0; x < PANEL_W; x++) {
     n += run[x]; nL += runL[x];
-    share[x] = (uint16_t)((n * 256 + nL * LID_WARP_W26 + (H >> 1)) / H);
-    if (nL > 0) {
-      const float c = fmn(1, nL / twoR), uc = wC > 0 ? clampf(((x + 0.5f) - xmC) / wC, 0, 1) : 0.0f;
+    int kS = (n * 256 + nL * LID_WARP_W26 + (H >> 1)) / H;
+    if (cov[x] > 0) {
+      const float c = fmn(1, cov[x] / twoR), uc = wC > 0 ? clampf(((x + 0.5f) - xmC) / wC, 0, 1) : 0.0f;
       const int o16 = (int)ffloor((((lidAt(ls->law.dS, uc) * r) * k) * c) * 16 + 0.5f);
       off[x] = (int16_t)o16; const int m = ((o16 < 0 ? -o16 : o16) + 15) >> 4; if (m > ls->offMax) ls->offMax = m;
+      if (o16 != 0) kS = kS < 1 ? 1 : kS > 255 ? 255 : kS;   // the ramp path, which takes the offset (sim)
     }
+    share[x] = (uint16_t)kS;
   }
 }
 // Source row for wet share k (1/256): the behind-air row moved toward the behind-liquid one.
@@ -3671,9 +3681,18 @@ bool Tube::planTicks(int y0, const Params &p, int ticksN, const int16_t *wetRows
     bool major = majorEvery > 0 && i % majorEvery == 0;
     int h = major ? hMaj : hMin; if (h <= 0) continue;
     int w = major ? wMaj : wMin, x0 = xc - ((w - 1) >> 1); uint16_t c = major ? cMaj : cMin;
-    const Warp tw(edges ? wetShare : nullptr, edges && lidOn ? lidLaw->off : nullptr);
+    const Warp tw(edges ? wetShare : nullptr, edges && lidOn ? lidLaw->off : nullptr, edges && lidOn ? lidLaw->offMax : 0);
     const int share = tw(xc);
-    x0 += (tw.offAt(xc, share) + 8) >> 4;   // under the lid the tick's image moves along the tube, whole px (sim drawTicks)
+    // under the lid: destination column d shows source d - off(d), the glyphs' mapping (sim tickLidSpan, Astra review 7)
+    if (tw.offMax > 0) {
+      const int xs = x0, mid2 = 2 * xs + w - 1; int dA = 0, dB = -1, best = 0, bestD = 1 << 30;
+      for (int d = xs - tw.offMax - 1; d <= xs + w + tw.offMax; d++) {
+        const int sd = d - ((tw.offAt(d, tw(d)) + 8) >> 4);
+        if (sd >= xs && sd < xs + w) { if (dB < dA) dA = d; dB = d; }
+        const int m = 2 * sd - mid2 < 0 ? mid2 - 2 * sd : 2 * sd - mid2; if (m < bestD) { bestD = m; best = d; }
+      }
+      if (dB >= dA) { x0 = dA; w = dB - dA + 1; } else { x0 = best; w = 1; }
+    }
     int topA, topB, botA, botB;
 #ifdef TICK_PROF
     const uint32_t r1 = esp_cpu_get_cycle_count();
