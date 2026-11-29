@@ -1,5 +1,5 @@
 // The desk-view lid's law (src/lidLaw.ts) on a job file (argv[2]), the sim side of firmware/tools/check_lid_law.py.
-// Input lines: "W tau delta thetaDeg transparency" (a law), "P q u" (a point of the last law), "R radius" (lidRimW of the
+// Input lines: "W tau delta thetaDeg transparency ror" (a law; ror = Ro / r, the back glass of dS), "P q u" (a point of the last law), "R radius" (lidRimW of the
 // last law), "K angle key" (lidKey); numbers as float32 bits in hex (the check's generator).
 // Output: per law "L tanT tanD sd cd cth k8 inv1t lam[LID_N + 1] keep[LID_N + 1] hm gl[LID_N + 1]", per point
 // "O lidOpacity lidWet lidGloss", per radius "M lidRimW", per key "Y lidKey": float32 bits in hex. The lid's rows: "G r Ro H"
@@ -18,12 +18,12 @@ const law = newLidLaw(); let have = false, pose = [0, 0];
 for (const line of fs.readFileSync(process.argv[2], 'utf8').split('\n')) {
   const w = line.trim().split(/\s+/);
   if (w[0] === 'W') {
-    const [tau, delta, thetaDeg, transparency] = w.slice(1).map(fromHex);
-    lidLawBuild(law, tau, delta, thetaDeg, transparency); pose = [tau, delta];
+    const [tau, delta, thetaDeg, transparency, ror] = w.slice(1).map(fromHex);
+    lidLawBuild(law, tau, delta, thetaDeg, transparency, ror); pose = [tau, delta];
     const th = F(Math.max(20, Math.min(89, thetaDeg)) * F(Math.PI / 180));
     const trig = [F(Math.tan(tau)), F(Math.tan(delta)), F(Math.sin(delta)), F(Math.cos(delta)), F(Math.cos(th))];
     if (law.lam.length !== LID_N + 1 || law.gl.length !== LID_N + 1) throw new Error('LID_N');
-    out.push(['L', ...trig.map(hex), hex(law.k8), hex(law.inv1t), ...Array.from(law.lam, hex), ...Array.from(law.keep, hex), hex(law.hm), ...Array.from(law.gl, hex), ...Array.from(law.zc, hex), hex(law.cth)].join(' '));
+    out.push(['L', ...trig.map(hex), hex(law.k8), hex(law.inv1t), ...Array.from(law.lam, hex), ...Array.from(law.keep, hex), hex(law.hm), ...Array.from(law.gl, hex), ...Array.from(law.zc, hex), hex(law.cth), ...Array.from(law.dS, hex)].join(' '));
     have = true;
   } else if (w[0] === 'G' && have) {
     const [r, Ro] = w.slice(1, 3).map(fromHex), H = +w[3], o = newLidRows(H);

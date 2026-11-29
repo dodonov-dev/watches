@@ -33,7 +33,12 @@
 // lam[i]: the liquid path / 2R under lid position u = i / LID_N on the centre row; keep[i]: 1 - the share the surface
 // mirrors of the dry tube back; k8: -8 ln t; inv1t: 1 / (1 - t), 0 for t ~ 1; hm: the meniscus rise at the wall / R;
 // gl[i]: the light's weight (lidGloss) (sim LidLaw). gl last: the others' offsets unchanged.
-struct LidLaw { float lam[LID_N + 1], keep[LID_N + 1]; float k8, inv1t; float hm; float gl[LID_N + 1]; float zc[LID_N + 1]; float cth; };
+struct LidLaw { float lam[LID_N + 1], keep[LID_N + 1]; float k8, inv1t; float hm; float gl[LID_N + 1]; float zc[LID_N + 1]; float cth; float dS[LID_N + 1]; };
+// dS[i]: a rear mark seen through the surface, R units: its image's displacement along the tube toward the back contact
+// line under u = i / LID_N (the dry ray's landing on the outer rear wall less the refracted one's, the back glass a flat
+// slab; sim LidLaw.dS). LID_WARP_W26: a lid row's weight in a column's wet share, 1/256 of a row (sim).
+#define LID_WARP_W26 26
+#define LID_NGL 1.5f   // the back glass (dS)
 // (zc[i]: the centre plane's dish point z at u = i / LID_N, bore radius 1, +1 front .. -1 back; cth = cos theta: the rows'
 // light, lidRowLight)
 // The lid's body: surfaceFill multiplies the liquid's optical depth under the lid by 1 + LID_DENS x stroke opacity x
@@ -56,7 +61,7 @@ static inline float lidRimW(const LidLaw &o, float R) { return fizzMx(LID_RIM_MI
 // (float)1e-3 is the first float above 1e-3, so x < -1e-3 (double) is x <= -1e-3f; (float)1e-6 is the last float below
 // 1e-6, so max(1e-6, x) and fizzMx(1e-6f, x) differ only below 1e-6f, where both roots round to the same float (1e-3f;
 // A^2 - z^2 >= A^2 - 1 > 0.13 here anyway).
-static inline void lidLawSamples(LidLaw &o, float tanT, float tanD, float sd, float cd, float cth) {
+static inline void lidLawSamples(LidLaw &o, float tanT, float tanD, float sd, float cd, float cth, float ror) {
   const float T = tanT + tanD, A = 1 / cth;
   const float A2 = A * A, hm = A - LID_SQRT(A2 - 1);
   o.hm = hm; o.cth = cth;
@@ -97,6 +102,17 @@ static inline void lidLawSamples(LidLaw &o, float tanT, float tanD, float sd, fl
     float dry = 0;
     if (mz <= -1e-3f) { const float xm = x + lz * (mx / -mz); dry = fizzMx(0, fizzMn(1, (xm - xRing) * (float)(1 / 0.15))); }
     o.keep[i] = 1 - fr * dry;
+    // the warp through the surface (sim lidLawBuild): the refracted and the dry ray from the surface point to the inner
+    // rear wall, then through the back glass (a flat slab, ror - 1 thick) to the outer one
+    float dS = 0;
+    if (tz <= -1e-3f) {
+      const float x1 = x + tx * (lz / -tz), x1d = x + dx * (lz / -dz);
+      const float gx = (LID_NW * tx) / LID_NGL, gxd = dx / LID_NGL, Dg = ror - 1;
+      const float x2 = x1 + (gx / LID_SQRT(fizzMx(1e-6f, 1 - gx * gx))) * Dg;
+      const float x2d = x1d + (gxd / LID_SQRT(fizzMx(1e-6f, 1 - gxd * gxd))) * Dg;
+      dS = fizzMx(-1, fizzMn(1, x2d - x2));
+    }
+    o.dS[i] = dS;
   }
   // never less liquid nearer the front line (a ray that enters at the front wall itself, toward it, has no path of its own)
   // The back contact line itself has no liquid under it, whichever way the refracted ray runs: with the ray near the
@@ -109,11 +125,12 @@ static inline void lidLawSamples(LidLaw &o, float tanT, float tanD, float sd, fl
 // transparency: liquidTransparency. Float transcendentals (the sim takes double ones and rounds: an ulp apart at most).
 // t < 0.999 (double) is t < 0.999f: (float)0.999 is the first float above 0.999. The floor 0.01 (double in the sim):
 // (float)0.01 is below it, but -8 ln and 1 / (1 - t) round to the same floats from either (36.841362, 1.0101010).
-static void __attribute__((noinline, optimize("fp-contract=off"))) lidLawBuild(LidLaw &o, float tau, float delta, float thetaDeg, float transparency) {
+static void __attribute__((noinline, optimize("fp-contract=off"))) lidLawBuild(LidLaw &o, float tau, float delta, float thetaDeg, float transparency,
+                                                                               float ror = 1) {
   const float t = fizzMx(0.01f, fizzMn(1, transparency));
   o.k8 = -8 * logf(t); o.inv1t = t < 0.999f ? 1 / (1 - t) : 0;
   const float th = fizzMx(20, fizzMn(89, thetaDeg)) * (float)(M_PI / 180);   // concave dishes; 90 = flat
-  lidLawSamples(o, tanf(tau), tanf(delta), sinf(delta), cosf(delta), cosf(th));
+  lidLawSamples(o, tanf(tau), tanf(delta), sinf(delta), cosf(delta), cosf(th), ror);
 }
 // floor without the libm call (render.cpp ffloor): |x| >= 2^23 is already integral (or inf / NaN)
 static inline float lidFloor(float x) {
@@ -213,13 +230,25 @@ static inline void lidRowAt(float b, float r, float Ro, float tanT, float tanD, 
   if (FB) { FB[0] = Fy; FB[1] = Fz; FB[2] = YB / r; FB[3] = ZB / r; }
 }
 // The meniscus' light all round (sim LID_GLR_N, lidRowLight): per lid row LID_GLR_N + 1 samples over the law's u; at u_j
-// the surface point lies on the row's chord in the dry bore, F + s (B - F), s = (1 - z_c(u_j)) / 2; its weight
+// the surface point lies on the row's chord in the dry bore, F + t (B - F), t where the row's sight line meets the dish;
+// its weight
 // ramp(rho cos theta; sin 8 .. sin 30 deg) x clamp((|y| - z) / rho, 0, 1), rho = sqrt(y^2 + z^2) (rho < 1e-4: 0). On
 // the centre row (y = 0) the law's gl.
-static inline void lidRowLight(const LidLaw &law, const float *FB, float *out) {
+static inline void lidRowLight(const LidLaw &law, const float *FB, float w, float *out) {
   const float Fy = FB[0], Fz = FB[1], dy = FB[2] - Fy, dz = FB[3] - Fz;
+  // the row's sight line meets the dish (Astra review 6): |P(t)|^2 + (A - h_m - w (u - t))^2 = A^2, its larger root,
+  // clamped to [0, 1] and monotone in u (sim lidRowLight)
+  const float A = 1 / law.cth, A2 = A * A, Ah = A - law.hm;
+  const float a2 = (dy * dy + dz * dz) + w * w, FD = Fy * dy + Fz * dz, F2 = Fy * Fy + Fz * Fz;
+  float tPrev = 0;
   for (int j = 0; j <= LID_GLR_N; j++) {
-    const float s = (1 - lidAt(law.zc, (float)j / LID_GLR_N)) * 0.5f, y = Fy + s * dy, z = Fz + s * dz;
+    const float C0 = Ah - w * ((float)j / LID_GLR_N);
+    const float a1 = 2 * (FD + C0 * w), a0 = (F2 + C0 * C0) - A2, disc = a1 * a1 - (4 * a2) * a0;
+    float t = tPrev;
+    if (disc >= 0 && a2 > 0) { const float tt = (-a1 + LID_SQRT(disc)) / (2 * a2); t = fizzMx(0, fizzMn(1, tt)); }
+    if (t < tPrev) t = tPrev;
+    tPrev = t;
+    const float y = Fy + t * dy, z = Fz + t * dz;
     const float rho = LID_SQRT(y * y + z * z);
     if (!(rho >= 1e-4f)) { out[j] = 0; continue; }
     const float w1 = fizzMx(0, fizzMn(1, (rho * law.cth - LID_GL_S0) * LID_GL_INV));
@@ -244,7 +273,7 @@ static inline void lidRowsSamples(float *sF, float *sB, float *q, float *glR, in
   for (int ry = 0; ry < H; ry++) {
     const float b = fabsf(ry - yc); float FB[4];
     lidRowAt(b, r, R, tanT, tanD, p, C, G, pG, bL, sF[ry], sB[ry], q[ry], FB);
-    if (b <= r) lidRowLight(law, FB, glR + ry * LID_GLR_N1);
+    if (b <= r) lidRowLight(law, FB, (sB[ry] - sF[ry]) / r, glR + ry * LID_GLR_N1);
     else for (int j = 0; j < LID_GLR_N1; j++) glR[ry * LID_GLR_N1 + j] = 0;   // no lid there
   }
   float t0, t1;
@@ -260,7 +289,7 @@ static inline void lidRowSample(float b, float tanT, float tanD, float p, float 
 static inline void lidRowLightSample(const LidLaw &law, float b, float tanT, float tanD, float p, float C, float r, float Ro, float *out) {
   const float R = Ro > r ? Ro : r, G = LID_SQRT(LID_NG * LID_NG - p * p), pG = p / G, bL = lidReachL(r, R, p, C);
   float sF, sB, q, FB[4]; lidRowAt(b, r, R, tanT, tanD, p, C, G, pG, bL, sF, sB, q, FB);
-  lidRowLight(law, FB, out);
+  lidRowLight(law, FB, (sB - sF) / r, out);
 }
 // tau / delta: the law's pose key (rad). Float transcendentals (the sim's double ones rounded: an ulp apart at most;
 // check_lid_law.py feeds the sim's to lidRowsSamples). When the law's key or the geometry changes (flash, noinline).

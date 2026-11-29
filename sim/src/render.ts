@@ -8,7 +8,7 @@ import {
 } from '@spec/layout';
 import type { Params } from './params';
 import { FIZZ_LIGHTS, FIZZ_RING_KEEP, fizzLightFrame, fizzLit, fizzTone, newFizzLit } from './fizzLight';
-import { type LidLaw, type LidRows, LID_BAND_FULL, LID_DENS, fizzSinCos32, lidFoamPf, lidGlossRow, lidKey, lidLawBuild, lidOpacity, lidRimW, lidRowsBuild, lidWet, newLidLaw, newLidRows } from './lidLaw';
+import { type LidLaw, type LidRows, LID_BAND_FULL, LID_DENS, LID_WARP_W26, fizzSinCos32, lidDS, lidFoamPf, lidGlossRow, lidKey, lidLawBuild, lidOpacity, lidRimW, lidRowsBuild, lidWet, newLidLaw, newLidRows } from './lidLaw';
 import { BACK_TILT_MAX_DEG, boreR, columnLen, contactLeads, filmEta, filmFullPxS, mirrored, FILM_ETA_MAX, TRACE_FULL, type TubeState, type Pose } from './physics';
 
 export const fb = new Uint16Array(PANEL_W * PANEL_H);
@@ -879,27 +879,49 @@ export interface BandInfo {
 /** Liquid body bounds per tube row (panel frame) plus, when drawn, the surface band past them. */
 export interface Edges { lo: Float32Array; hi: Float32Array; band?: BandInfo; }
 /** Wet share of each panel column in 1/256: how many of the tube rows are liquid there (lo <= x < hi, the
- *  compositor's own test; the desk view's lid rows too, [hi, hi + lid height): a rear mark under the lid is seen through
- *  the surface, the liquid's refraction and parallax: model.md "Seen through the surface") — 256 where every row is, 0
- *  where none is, the meniscus in between. A rear mark
+ *  compositor's own test; the desk view's lid rows [hi, hi + lid height) count LID_WARP_W26 / 256 of a row each: a rear
+ *  mark under the lid is seen through the surface, about the dry across warp: model.md "Revised after Astra") — 256
+ *  where every row is, 0 where none is, the meniscus in between. A rear mark
  *  takes that share of the liquid's refraction (its source rows moved from the behind-air warp toward the
  *  behind-liquid one, its parallax scaled), so the warp grows as the surface passes over it instead of
  *  switching at one row's edge. Integer math, mirrored by the firmware (one table per Tube there: its two tubes
  *  render at the same time, one per core). */
-const wetShare = new Uint16Array(PANEL_W), wetRun = new Int16Array(PANEL_W + 1);
-function buildWetShare(e: Edges, H: number): void {
-  wetRun.fill(0);
-  const lid = e.band && e.band.lid ? e.band.w[0] : null;   // the desk view's lid on the time edge (never mirrored): its rows count as wet
+const wetShare = new Uint16Array(PANEL_W), wetRun = new Int16Array(PANEL_W + 1), wetRunL = new Int16Array(PANEL_W + 1);
+/** Under the lid a rear mark column also takes an along-tube offset (1/16 px; 0 elsewhere): the image through the surface
+ *  displaced toward the back contact line, dS(u_c) r k c(x) (the law's dS at the column's place u_c on the centre row's
+ *  lid, the rows' px scale r k, the column's lid coverage c = min(1, lid rows / 2r)), quantised once. Applied where the
+ *  column's share is strictly between 0 and 256 (every lid column of > H / 52 rows: the meniscus / ramp path); lidOffMax:
+ *  the largest |offset| in whole px (the glyphs' column ranges widen by it). Firmware LidLawState off / offMax. */
+const lidOff16 = new Int16Array(PANEL_W); let lidOffMax = 0;
+interface LidWarpIn { law: LidLaw; r: number; k: number }
+function buildWetShare(e: Edges, H: number, lw: LidWarpIn | null = null): void {
+  wetRun.fill(0); wetRunL.fill(0); lidOff16.fill(0); lidOffMax = 0;
+  const lid = e.band && e.band.lid ? e.band.w[0] : null;   // the desk view's lid on the time edge (never mirrored)
   for (let ry = 0; ry < H; ry++) {
-    const hiW = lid ? F(e.hi[ry] + lid[ry]) : e.hi[ry];   // over the lid up to the back contact line (firmware: the same float sum)
-    const a = Math.max(0, Math.min(PANEL_W, Math.ceil(e.lo[ry]))), b = Math.max(0, Math.min(PANEL_W, Math.ceil(hiW)));
+    const a = Math.max(0, Math.min(PANEL_W, Math.ceil(e.lo[ry]))), b = Math.max(0, Math.min(PANEL_W, Math.ceil(e.hi[ry])));
     if (b > a) { wetRun[a]++; wetRun[b]--; }
+    if (lid) {   // its rows, up to the back contact line (firmware: the same float sum)
+      const b0 = Math.max(a, b), c = Math.max(0, Math.min(PANEL_W, Math.ceil(F(e.hi[ry] + lid[ry]))));
+      if (c > b0) { wetRunL[b0]++; wetRunL[c]--; }
+    }
   }
-  for (let x = 0, n = 0; x < PANEL_W; x++) { n += wetRun[x]; wetShare[x] = Math.floor((n * 256 + (H >> 1)) / H); }
+  const ryc = (H - 1) >> 1, xmC = lid ? e.hi[ryc] : 0, wC = lid ? lid[ryc] : 0, two_r = lw ? F(2 * lw.r) : 1;
+  for (let x = 0, n = 0, nL = 0; x < PANEL_W; x++) {
+    n += wetRun[x]; nL += wetRunL[x];
+    wetShare[x] = Math.floor((n * 256 + nL * LID_WARP_W26 + (H >> 1)) / H);
+    if (lw && nL > 0) {
+      const c = Math.min(1, F(nL / two_r)), uc = wC > 0 ? clamp32(F(F(F(x + 0.5) - xmC) / wC), 0, 1) : 0;
+      const o16 = Math.floor(F(F(F(F(F(lidDS(lw.law, uc) * lw.r) * lw.k) * c) * 16) + 0.5));   // (firmware: + 0.5f in float, then floor)
+      lidOff16[x] = o16; lidOffMax = Math.max(lidOffMax, (Math.abs(o16) + 15) >> 4);
+    }
+  }
 }
 const shareAt = (x: number): number => (x < 0 || x >= PANEL_W ? 0 : wetShare[x]);
-/** The last drawn tube's wet share table (the checks' view: check-meniscus.cjs). */
+/** A column's along-tube offset through the surface (1/16 px) for share k: only strictly inside 0..256. */
+const lidOffAt = (x: number, k: number): number => (k > 0 && k < 256 && x >= 0 && x < PANEL_W ? lidOff16[x] : 0);
+/** The last drawn tube's wet share table and lid offsets (the checks' view: check-meniscus.cjs). */
 export function wetShareTest(): Uint16Array { return wetShare; }
+export function lidOffTest(): Int16Array { return lidOff16; }
 /** Source row for wet share k (1/256): the behind-air row `dry` moved toward the behind-liquid row `wet`. */
 const blendRow = (dry: number, wet: number, k: number): number => dry + (((wet - dry) * k + 128) >> 8);
 /** Rows of a tick ending at `edge` (TickFollow) in a column of wet share `share` (1/256): [0, b] from the near
@@ -922,8 +944,8 @@ type WarpFn = (x: number) => number;
 /** The rear parallax of a column of wet share k (1/256): the dry shift `d16` moved toward the wet one `w16` (both in
  *  1/16 px) by k, as whole px `i` and the far tap's weight `w1` (1/256; destination c samples source c - i - w1/256).
  *  Integer math (1/4096 px), mirrored by the firmware: both renderers take the same taps. */
-export function shiftTap(d16: number, w16: number, k: number): [number, number] {
-  const v = d16 * 256 + (w16 - d16) * k;
+export function shiftTap(d16: number, w16: number, k: number, o16 = 0): [number, number] {
+  const v = d16 * 256 + (w16 - d16) * k + o16 * 256;   // o16: the column's lid offset (lidOffAt), 1/16 px
   let i = Math.floor(v / 4096), w1 = ((v - i * 4096) + 8) >> 4;
   if (w1 === 256) { i++; w1 = 0; }
   return [i, w1];
@@ -975,7 +997,7 @@ function drawGlyph(s: GlyphSampler, x: number, yTop: number, lb: Labels, warp: W
     /** Destination column xd of wet share k over rows [ry0, ry1], their source rows `rows(ry)` before the shift:
      *  taps at columns cx / cx-1, rows cy / cy-1 of the plane the compositor picks per pixel. */
     const column = (xd: number, k: number, ry0: number, ry1: number, rows: (ry: number) => number): void => {
-      const [ix, wx1] = shiftTap(lb.sx16d, lb.sx16w, k), [iy, wy1] = shiftTap(lb.sy16d, lb.sy16w, k), cx = xd - xg - ix;
+      const [ix, wx1] = shiftTap(lb.sx16d, lb.sx16w, k, warp === shareAt ? lidOffAt(xd, k) : 0), [iy, wy1] = shiftTap(lb.sy16d, lb.sy16w, k), cx = xd - xg - ix;
       if (cx < 0 || cx > s.w) return;
       const wx0 = 256 - wx1, wy0 = 256 - wy1, w00 = wx0 * wy0, w10 = wx1 * wy0, w01 = wx0 * wy1, w11 = wx1 * wy1;
       for (let ry = ry0; ry <= ry1; ry++) {
@@ -991,8 +1013,8 @@ function drawGlyph(s: GlyphSampler, x: number, yTop: number, lb: Labels, warp: W
       }
     };
     // every destination column either copy can reach (one more for a fractional overhang)
-    const ixD = shiftTap(lb.sx16d, lb.sx16w, 0)[0], ixW = shiftTap(lb.sx16d, lb.sx16w, 256)[0];
-    for (let xd = xg + Math.min(ixD, ixW), x1 = xg + s.w + Math.max(ixD, ixW); xd <= x1; xd++) {
+    const ixD = shiftTap(lb.sx16d, lb.sx16w, 0)[0], ixW = shiftTap(lb.sx16d, lb.sx16w, 256)[0], om = warp === shareAt ? lidOffMax : 0;
+    for (let xd = xg + Math.min(ixD, ixW) - om, x1 = xg + s.w + Math.max(ixD, ixW) + om; xd <= x1; xd++) {
       const k = warp(xd);
       if (k === 0) column(xd, 0, lb.dryRy0, lb.dryRy1, (ry) => lb.drySourceRows[ry]);   // behind air: the dry copy
       else if (k === 256) column(xd, 256, lb.ry0, lb.ry1, (ry) => lb.sourceRows[ry]);   // behind liquid: the wet copy
@@ -1130,8 +1152,10 @@ function drawTicks(y0: number, p: Params, ticksN: number, wetRows: Int16Array, d
     const xc = flip ? L - Math.round((i * L) / ticksN) : Math.round((i * L) / ticksN);
     const major = majorEvery > 0 && i % majorEvery === 0;
     const h = major ? hMaj : hMin; if (h <= 0) continue;
-    const w = major ? wMaj : wMin, x0 = xc - ((w - 1) >> 1), c = major ? cMaj : cMin;
+    const w = major ? wMaj : wMin, c = major ? cMaj : cMin;
     const share = edges ? shareAt(xc) : 256;
+    // under the lid the tick's image moves along the tube (lidOffAt, in whole px: the tick kernels take whole columns)
+    const x0 = xc - ((w - 1) >> 1) + (edges ? Math.floor((lidOffAt(xc, share) + 8) / 16) : 0);
     let rows = share === 256 ? wetRows : dryRows;
     if (share > 0 && share < 256) { for (let ry = 0; ry < H; ry++) tickRows[ry] = blendRow(dryRows[ry], wetRows[ry], share); rows = tickRows; }
     const k = share / 256;   // air refracts nothing: the parallax grows with the wet share
@@ -2284,8 +2308,15 @@ const LID_BACK_W = 0.5;   // px: the back contour, thinner than the front rim's 
 const LID_DELTA_MAX = 75;   // degrees
 export function lidAngles(p: Params, tau: number): [number, number] {
   const F = Math.fround, rad = F(F(Math.PI) / 180), hi = F(BACK_TILT_MAX_DEG * rad);
-  const e = F(Math.min(80, p.viewElevation) * rad), t = F(Math.min(hi, Math.max(-hi, tau)));   // poseBackTilt's range
-  return [t, Math.min(F(e - t), F(LID_DELTA_MAX * rad))];
+  const t = F(Math.min(hi, Math.max(-hi, tau)));   // poseBackTilt's range
+  return [t, lidDeltaOf(p, t)];
+}
+/** δ for a tilt t: the eye's elevation e (not keyed: a positive e stays positive) less t, at most LID_DELTA_MAX (firmware
+ *  lidDeltaOf): the law and the rows take it for the keyed t (Astra review 6: keyed independently, τ and δ could cancel
+ *  to a zero slope at a small positive e). */
+export function lidDeltaOf(p: Params, t: number): number {
+  const F = Math.fround, rad = F(F(Math.PI) / 180), e = F(Math.min(80, p.viewElevation) * rad);
+  return Math.min(F(e - t), F(LID_DELTA_MAX * rad));
 }
 // The viewing angle is unknown: the lid assumes the eye at viewElevation e and scales with the stand's tilt τ (internal
 // constants, firmware LID_*): far back the eye sits below the screen normal and looks along the tube's end, the
@@ -2295,14 +2326,24 @@ export function lidAngles(p: Params, tau: number): [number, number] {
 // 1 + 0.2 smoothstep(0°, 30°, −τ) (≈ 1.2× at −30°). Float32, + − × only. The lid's slope T (0 = off), as the firmware's lidSlope.
 const LID_BACK_FADE0 = -5, LID_BACK_FADE_W = 30, LID_FWD_GAIN = 0.2, LID_FWD_FULL = 30;   // degrees, gain
 const smooth32 = (x: number): number => { const F = Math.fround, t = x < 0 ? 0 : x > 1 ? 1 : x; return F(F(t * t) * F(3 - F(2 * t))); };
-export function lidSlope(p: Params, tau: number): number {
-  if (!p.vertical || !(p.viewElevation > 0)) return 0;
+function lidFadeTerms(p: Params, tau: number): [number, number, number, number] {
   const F = Math.fround, rad = F(F(Math.PI) / 180), [t, d] = lidAngles(p, tau), e = F(Math.min(80, p.viewElevation) * rad);
-  const geo = F(F(Math.tan(t)) + F(Math.tan(d)));
   const loMax = BACK_TILT_MAX_DEG - LID_BACK_FADE_W, lo = F(F(Math.min(80, p.viewElevation)) + LID_BACK_FADE0) <= loMax ? F(e + F(LID_BACK_FADE0 * rad)) : F(loMax * rad);
   const back = F(1 - smooth32(F(F(t - lo) * F(1 / F(LID_BACK_FADE_W * rad)))));
   const fwd = F(1 + F(LID_FWD_GAIN * smooth32(F(F(-t) * F(1 / F(LID_FWD_FULL * rad))))));
+  return [t, d, back, fwd];
+}
+export function lidSlope(p: Params, tau: number): number {
+  if (!p.vertical || !(p.viewElevation > 0)) return 0;
+  const F = Math.fround, [t, d, back, fwd] = lidFadeTerms(p, tau);
+  const geo = F(F(Math.tan(t)) + F(Math.tan(d)));
   return Math.max(F(1e-6), F(F(geo * back) * fwd));   // on stays on (a faded lid is a flat line, not the side view's band: no jump)
+}
+/** The presentation's fade and gain, back x fwd in [0, 1.2] (firmware lidFade): the drawn lid is the keyed pose's rows
+ *  times this (lidK), never divided by a keyed slope (Astra review 6). */
+export function lidFade(p: Params, tau: number): number {
+  const [, , back, fwd] = lidFadeTerms(p, tau);
+  return Math.fround(back * fwd);
 }
 
 /** Stable per-column streak factor 0.82..1 for the dried traces — a subtle texture, not stripes.
@@ -2420,14 +2461,15 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
   const lidRw = lidRowsT[idx];
   let lidK = 0;
   if (lidT > 0) {
-    const key = lidLawKey[idx], kT = lidKey(lidTau, key[0]), kD = lidKey(lidDelta, key[1]);
-    const lawStale = !(key[0] === kT && key[1] === kD && key[2] === p.contactAngle && key[3] === p.liquidTransparency);
-    if (lawStale) lidLawBuild(lidLaws[idx], kT, kD, p.contactAngle, p.liquidTransparency);
-    // the rows and their light (glR: from the law's zc / cth too) when either changed
-    if (lawStale || !(key[0] === kT && key[1] === kD && key[4] === lidR && key[5] === lidYc && key[6] === H))
+    const key = lidLawKey[idx], kT = lidKey(lidTau, key[0]), kD = lidDeltaOf(p, kT);   // δ from the unkeyed e (review 6)
+    // the law (its dS takes the back glass's thickness, Ro / r) and the rows with their light (glR: from the law's zc /
+    // cth too), both when anything of the key changed
+    if (!(key[0] === kT && key[1] === kD && key[2] === p.contactAngle && key[3] === p.liquidTransparency && key[4] === lidR && key[5] === lidYc && key[6] === H)) {
+      lidLawBuild(lidLaws[idx], kT, kD, p.contactAngle, p.liquidTransparency, lidYc > lidR ? F(lidYc / lidR) : 1);
       lidRowsBuild(lidRw, lidLaws[idx], H, kT, kD, lidR, lidYc);
+    }
     key[0] = kT; key[1] = kD; key[2] = p.contactAngle; key[3] = p.liquidTransparency; key[4] = lidR; key[5] = lidYc; key[6] = H;
-    lidK = lidRw.tg > F(1e-6) ? F(lidT / lidRw.tg) : 0;
+    lidK = lidFade(p, state.backTilt);   // the presentation's bounded fade / gain: the rows are the keyed pose's px
   }
   for (let ry = 0; ry < H; ry++) {
     let ex: number, exS: number;   // exS: the home profile the stepper's surfL takes (the lid's: float32, as the front line's bound)
@@ -2967,7 +3009,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
       bounds.lo[ry] = L - hi; bounds.hi[ry] = L - lo;
     } else { bounds.lo[ry] = lo; bounds.hi[ry] = hi; }
   }
-  if (!p.ticksOnTop || !p.digitsOnTop) buildWetShare(bounds, H);
+  if (!p.ticksOnTop || !p.digitsOnTop) buildWetShare(bounds, H, lidT > 0 ? { law: lidLaws[idx], r: lidR, k: lidK } : null);
 
   // Scale marks, all before bubbles.
   const labels = layoutLabels(y0, p, ticksN, state.acrossTilt, state, state.fillTarget);

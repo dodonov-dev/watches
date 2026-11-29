@@ -23,6 +23,7 @@ export function lidKey(angle: number, key: number): number {
  *  surfaceBand of 0.1), fading with it to nothing below (surfaceBand 0 is no lid at all: no jump on the way there). */
 export const LID_BAND_FULL = 0.16;
 const NW = F(4 / 3), RW = F(0.75);           // water against air
+const NG32 = F(1.5);                         // the back glass (dS)
 const ATT_N = 64;                            // exp(-i / 8) by the float32 recurrence of fizzLight.ts / fizz_light.h
 const ATT: Float32Array = (() => { const t = new Float32Array(ATT_N + 2), c = F(0.8824969); t[0] = 1; for (let i = 1; i <= ATT_N + 1; i++) t[i] = F(t[i - 1] * c); return t; })();
 /** exp(-v / 8) for v >= 0 (0 past the table). */
@@ -35,8 +36,15 @@ function att8(v: number): number {
 /** lam[i]: the liquid path / 2R under lid position u = i / LID_N on the centre row; keep[i]: 1 - the share the surface
  *  mirrors of the dry tube back above the liquid (the same colour as what the liquid lets through, so it only thins the
  *  liquid's opacity); k8: 8 x the optical depth of a bore diameter, -8 ln t; inv1t: 1 / (1 - t), 0 for t ~ 1. */
-export interface LidLaw { lam: Float32Array; keep: Float32Array; k8: number; inv1t: number; hm: number; gl: Float32Array; zc: Float32Array; cth: number }   // hm: the meniscus rise at the wall / R; gl: lidGloss; zc / cth: lidRowLight
-export const newLidLaw = (): LidLaw => ({ lam: new Float32Array(LID_N + 1), keep: new Float32Array(LID_N + 1), k8: 0, inv1t: 0, hm: 0, gl: new Float32Array(LID_N + 1), zc: new Float32Array(LID_N + 1), cth: 0 });
+export interface LidLaw { lam: Float32Array; keep: Float32Array; k8: number; inv1t: number; hm: number; gl: Float32Array; zc: Float32Array; cth: number; dS: Float32Array }   // hm: the meniscus rise at the wall / R; gl: lidGloss; zc / cth: lidRowLight; dS: the warp through the surface
+export const newLidLaw = (): LidLaw => ({ lam: new Float32Array(LID_N + 1), keep: new Float32Array(LID_N + 1), k8: 0, inv1t: 0, hm: 0, gl: new Float32Array(LID_N + 1), zc: new Float32Array(LID_N + 1), cth: 0, dS: new Float32Array(LID_N + 1) });
+/** A rear mark seen through the surface (model.md "Revised after Astra"; astra-review6.md part 2): dS[i], R units, the
+ *  image's displacement along the tube toward the back contact line under lid position u = i / LID_N on the centre plane:
+ *  the dry ray's landing on the outer rear wall less the refracted one's (both from the surface point, the back glass a
+ *  flat slab of (Ro − r) / r, the tangential optical momentum kept into it), |dS| ≤ 1, 0 where the refracted ray runs to
+ *  the front wall. LID_WARP_W: a lid row's weight in a column's wet share (1/256 of a row), the across warp the surface
+ *  gives (Astra: ~0.1 of the behind-liquid one). Firmware LID_WARP_W26. */
+export const LID_WARP_W26 = 26;
 /** The lid's body: surfaceFill multiplies the liquid's optical depth under the lid by 1 + LID_DENS x stroke opacity x
  *  surfaceFill (0: the liquid's own absorption; 1: opaque to the rim). Firmware LID_DENS. */
 export const LID_DENS = 4;
@@ -56,7 +64,7 @@ export function lidRimW(o: LidLaw, R: number): number {
 }
 /** tau: the stand's back tilt, delta: the eye above the screen normal (rad, lidAngles); thetaDeg: contactAngle;
  *  transparency: liquidTransparency. Trig and a log here only; the samples take + - x /, sqrt and clamps. */
-export function lidLawBuild(o: LidLaw, tau: number, delta: number, thetaDeg: number, transparency: number): void {
+export function lidLawBuild(o: LidLaw, tau: number, delta: number, thetaDeg: number, transparency: number, ror = 1): void {
   const t = Math.max(0.01, Math.min(1, transparency));
   o.k8 = F(-8 * F(Math.log(t))); o.inv1t = t < 0.999 ? F(1 / F(1 - t)) : 0;
   const th = F(Math.max(20, Math.min(89, thetaDeg)) * F(Math.PI / 180));   // concave dishes; 90 = flat (a cap too wide to tell)
@@ -105,6 +113,17 @@ export function lidLawBuild(o: LidLaw, tau: number, delta: number, thetaDeg: num
     let dry = 0;
     if (mz < -1e-3) { const xm = F(x + F(lz * F(mx / F(-mz)))); dry = Math.max(0, Math.min(1, F(F(xm - xRing) * F(1 / 0.15)))); }
     o.keep[i] = F(1 - F(fr * dry));
+    // the warp through the surface: the refracted and the dry ray (the eye's, straight on) from the surface point to the
+    // inner rear wall z = -1, then through the back glass (a flat slab, ror - 1 thick) to the outer one
+    let dS = 0;
+    if (tz < -1e-3) {
+      const x1 = F(x + F(tx * F(lz / F(-tz)))), x1d = F(x + F(dx * F(lz / F(-dz))));
+      const gx = F(F(NW * tx) / NG32), gxd = F(dx / NG32), Dg = F(ror - 1);
+      const x2 = F(x1 + F(F(gx / F(Math.sqrt(Math.max(1e-6, F(1 - F(gx * gx)))))) * Dg));
+      const x2d = F(x1d + F(F(gxd / F(Math.sqrt(Math.max(1e-6, F(1 - F(gxd * gxd)))))) * Dg));
+      dS = Math.max(-1, Math.min(1, F(x2d - x2)));
+    }
+    o.dS[i] = dS;
   }
   // never less liquid nearer the front line (a ray that enters at the front wall itself, toward it, has no path of its own)
   // The back contact line itself has no liquid under it, whichever way the refracted ray runs: with the ray near the
@@ -125,6 +144,10 @@ export function lidOpacity(o: LidLaw, q: number, u: number): number {
 /** The light's weight on the lid at u (the dish's slope toward the viewer, gl). */
 export function lidGloss(o: LidLaw, u: number): number {
   return at(o.gl, u);
+}
+/** The image's displacement through the surface at u (R units; the law's dS, one interpolation). */
+export function lidDS(o: LidLaw, u: number): number {
+  return at(o.dS, u);
 }
 /** The share of "seen through the whole liquid" a rear mark takes under the lid at u (0 dry .. 1 as behind the body):
  *  (1 - t^lam) / (1 - t), the path itself for a clear liquid. */
@@ -191,13 +214,27 @@ function lidRowAt(b: number, r: number, Ro: number, tanT: number, tanD: number, 
   return [sF, sB, qr < 0 ? 0 : qr > 1 ? 1 : qr, Fy, Fz, F(YB / r), F(ZB / r)];
 }
 /** The light along a lid row (LID_GLR_N + 1 entries at out[off..]): at u_j = j / LID_GLR_N the surface point under it lies
- *  on the row's chord in the dry bore, F + s (B − F), s = (1 − z_c(u_j)) / 2 (the law's centre-plane dish point); its
+ *  on the row's chord in the dry bore, F + t (B − F), t where the row's sight line meets the dish (the cap intersection,
+ *  Astra review 6; on the centre row the law's own trace); its
  *  weight ramp(ρ cos θ; sin 8° .. sin 30°) × clamp((|y| − z) / ρ, 0, 1), ρ = √(y² + z²): the dish's tilt toward the
  *  wall, times "the wall it climbs is a side or the back" (ρ < 1e-4: 0). On the centre row (y = 0) the law's gl. */
-function lidRowLight(law: LidLaw, Fy: number, Fz: number, By: number, Bz: number, out: Float32Array, off: number): void {
+function lidRowLight(law: LidLaw, Fy: number, Fz: number, By: number, Bz: number, w: number, out: Float32Array, off: number): void {
   const dy = F(By - Fy), dz = F(Bz - Fz);
+  // the sight line of lid position u in (chord t, height) along the row: height h_m + w (u - t) (w = (s_B - s_F) / r, F at
+  // t 0, B at t 1); the dish (the cap of radius A = 1 / cos theta): |P(t)|^2 + (A - h)^2 = A^2 (Astra review 6). Its
+  // larger root, clamped to [0, 1] and monotone in u (the law's: the dish point where the line passes below the surface;
+  // none: the last one), as the centre plane's trace takes it
+  const A = F(1 / law.cth), A2 = F(A * A), Ah = F(A - law.hm);
+  const a2 = F(F(F(dy * dy) + F(dz * dz)) + F(w * w)), FD = F(F(Fy * dy) + F(Fz * dz)), F2 = F(F(Fy * Fy) + F(Fz * Fz));
+  let tPrev = 0;
   for (let j = 0; j <= LID_GLR_N; j++) {
-    const s = F(F(1 - at(law.zc, F(j / LID_GLR_N))) * 0.5), y = F(Fy + F(s * dy)), z = F(Fz + F(s * dz));
+    const C0 = F(Ah - F(w * F(j / LID_GLR_N)));
+    const a1 = F(2 * F(FD + F(C0 * w))), a0 = F(F(F2 + F(C0 * C0)) - A2), disc = F(F(a1 * a1) - F(F(4 * a2) * a0));
+    let t = tPrev;
+    if (disc >= 0 && a2 > 0) { const tt = F(F(-a1 + F(Math.sqrt(disc))) / F(2 * a2)); t = Math.max(0, Math.min(1, tt)); }
+    if (t < tPrev) t = tPrev;
+    tPrev = t;
+    const y = F(Fy + F(t * dy)), z = F(Fz + F(t * dz));
     const rho = F(Math.sqrt(F(F(y * y) + F(z * z))));
     if (!(rho >= F(1e-4))) { out[off + j] = 0; continue; }
     const w1 = Math.max(0, Math.min(1, F(F(F(rho * law.cth) - GL_S0) * GL_INV)));
@@ -216,7 +253,7 @@ export function lidRowsSamples(o: LidRows, law: LidLaw, H: number, tanT: number,
   for (let ry = 0; ry < H; ry++) {
     const b = F(Math.abs(F(ry - yc))), [sF, sB, q, Fy, Fz, By, Bz] = lidRowAt(b, r, R, tanT, tanD, p, C, G, pG, bL);
     o.sF[ry] = sF; o.sB[ry] = sB; o.q[ry] = q;
-    if (b <= r) lidRowLight(law, Fy, Fz, By, Bz, o.glR, ry * (LID_GLR_N + 1));
+    if (b <= r) lidRowLight(law, Fy, Fz, By, Bz, F(F(sB - sF) / r), o.glR, ry * (LID_GLR_N + 1));
     else o.glR.fill(0, ry * (LID_GLR_N + 1), (ry + 1) * (LID_GLR_N + 1));   // no lid there
   }
   o.sB0 = lidRowAt(0, r, R, tanT, tanD, p, C, G, pG, bL)[1];
@@ -232,7 +269,7 @@ export function lidRowSample(b: number, tanT: number, tanD: number, p: number, C
 export function lidRowLightSample(law: LidLaw, b: number, tanT: number, tanD: number, p: number, C: number, r: number, Ro: number): Float32Array {
   const R = Ro > r ? Ro : r, G = F(Math.sqrt(F(F(LID_NG * LID_NG) - F(p * p)))), pG = F(p / G), bL = lidReachL(r, R, p, C);
   const v = lidRowAt(F(b), r, R, tanT, tanD, p, C, G, pG, bL), out = new Float32Array(LID_GLR_N + 1);
-  lidRowLight(law, v[3], v[4], v[5], v[6], out, 0);
+  lidRowLight(law, v[3], v[4], v[5], v[6], F(F(v[1] - v[0]) / r), out, 0);
   return out;
 }
 /** The light's weight on lid row ry at u (the row's glR; per pixel one interpolation, as lidGloss). */

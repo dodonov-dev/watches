@@ -505,7 +505,10 @@ static inline float sqrtExact(float x) {
 // key; key[4..6] the bore, the outer radius and the rows they were built for. New fields last: the others' offsets kept.
 struct LidLawState { LidLaw law; float key[4]; float pb; float q[TUBE_HEIGHT_MAX]; float rimW; uint16_t gloss; float dens;
                      float sF[TUBE_HEIGHT_MAX], sB[TUBE_HEIGHT_MAX]; LidRowsK rk; float keyG[3];
-                     float glR[TUBE_HEIGHT_MAX * LID_GLR_N1]; };   // glR: the rows' light (lidRowsSamples), LID_GLR_N1 a row
+                     float glR[TUBE_HEIGHT_MAX * LID_GLR_N1];   // glR: the rows' light (lidRowsSamples), LID_GLR_N1 a row
+                     // the rear marks' along-tube offset through the surface per panel column (1/16 px), its largest whole px,
+                     // and the lid rows' run (buildWetShare; sim lidOff16 / lidOffMax / wetRunL)
+                     int16_t off[PANEL_W]; int16_t runL[PANEL_W + 1]; int offMax; };
 struct BandVeil {
   float sR, sL, bR, bL, veilA, pullR, pullL;   // surface fronts, band widths, FOAM_VEIL x stroke opacity, pulls
   float pR, pL, hw, bkR, bkL, rmR, rmL, ivR, ivL;   // the band's profiles in the bubble's columns, its overlap into the body, blick / rim weights, 1 / (width + hw)
@@ -1336,8 +1339,8 @@ static inline uint16_t mix565(uint32_t m00, uint32_t m10, uint32_t m01, uint32_t
   return (uint16_t)(r << 11 | g << 5 | b);
 }
 struct ShiftTap { int i, w1; };
-static inline ShiftTap shiftTap(int d16, int w16, int k) {
-  const int v = d16 * 256 + (w16 - d16) * k;
+static inline ShiftTap shiftTap(int d16, int w16, int k, int o16 = 0) {   // o16: the column's lid offset (Warp::offAt), 1/16 px
+  const int v = d16 * 256 + (w16 - d16) * k + o16 * 256;
   ShiftTap t; t.i = v >> 12; t.w1 = ((v & 4095) + 8) >> 4;
   if (t.w1 == 256) { t.i++; t.w1 = 0; }
   return t;
@@ -1400,28 +1403,54 @@ static void digitRowColors(const Params &p, int bh, uint16_t *out) {
 // table (Tube::wetShare, PSRAM from render_init): the two tubes render at the same time, one per core.
 // The share is a function of H and the rows' column pairs (a, b) only: key[2 ry], key[2 ry + 1] hold the pairs it was
 // last built from (keyH: its H, -1 = none), so a frame whose pairs all repeat keeps it (perf-cheap B3).
-static void buildWetShare(const Edges &e, int H, uint16_t *share, int16_t *run, int16_t *key, int &keyH) {
-  bool same = keyH == H;   // false: the key holds no pairs for these rows (first use, another H): written, never read
-  const float *lid = e.band && e.band->lid ? e.band->w[0] : nullptr;   // the desk view's lid (time edge, never mirrored): its rows wet
+// The desk view's lid (ls: its state, r the bore px, k the rows' px scale; sim buildWetShare): its rows [hi, hi + lid height)
+// count LID_WARP_W26 / 256 of a row each, and a column under it takes the along-tube offset dS(u_c) r k c (1/16 px,
+// ls->off; u_c the column's place on the centre row's lid, c = min(1, lid rows / 2r)); no cache then (the offsets move
+// with the pose).
+static void buildWetShare(const Edges &e, int H, uint16_t *share, int16_t *run, int16_t *key, int &keyH, LidLawState *ls = nullptr,
+                          float r = 0, float k = 0) {
+  const float *lid = e.band && e.band->lid && ls ? e.band->w[0] : nullptr;   // the lid on the time edge (never mirrored)
+  bool same = keyH == H && !lid;   // false: the key holds no pairs for these rows (first use, another H, a lid): written, never read
   for (int ry = 0; ry < H; ry++) {
-    const float hiW = lid ? e.hi[ry] + lid[ry] : e.hi[ry];   // over the lid up to the back contact line (sim: the same float sum)
-    const int a = (int)fceil(clampf(e.lo[ry], 0, PANEL_W)), b = (int)fceil(clampf(hiW, 0, PANEL_W));
+    const int a = (int)fceil(clampf(e.lo[ry], 0, PANEL_W)), b = (int)fceil(clampf(e.hi[ry], 0, PANEL_W));
     if (!same || key[2 * ry] != a || key[2 * ry + 1] != b) { same = false; key[2 * ry] = (int16_t)a; key[2 * ry + 1] = (int16_t)b; }
   }
   if (same) return;
-  keyH = H;
+  keyH = lid ? -1 : H;   // (a lid's frame is never a cache: the next frame rebuilds)
   memset(run, 0, (PANEL_W + 1) * sizeof(int16_t));
   for (int ry = 0; ry < H; ry++) { const int a = key[2 * ry], b = key[2 * ry + 1]; if (b > a) { run[a]++; run[b]--; } }
-  for (int x = 0, n = 0; x < PANEL_W; x++) { n += run[x]; share[x] = (uint16_t)((n * 256 + (H >> 1)) / H); }
+  if (!lid) {
+    for (int x = 0, n = 0; x < PANEL_W; x++) { n += run[x]; share[x] = (uint16_t)((n * 256 + (H >> 1)) / H); }
+    return;
+  }
+  int16_t *runL = ls->runL, *off = ls->off;
+  memset(runL, 0, (PANEL_W + 1) * sizeof(int16_t)); memset(off, 0, PANEL_W * sizeof(int16_t)); ls->offMax = 0;
+  for (int ry = 0; ry < H; ry++) {   // its rows, up to the back contact line (sim: the same float sum)
+    const int a = key[2 * ry], b = key[2 * ry + 1], b0 = a > b ? a : b, c = (int)fceil(clampf(e.hi[ry] + lid[ry], 0, PANEL_W));
+    if (c > b0) { runL[b0]++; runL[c]--; }
+  }
+  const int ryc = (H - 1) >> 1; const float xmC = e.hi[ryc], wC = lid[ryc], twoR = 2 * r;
+  for (int x = 0, n = 0, nL = 0; x < PANEL_W; x++) {
+    n += run[x]; nL += runL[x];
+    share[x] = (uint16_t)((n * 256 + nL * LID_WARP_W26 + (H >> 1)) / H);
+    if (nL > 0) {
+      const float c = fmn(1, nL / twoR), uc = wC > 0 ? clampf(((x + 0.5f) - xmC) / wC, 0, 1) : 0.0f;
+      const int o16 = (int)ffloor((((lidAt(ls->law.dS, uc) * r) * k) * c) * 16 + 0.5f);
+      off[x] = (int16_t)o16; const int m = ((o16 < 0 ? -o16 : o16) + 15) >> 4; if (m > ls->offMax) ls->offMax = m;
+    }
+  }
 }
 // Source row for wet share k (1/256): the behind-air row moved toward the behind-liquid one.
 static inline int blendRow(int dry, int wet, int k) { return dry + (((wet - dry) * k + 128) >> 8); }
 // A column's wet share from its tube's table; null = 256 everywhere (digits on top).
+// With the desk view's lid: off the columns' along-tube offset (1/16 px, LidLawState off), offMax its largest whole px.
 struct Warp {
-  const uint16_t *share;
-  explicit Warp(const uint16_t *share_) : share(share_) {}
+  const uint16_t *share; const int16_t *off; int offMax;
+  explicit Warp(const uint16_t *share_, const int16_t *off_ = nullptr, int offMax_ = 0) : share(share_), off(off_), offMax(offMax_) {}
   bool all() const { return !share; }
   int operator()(int x) const { return !share ? 256 : x < 0 || x >= PANEL_W ? 0 : share[x]; }
+  // a column's lid offset for share k: only strictly inside 0..256 (sim lidOffAt)
+  int offAt(int x, int k) const { return off && k > 0 && k < 256 && x >= 0 && x < PANEL_W ? off[x] : 0; }
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -2405,8 +2434,8 @@ struct SpriteSampler {
 // Tube rows [r0, r1) only (step 9: band by band; 0, lb.H = every row).
 template <class S>
 static void __attribute__((noinline)) drawRampColumn(const S &s, int xg, int xd, int k, int y0, int yTop, const Labels &lb, const Mark &mark, bool shadowPass,
-                                                     int r0, int r1) {
-  const ShiftTap tx = shiftTap(lb.sx16d, lb.sx16w, k), ty = shiftTap(lb.sy16d, lb.sy16w, k);
+                                                     int r0, int r1, int o16) {   // o16: the column's lid offset (Warp::offAt)
+  const ShiftTap tx = shiftTap(lb.sx16d, lb.sx16w, k, o16), ty = shiftTap(lb.sy16d, lb.sy16w, k);
   const int cx = xd - xg - tx.i; if (cx < 0 || cx > s.w) return;
   const int sourceTop = yTop - y0 + (shadowPass ? lb.shadowOff : 0) + ty.i;
   auto covOf = [&](int a) { return shadowPass ? LUT_alphaT16[a] * lb.shadowT >> 8 : LUT_alphaT16[a]; };
@@ -2436,8 +2465,8 @@ static void __attribute__((noinline)) drawRampColumn(const S &s, int xg, int xd,
 }
 // The rows drawRampColumn can draw for this column (its row test alone), widened into [lo, hi].
 static void __attribute__((noinline)) rampColumnRows(int sw, int sh, int xg, int xd, int k, int y0, int yTop, const Labels &lb, bool shadowPass,
-                                                     int16_t &lo, int16_t &hi) {
-  const ShiftTap tx = shiftTap(lb.sx16d, lb.sx16w, k), ty = shiftTap(lb.sy16d, lb.sy16w, k);
+                                                     int16_t &lo, int16_t &hi, int o16) {
+  const ShiftTap tx = shiftTap(lb.sx16d, lb.sx16w, k, o16), ty = shiftTap(lb.sy16d, lb.sy16w, k);
   const int cx = xd - xg - tx.i; if (cx < 0 || cx > sw || (cx == sw && !tx.w1)) return;
   const int sourceTop = yTop - y0 + (shadowPass ? lb.shadowOff : 0) + ty.i;
   for (int ry = 0; ry < lb.H; ry++) {
@@ -2489,13 +2518,13 @@ static void planGlyph(const S &s, int x, int y0, int yTop, const Labels &lb, con
   gp.anyDry = anyDry; gp.anyWet = anyWet;
   gp.rampLo = 1; gp.rampHi = 0; gp.rampR0 = (int16_t)lb.H; gp.rampR1 = -1;
   if (warp.all()) return;
-  const int xr1 = xg + gw + (gp.ixD > gp.ixW ? gp.ixD : gp.ixW);
-  for (int xd = xg + (gp.ixD < gp.ixW ? gp.ixD : gp.ixW); xd <= xr1; xd++) {
+  const int xr1 = xg + gw + (gp.ixD > gp.ixW ? gp.ixD : gp.ixW) + warp.offMax;   // (widened by the lid's offsets)
+  for (int xd = xg + (gp.ixD < gp.ixW ? gp.ixD : gp.ixW) - warp.offMax; xd <= xr1; xd++) {
     const int k = warp(xd);
     if (!(k > 0 && k < 256)) continue;
     if (gp.rampLo > gp.rampHi) gp.rampLo = (int16_t)xd;
     gp.rampHi = (int16_t)xd;
-    rampColumnRows(s.w, s.h, xg, xd, k, y0, yTop, lb, shadowPass, gp.rampR0, gp.rampR1);
+    rampColumnRows(s.w, s.h, xg, xd, k, y0, yTop, lb, shadowPass, gp.rampR0, gp.rampR1, warp.offAt(xd, k));
   }
 }
 // A planned bitmap glyph pass over tube rows [r0, r1).
@@ -2551,7 +2580,7 @@ static void drawGlyphRows(const S &s, const GlyphPlan &gp, int y0, const Labels 
   if (ra >= rb) return;
   for (int xd = gp.rampLo; xd <= gp.rampHi; xd++) {
     const int k = warp(xd);
-    if (k > 0 && k < 256) drawRampColumn(s, xg, xd, k, y0, gp.yTop, lb, mark, shadowPass, ra, rb);
+    if (k > 0 && k < 256) drawRampColumn(s, xg, xd, k, y0, gp.yTop, lb, mark, shadowPass, ra, rb, warp.offAt(xd, k));
   }
 }
 // ---------------------------------------------------------------------------------------------
@@ -3141,7 +3170,7 @@ static bool planSpriteGlyph(const ScaledGlyph &g, int x, int y0, int yTop, const
     w0 = a; w1 = b;
   }
   // under a meniscus: every column that neither copy draws (shares strictly between, or 0 between two such columns)
-  const int xr0 = x + (gp.ixD < gp.ixW ? gp.ixD : gp.ixW), xr1 = x + gw + (gp.ixD > gp.ixW ? gp.ixD : gp.ixW);
+  const int xr0 = x + (gp.ixD < gp.ixW ? gp.ixD : gp.ixW) - warp.offMax, xr1 = x + gw + (gp.ixD > gp.ixW ? gp.ixD : gp.ixW) + warp.offMax;   // (widened by the lid's offsets)
   auto ramp = [&](int xd, int k) { return k != 256 && (k != 0 || (xd - xD >= dA1 && xd - xD < dB0)); };
   gp.rampLo = 1; gp.rampHi = 0; gp.rampR0 = (int16_t)lb.H; gp.rampR1 = -1;
   if (!warp.all()) for (int xd = xr0; xd <= xr1; xd++) {
@@ -3149,7 +3178,7 @@ static bool planSpriteGlyph(const ScaledGlyph &g, int x, int y0, int yTop, const
     if (!ramp(xd, k)) continue;
     if (gp.rampLo > gp.rampHi) gp.rampLo = (int16_t)xd;
     gp.rampHi = (int16_t)xd;
-    rampColumnRows(g.w, g.h, x, xd, k, y0, yTop, lb, false, gp.rampR0, gp.rampR1);
+    rampColumnRows(g.w, g.h, x, xd, k, y0, yTop, lb, false, gp.rampR0, gp.rampR1, warp.offAt(xd, k));
   }
   const bool anyRamp = gp.rampLo <= gp.rampHi;
   const bool anyDry = dA1 > dA0 || dB1 > dB0, anyWet = w1 > w0;
@@ -3193,7 +3222,7 @@ void Tube::spriteGlyphRows(const GlyphPlan &gp, int y0, const Labels &lb, const 
 #ifdef DIGIT_PROF
   const uint32_t c0 = esp_cpu_get_cycle_count();
 #endif
-  for (int xd = gp.rampLo; xd <= gp.rampHi; xd++) { const int k = warp(xd); if (ramp(xd, k)) drawRampColumn(ss, x, xd, k, y0, yTop, lb, mark, false, ra, rb); }
+  for (int xd = gp.rampLo; xd <= gp.rampHi; xd++) { const int k = warp(xd); if (ramp(xd, k)) drawRampColumn(ss, x, xd, k, y0, yTop, lb, mark, false, ra, rb, warp.offAt(xd, k)); }
 #ifdef DIGIT_PROF
   profCyc[2] += esp_cpu_get_cycle_count() - c0;
 #endif
@@ -3537,6 +3566,7 @@ bool Tube::planTicks(int y0, const Params &p, int ticksN, const int16_t *wetRows
                      const Edges *edges, const Mark &mark, float dxFull, float dyFull) const {
   MarkPlan &mp = *plan;
   mp.tickOn = false; mp.nSeg = 0;
+  const bool lidOn = edges && edges->band && edges->band->lid && lidLaw;   // the lid's offsets (buildWetShare this frame)
   bool minutes = ticksN == 60;
   if (!(minutes ? p.ticksM : p.ticksH)) return false;
   int step = (int)fmx(1, jround(minutes ? p.tickStepM : p.tickStepH));
@@ -3641,7 +3671,9 @@ bool Tube::planTicks(int y0, const Params &p, int ticksN, const int16_t *wetRows
     bool major = majorEvery > 0 && i % majorEvery == 0;
     int h = major ? hMaj : hMin; if (h <= 0) continue;
     int w = major ? wMaj : wMin, x0 = xc - ((w - 1) >> 1); uint16_t c = major ? cMaj : cMin;
-    const int share = Warp(edges ? wetShare : nullptr)(xc);
+    const Warp tw(edges ? wetShare : nullptr, edges && lidOn ? lidLaw->off : nullptr);
+    const int share = tw(xc);
+    x0 += (tw.offAt(xc, share) + 8) >> 4;   // under the lid the tick's image moves along the tube, whole px (sim drawTicks)
     int topA, topB, botA, botB;
 #ifdef TICK_PROF
     const uint32_t r1 = esp_cpu_get_cycle_count();
@@ -5278,9 +5310,16 @@ inline float Tube::wallXL(int ry, float xs, float tanA, const CapShape &c) const
 // at most LID_DELTA_MAX: tipped forward past e - 75 deg the eye would graze the glass (tan delta -> inf at 90 deg: T and
 // the fizz's 1 / cos delta blow up); bounded there, continuous in tau, used by T and the fizz alike (fizzLidOf).
 #define LID_DELTA_MAX 75.0f
+// delta for a tilt t: the eye's elevation e (not keyed: a positive e stays positive) less t, at most LID_DELTA_MAX (sim
+// lidDeltaOf): the law and the rows take it for the keyed t (Astra review 6: keyed independently, t and delta could cancel
+// to a zero slope at a small positive e).
+static inline float lidDeltaOf(const Params &p, float t) {
+  const float rad = (float)M_PI / 180, e = fmn(80, p.viewElevation) * rad;
+  return fmn(e - t, LID_DELTA_MAX * rad);
+}
 static inline void lidAngles(const Params &p, float tau, float &t, float &d) {
-  const float rad = (float)M_PI / 180, e = fmn(80, p.viewElevation) * rad, hi = BACK_TILT_MAX_DEG * rad;
-  t = fmn(hi, fmx(-hi, tau)); d = fmn(e - t, LID_DELTA_MAX * rad);   // poseBackTilt's range (signed: < 0 forward)
+  const float rad = (float)M_PI / 180, hi = BACK_TILT_MAX_DEG * rad;
+  t = fmn(hi, fmx(-hi, tau)); d = lidDeltaOf(p, t);   // poseBackTilt's range (signed: < 0 forward)
 }
 // The viewing angle is unknown: the lid assumes the eye at viewElevation e and scales with the stand's tilt tau (sim
 // lidSlope): far back the eye sits below the screen normal and looks along the tube's end, the capillary-held end
@@ -5293,15 +5332,24 @@ static inline void lidAngles(const Params &p, float tau, float &t, float &d) {
 #define LID_FWD_GAIN 0.2f
 #define LID_FWD_FULL 30.0f
 static inline float lidSmooth(float x) { const float t = clampf(x, 0, 1); return t * t * (3 - 2 * t); }
+// The presentation's fade and gain (back x fwd, in [0, 1.2]; sim lidFade): the drawn lid is the keyed pose's rows times
+// this (lidK), never divided by a keyed slope.
+static inline void lidFadeTerms(const Params &p, float tau, float &t, float &d, float &back, float &fwd) {
+  const float rad = (float)M_PI / 180, e = fmn(80, p.viewElevation) * rad;
+  lidAngles(p, tau, t, d);
+  const float loMax = BACK_TILT_MAX_DEG - LID_BACK_FADE_W, lo = fmn(80, p.viewElevation) + LID_BACK_FADE0 <= loMax ? e + LID_BACK_FADE0 * rad : loMax * rad;
+  back = 1 - lidSmooth((t - lo) * (1 / (LID_BACK_FADE_W * rad)));
+  fwd = 1 + LID_FWD_GAIN * lidSmooth(-t * (1 / (LID_FWD_FULL * rad)));
+}
 static inline float lidSlope(const Params &p, float tau) {
   if (!p.vertical || !(p.viewElevation > 0)) return 0;
-  const float rad = (float)M_PI / 180, e = fmn(80, p.viewElevation) * rad;
-  float t, d; lidAngles(p, tau, t, d);
+  float t, d, back, fwd; lidFadeTerms(p, tau, t, d, back, fwd);
   const float geo = tanf(t) + tanf(d);
-  const float loMax = BACK_TILT_MAX_DEG - LID_BACK_FADE_W, lo = fmn(80, p.viewElevation) + LID_BACK_FADE0 <= loMax ? e + LID_BACK_FADE0 * rad : loMax * rad;
-  const float back = 1 - lidSmooth((t - lo) * (1 / (LID_BACK_FADE_W * rad)));
-  const float fwd = 1 + LID_FWD_GAIN * lidSmooth(-t * (1 / (LID_FWD_FULL * rad)));
   return fmx(1e-6f, geo * back * fwd);   // on stays on (a faded lid is a flat line, not the side view's band: no jump)
+}
+static inline float lidFade(const Params &p, float tau) {
+  float t, d, back, fwd; lidFadeTerms(p, tau, t, d, back, fwd);
+  return back * fwd;
 }
 
 
@@ -5700,15 +5748,17 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
   if (lidT > 0) {
     // built for the pose's step (lidKey: held against the IMU's noise), the contact angle and the transparency
     LidLawState &ls = *lidLaw;
-    const float kT = lidKey(lidTau, ls.key[0]), kD = lidKey(lidDelta, ls.key[1]);
-    const bool lawStale = !(ls.key[0] == kT && ls.key[1] == kD && ls.key[2] == p.contactAngle && ls.key[3] == p.liquidTransparency);
-    if (lawStale) lidLawBuild(ls.law, kT, kD, p.contactAngle, p.liquidTransparency);
-    // the rows and their light (glR: from the law's zc / cth too) when either changed
-    if (lawStale || !(ls.key[0] == kT && ls.key[1] == kD && ls.keyG[0] == lidR && ls.keyG[1] == lidYc && ls.keyG[2] == (float)H))
+    const float kT = lidKey(lidTau, ls.key[0]), kD = lidDeltaOf(p, kT);   // delta from the unkeyed e (review 6)
+    // the law (its dS takes the back glass's thickness, Ro / r) and the rows with their light (glR: from the law's zc /
+    // cth too), both when anything of the key changed (sim)
+    if (!(ls.key[0] == kT && ls.key[1] == kD && ls.key[2] == p.contactAngle && ls.key[3] == p.liquidTransparency && ls.keyG[0] == lidR &&
+          ls.keyG[1] == lidYc && ls.keyG[2] == (float)H)) {
+      lidLawBuild(ls.law, kT, kD, p.contactAngle, p.liquidTransparency, lidYc > lidR ? lidYc / lidR : 1.0f);
       lidRowsBuild(ls.sF, ls.sB, ls.q, ls.glR, H, ls.rk, ls.law, kT, kD, lidR, lidYc);
+    }
     ls.key[0] = kT; ls.key[1] = kD; ls.key[2] = p.contactAngle; ls.key[3] = p.liquidTransparency;
     ls.keyG[0] = lidR; ls.keyG[1] = lidYc; ls.keyG[2] = (float)H;
-    lidK = ls.rk.tg > 1e-6f ? lidT / ls.rk.tg : 0.0f;
+    lidK = lidFade(p, st.backTilt);   // the presentation's bounded fade / gain: the rows are the keyed pose's px
     // the back contact band's width (by the meniscus rise) and the light's colour (sim lidRimPx / lidGlossN)
     ls.rimW = lidRimW(ls.law, lidR); ls.gloss = lightC;
   }
@@ -5883,7 +5933,7 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
                       lidT > 0 ? &lidLaw->law : nullptr, lidQ, lidPb, lidT > 0 ? lidLaw->rimW : LID_BACK_W, lidT > 0 ? lidLaw->dens : 1.0f,
                       lidT > 0 ? lidLaw->glR : nullptr};
   Edges bounds{boundLo, boundHi, hasLiquid && p.surfaceBand > 0 ? &band : nullptr};
-  if (!p.ticksOnTop || !p.digitsOnTop) buildWetShare(bounds, H, wetShare, wetRun, wetKey, wetKeyH);
+  if (!p.ticksOnTop || !p.digitsOnTop) buildWetShare(bounds, H, wetShare, wetRun, wetKey, wetKeyH, lidT > 0 ? lidLaw : nullptr, lidR, lidK);
   TU_MARK(TU_BOUNDS);
 
   // The marks' plans (MarkPlan), all before bubbles; the tick and digit layers each sit behind or on top (one each).
@@ -5914,7 +5964,7 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
   // (step 8 of the LCD perf plan, a look decision: the runs need no per-pixel band test). Bitmap digits keep it.
   if (haveLabels && labels.sprite) digitMark.edges.band = nullptr;
   digitMark.shade = shF;   // the top digits after a strip lens: the shown rows' (rc.shadeT)
-  const Warp digitWarp(p.digitsOnTop ? nullptr : wetShare);
+  const Warp digitWarp(p.digitsOnTop ? nullptr : wetShare, !p.digitsOnTop && lidT > 0 ? lidLaw->off : nullptr, !p.digitsOnTop && lidT > 0 ? lidLaw->offMax : 0);
   if (haveLabels) planLabels(labels, digitWarp, y0);
   // 5: fizz — AA discs, pre-squashed by the local lens magnification (see sim step 5)
   if (p.fizz) {
