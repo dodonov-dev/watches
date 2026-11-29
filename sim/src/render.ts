@@ -3319,7 +3319,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         // - the waterline ring: the dry-air chart's E(L, K rho r, rho r), stroke tR = min(0.45, 0.18 rho r) px, near half
         //   0.70 q, far 0.35 q, in the light's colour; a minor semi-axis under a px blends to its capsule (one stroke edge-on);
         // - the dome (dry air, no lid loss, no veil): the cap's E(L + Ja (F - R_f) r, R_f r / cos delta, R_f r) past Xa
-        //   with the waterline disc: outline FIZZ_DOME_OUTLINE q (rim colour), film 0.025 q and a soft highlight 0.30 q (light colour).
+        //   with the waterline disc: outline FIZZ_DOME_OUTLINE q (rim colour x (1 - fizzDomeDark), fizzDomeWidth px), film 0.025 q and a soft highlight 0.30 q (light colour).
         // One write a pixel: cavity, film, highlight, ring composed first (the firmware's integer blends; a pixel of the
         // cavity alone: today's write). Firmware planDome / domeRowT.
         const sd = f.life > 0 ? 1 : -1, lfD = lidRule && sd > 0 ? lidRule.lf : null, rr = F(r);
@@ -3339,6 +3339,9 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         const oH = F(oL + F(F(F(0.7) * F(Ja * flS.F)) * rr)), hx = F(F(F(0.2) * F(Ja * flS.F)) * rr), hy = F(F(F(0.25) * flS.rho) * rr);
         const ex2 = F(F(hx * hx) + 0.25), ey2 = F(F(hy * hy) + 0.25), hAmp = F(F(0.3) * F(flS.q * Math.min(1, F(F(2 * F(hx * hy)) / F(Math.sqrt(F(ex2 * ey2)))))));
         const tR = Math.min(F(0.45), F(F(F(0.18) * flS.rho) * rr)), qW = flS.q, cavK = F(1 - F(F(0.9) * qW));
+        // the outline: a band of fizzDomeWidth px just inside the cap's arc (its inner edge at dA = 0.5 - width over the
+        // pixel), in the rim colour x (1 - fizzDomeDark) (firmware DomePlan oIn / tDark)
+        const oIn = F(0.5 - clamp32(F(p.fizzDomeWidth), 1, 2)), tDark = opacityT(clamp32(F(p.fizzDomeDark), 0, 1));
         const oMax = Math.max(F(F(axC * rr) + 1), F(F(oL + Aw) + 2), F(F(oA + axA) + 2)), oMin = Math.min(F(F(-axC * rr) - 1), F(F(oL - Aw) - 2));
         const latR = Math.max(F(F(flS.m * rr) + 1), F(Bw + 2), F(ayA + 2)), popD = vPop ? popA : pop;
         const xa = sd > 0 ? cC + oMin : cC - oMax, xb = sd > 0 ? cC + oMax : cC - oMin;
@@ -3353,7 +3356,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
           if (wallT0 <= 0) continue;
           const cRimD = shadeRow(KT >= 0 ? blend565T(pal.rows[iy], blend565T(pal.bubbleRimRows[iy], rimLit, physT), KT)
             : depthK < 1 ? blend565(pal.rows[iy], pal.bubbleRimRows[iy], depthK) : pal.bubbleRimRows[iy], iy);
-          const cBlickR = shadeRow(cBlickD, iy), cLight = shadeRow(blickC, iy);
+          const cBlickR = shadeRow(cBlickD, iy), cLight = shadeRow(blickC, iy), cOut = tDark > 0 ? blend565T(cRimD, 0, tDark) : cRimD;
           const dy = (iy + 0.5 - f.y) * m, Y = dy * syC;
           for (let ix = Math.floor(xa); ix <= Math.ceil(xb); ix++) {
             const xr = ix + 0.5 - cC, o = sd * xr, dx = xr * sxC, d = Math.sqrt(dx * dx + Y * Y);
@@ -3378,7 +3381,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
             // the dome, its film and highlight, the waterline ring (dry air)
             const dA = ell(o - oA, dy, axA, ayA), clipA = Math.max(0, Math.min(1, o - Xa + 0.5));
             const covD = Math.max(Math.max(0, Math.min(1, 0.5 - dA)) * clipA, covW);
-            const aO = FIZZ_DOME_OUTLINE * qW * (Math.max(0, Math.min(1, 0.5 - dA)) - Math.max(0, Math.min(1, -0.5 - dA))) * clipA * wallT0;
+            const aO = FIZZ_DOME_OUTLINE * qW * (Math.max(0, Math.min(1, 0.5 - dA)) - Math.max(0, Math.min(1, oIn - dA))) * clipA * wallT0;
             const uh = o - oH, nh = uh * uh / ex2 + dy * dy / ey2;
             const aF = 0.025 * qW * covD * wallT0, aH = hAmp * Math.max(0, 1 - nh) * covD * wallT0;
             const aR = qW * (0.35 + 0.35 * Math.max(0, Math.min(1, 0.5 - u))) * sR * wallT0;
@@ -3386,7 +3389,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
             if (!(aO >= 1e-3) && !(aL >= 1e-3)) { if (a1 > 0) pxa(mapX(ix + xsI), y0 + iy, cOld, a1); continue; }   // the cavity alone (dry pieces under 1e-3): today's write
             const wC = a1 * (1 - aO) * (1 - aL), wO = aO * (1 - aL), A = wC + wO + aL;
             // composed in the firmware's integer blends (blend565T, its opacity rounding): one rounding chain, as domeRowT
-            const cX = wO > 0 ? (wC > 0 ? blend565T(cC1, cRimD, opacityT(wO / (wC + wO))) : cRimD) : cC1;
+            const cX = wO > 0 ? (wC > 0 ? blend565T(cC1, cOut, opacityT(wO / (wC + wO))) : cOut) : cC1;
             pxaT(mapX(ix + xsI), y0 + iy, aL > 0 ? blend565T(cX, cLight, opacityT(aL / A)) : cX, A);
           }
         }

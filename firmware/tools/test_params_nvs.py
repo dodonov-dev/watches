@@ -3,17 +3,18 @@
 Preferences store, on the host (no board): python3 firmware/tools/test_params_nvs.py
 
 Old blobs are written by programs built with the old schemas' own params_gen.h (git: v31 at 2439440^, v32 at
-ed46e32^, v33 at 5ef545f, v34 at d313348, v35 at 41121d2, v36 at d438da4): PRESET_DEFAULT with fizzCount 237 and a few
-fields set on both sides of v33's viewElevation, v34's edgeShadeEnd, v35's edgeShadeEndWidth, v36's fizzPhys and v37's
-fizzFloat. A v36 / v35 / v34 / v33 / v32 / v31 blob must load as v37 with every field of the old schema equal by name
-(v 37; v31: edgeShadePow -> edgeShadeShape 1.5), fizzFloat 0 (v35 and older: fizzPhys 0; v34 and older:
-edgeShadeEndWidth 1; v33 and older: edgeShadeEnd 0; v32 / v31: viewElevation 0 too), and be saved at once under the v37
+ed46e32^, v33 at 5ef545f, v34 at d313348, v35 at 41121d2, v36 at d438da4, v37 at 1cccb1d): PRESET_DEFAULT with
+fizzCount 237 and a few fields set on both sides of v33's viewElevation, v34's edgeShadeEnd, v35's edgeShadeEndWidth,
+v36's fizzPhys, v37's fizzFloat and v38's fizzDomeDark / fizzDomeWidth. A v37 / v36 / v35 / v34 / v33 / v32 / v31 blob
+must load as v38 with every field of the old schema equal by name (v 38; v31: edgeShadePow -> edgeShadeShape 1.5),
+fizzDomeDark 0 and fizzDomeWidth 1 (v36 and older: fizzFloat 0; v35 and older: fizzPhys 0; v34 and older:
+edgeShadeEndWidth 1; v33 and older: edgeShadeEnd 0; v32 / v31: viewElevation 0 too), and be saved at once under the v38
 CRC; the next boot restores it as is. A truncated blob, a failed read and an unknown schema leave the defaults and NVS
 untouched (a dropped blob: one line with the schema, CRC and bytes found and expected); a failed blob write keeps the
-old blob and CRC (the next boot migrates again); a failed CRC write (or power lost after the blob) leaves the v37 blob
+old blob and CRC (the next boot migrates again); a failed CRC write (or power lost after the blob) leaves the v38 blob
 under the old CRC: the next boot restores the migrated look and relabels the CRC. An older firmware's interrupted
-migration (a v36 / v35 / v34 / v33 blob, its v set, under any older CRC) loads as that layout and migrates on to v37,
-saved and relabelled; a newer layout's size with the wrong v is
+migration (a v37 / v36 / v35 / v34 / v33 blob, its v set, under any older CRC) loads as that layout and migrates on to
+v38, saved and relabelled; a newer layout's size with the wrong v is
 dropped. Exit 1 on a failure.
 """
 import os, subprocess, sys, tempfile
@@ -21,15 +22,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 LEGACY = {'v31': ('2439440^', 0x6bb6cdaf), 'v32': ('ed46e32^', 0xcd2763c1), 'v33': ('5ef545f', 0x970ee607), 'v34': ('d313348', 0x44a578ad),
-          'v35': ('41121d2', 0xa97f1010), 'v36': ('d438da4', 0x76872393)}   # commit of the schema's params_gen.h, its CRC
+          'v35': ('41121d2', 0xa97f1010), 'v36': ('d438da4', 0x76872393), 'v37': ('1cccb1d', 0x28021fc0)}   # commit of the schema's params_gen.h, its CRC
 SET = {'fizzCount': '237', 'glassWall': '4.5', 'vertical': '1', 'highlightH': '7.25', 'ambientLight': '0.123'}
 SET_V = {'v31': {'edgeShadePow': '2.5'}, 'v32': {'edgeShadeShape': '2.5'}, 'v33': {'edgeShadeShape': '2.5', 'edgeShadeFold': '0.7', 'viewElevation': '12'},
          'v34': {'edgeShadeShape': '2.5', 'edgeShadeFold': '0.7', 'viewElevation': '12', 'edgeShadeEnd': '0.8'},
          'v35': {'edgeShadeShape': '2.5', 'edgeShadeFold': '0.7', 'viewElevation': '12', 'edgeShadeEnd': '0.8', 'edgeShadeEndWidth': '0.5',
                  'fizzBlick': '0.35', 'fizzSourceX': '0.45'},
          'v36': {'edgeShadeShape': '2.5', 'edgeShadeFold': '0.7', 'viewElevation': '12', 'edgeShadeEnd': '0.8', 'edgeShadeEndWidth': '0.5',
-                 'fizzBlick': '0.35', 'fizzPhys': '0.69', 'fizzSourceX': '0.45'}}
-SIZE = {'v31': 720, 'v32': 720, 'v33': 724, 'v34': 728, 'v35': 732, 'v36': 736}
+                 'fizzBlick': '0.35', 'fizzPhys': '0.69', 'fizzSourceX': '0.45'},
+         'v37': {'edgeShadeShape': '2.5', 'edgeShadeFold': '0.7', 'viewElevation': '12', 'edgeShadeEnd': '0.8', 'edgeShadeEndWidth': '0.5',
+                 'fizzBlick': '0.35', 'fizzPhys': '0.69', 'fizzFloat': '220', 'fizzSourceX': '0.45'}}
+SIZE = {'v31': 720, 'v32': 720, 'v33': 724, 'v34': 728, 'v35': 732, 'v36': 736, 'v37': 740}
 
 SETPARAM = r'''
 static bool setParam(Params &p, const char *name, const char *val) {   // main.cpp setParam
@@ -148,7 +151,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='watches-nvs-') as tmp:
         tmp = Path(tmp)
         cxx(LOADER, ROOT / 'firmware/src', tmp / 'load')
-        cur = 0x28021fc0
+        cur = 0x6b6667f0
         blobs = {}
         for tag, (rev, crc) in LEGACY.items():
             d = tmp / tag / 'gen'; d.mkdir(parents=True)
@@ -163,12 +166,13 @@ def main():
             args = [str(tmp / 'load'), f'{crc:x}', blob, flags] + ([str(trunc)] if trunc else [])
             return parse(subprocess.run(args, stdout=subprocess.PIPE, text=True, check=True).stdout)
 
-        def expected(tag, old):   # the v37 fields a `tag` blob with fields `old` migrates to
+        def expected(tag, old):   # the v38 fields a `tag` blob with fields `old` migrates to
             renamed = {'edgeShadePow': 'edgeShadeShape'} if tag == 'v31' else {}
             expect = {renamed.get(n, n): h for n, h in old.items()}
-            expect['v'] = (37).to_bytes(4, 'little').hex(); expect['fizzFloat'] = '00000000'
-            if tag != 'v36': expect['fizzPhys'] = '00000000'
-            if tag not in ('v35', 'v36'): expect['edgeShadeEndWidth'] = '0000803f'   # 1.0f
+            expect['v'] = (38).to_bytes(4, 'little').hex(); expect['fizzDomeDark'] = '00000000'; expect['fizzDomeWidth'] = '0000803f'
+            if tag != 'v37': expect['fizzFloat'] = '00000000'
+            if tag not in ('v36', 'v37'): expect['fizzPhys'] = '00000000'
+            if tag not in ('v35', 'v36', 'v37'): expect['edgeShadeEndWidth'] = '0000803f'   # 1.0f
             if tag in ('v31', 'v32', 'v33'): expect['edgeShadeEnd'] = '00000000'
             if tag in ('v31', 'v32'): expect['viewElevation'] = '00000000'
             if tag == 'v31': expect['edgeShadeShape'] = bytes.fromhex('0000c03f').hex()   # 1.5f
@@ -179,24 +183,24 @@ def main():
             new = r['F']
             expect = expected(tag, old)
             bad = [n for n in sorted(set(expect) | set(new)) if expect.get(n) != new.get(n)]
-            check(r['RET'] == '1' and not bad, f'{tag} blob ({SIZE[tag]} B) -> v37: {len(new)} fields, fizzCount {f32(new["fizzCount"]):g}, '
-                  f'viewElevation {f32(new["viewElevation"]):g}, edgeShadeFold {f32(new["edgeShadeFold"]):g}, edgeShadeEnd {f32(new["edgeShadeEnd"]):g}, edgeShadeEndWidth {f32(new["edgeShadeEndWidth"]):g}, fizzBlick {f32(new["fizzBlick"]):g}, fizzPhys {f32(new["fizzPhys"]):g}, fizzFloat {f32(new["fizzFloat"]):g}, fizzSourceX {f32(new["fizzSourceX"]):g}, edgeShadeShape {f32(new["edgeShadeShape"]):g}, v {int.from_bytes(bytes.fromhex(new["v"]), "little")}'
+            check(r['RET'] == '1' and not bad, f'{tag} blob ({SIZE[tag]} B) -> v38: {len(new)} fields, fizzCount {f32(new["fizzCount"]):g}, '
+                  f'viewElevation {f32(new["viewElevation"]):g}, edgeShadeFold {f32(new["edgeShadeFold"]):g}, edgeShadeEnd {f32(new["edgeShadeEnd"]):g}, edgeShadeEndWidth {f32(new["edgeShadeEndWidth"]):g}, fizzBlick {f32(new["fizzBlick"]):g}, fizzPhys {f32(new["fizzPhys"]):g}, fizzFloat {f32(new["fizzFloat"]):g}, fizzDomeDark {f32(new["fizzDomeDark"]):g}, fizzDomeWidth {f32(new["fizzDomeWidth"]):g}, fizzSourceX {f32(new["fizzSourceX"]):g}, edgeShadeShape {f32(new["edgeShadeShape"]):g}, v {int.from_bytes(bytes.fromhex(new["v"]), "little")}'
                   + (f'; differ: {bad[:8]}' if bad else ''))
             check(f32(new['fizzCount']) == 237 and f32(new['ambientLight']) == f32(old['ambientLight']) and f32(new['highlightH']) == 7.25,
-                  f'{tag}: fizzCount 237, highlightH 7.25, ambientLight 0.123 (past viewElevation / edgeShadeEnd / edgeShadeEndWidth; fizzCount before and ambientLight past fizzPhys / fizzFloat) kept')
-            check(r['STORE'] == f'{cur:08x} 740 params', f'{tag}: saved at once as v37 ({r["STORE"]}); log {r["LOG"][:1]}')
-            check(r['RET2'] == '1' and r['SAME2'] == '1' and 'params: restored from nvs' in r['LOG'], f'{tag}: the next boot restores the v37 blob as is')
+                  f'{tag}: fizzCount 237, highlightH 7.25, ambientLight 0.123 (past viewElevation / edgeShadeEnd / edgeShadeEndWidth; fizzCount before and ambientLight past fizzPhys / fizzFloat / fizzDome*) kept')
+            check(r['STORE'] == f'{cur:08x} 748 params', f'{tag}: saved at once as v38 ({r["STORE"]}); log {r["LOG"][:1]}')
+            check(r['RET2'] == '1' and r['SAME2'] == '1' and 'params: restored from nvs' in r['LOG'], f'{tag}: the next boot restores the v38 blob as is')
 
         DROP = 'params: nvs blob dropped: schema'
-        WANT = f'expected v37 (crc {cur:08x}, 740 B), v36 (736 B), v35 (732 B), v34 (728 B), v33 (724 B) or v32 / v31 (720 B); defaults, replaced on the next save'
+        WANT = f'expected v38 (crc {cur:08x}, 748 B), v37 (740 B), v36 (736 B), v35 (732 B), v34 (728 B), v33 (724 B) or v32 / v31 (720 B); defaults, replaced on the next save'
         v32 = str(tmp / 'v32.bin'); v32crc = LEGACY['v32'][1]; v32hex = open(v32, 'rb').read().hex()
         r = load(v32crc, v32, trunc=716)
         check(r['RET'] == '0' and r['DEFAULTS'] == '1' and r['STORE'] == f'{v32crc:08x} 716 other' and r['BLOB'] == v32hex[:716 * 2],
               f'truncated v32 blob (716 B): defaults, NVS kept ({r["STORE"]}); log {r["LOG"][:1]}')
         check(r['LOG'][:1] == [f'{DROP} v32 (crc {v32crc:08x}, 716 B), {WANT}'], 'truncated v32 blob: the drop line names schema, crc, bytes, expected')
         r = load(cur, v32)
-        check(r['RET'] == '0' and r['DEFAULTS'] == '1' and r['LOG'][:1] == [f'{DROP} v37 (crc {cur:08x}, 720 B), {WANT}'],
-              f'v37 CRC on a 720 B blob: defaults; log {r["LOG"][:1]}')
+        check(r['RET'] == '0' and r['DEFAULTS'] == '1' and r['LOG'][:1] == [f'{DROP} v38 (crc {cur:08x}, 720 B), {WANT}'],
+              f'v38 CRC on a 720 B blob: defaults; log {r["LOG"][:1]}')
         v35crc = LEGACY['v35'][1]
         r = load(v35crc, str(tmp / 'v34.bin'))
         check(r['RET'] == '0' and r['DEFAULTS'] == '1' and r['LOG'][:1] == [f'{DROP} v35 (crc {v35crc:08x}, 728 B), {WANT}'],
@@ -214,14 +218,14 @@ def main():
         r = load(v32crc, v32, 'blob')
         check(r['RET'] == '1' and r['DEFAULTS'] == '0' and r['STORE'] == f'{v32crc:08x} 720 other' and r['BLOB'] == v32hex
               and any('not saved (blob write)' in l for l in r['LOG']), f'v32 blob, blob write fails: migrated in RAM, old blob and CRC kept; log {r["LOG"][:1]}')
-        for tag in ('v31', 'v32', 'v33', 'v34', 'v35', 'v36'):
+        for tag in ('v31', 'v32', 'v33', 'v34', 'v35', 'v36', 'v37'):
             ocrc = LEGACY[tag][1]; r = load(ocrc, str(tmp / f'{tag}.bin'), 'crc')
-            check(r['RET'] == '1' and r['STORE'] == f'{ocrc:08x} 740 params' and any('not saved (crc write)' in l for l in r['LOG'])
-                  and r['RET2'] == '1' and r['SAME2'] == '1' and r['STORE2'] == f'{cur:08x} 740'
-                  and any('interrupted v37 save: crc relabelled' in l for l in r['LOG']),
-                  f'{tag} blob, CRC write fails (the v37 blob under the {tag} CRC): the next boot restores the migrated look and relabels ({r["STORE2"]}); log {r["LOG"][1:]}')
+            check(r['RET'] == '1' and r['STORE'] == f'{ocrc:08x} 748 params' and any('not saved (crc write)' in l for l in r['LOG'])
+                  and r['RET2'] == '1' and r['SAME2'] == '1' and r['STORE2'] == f'{cur:08x} 748'
+                  and any('interrupted v38 save: crc relabelled' in l for l in r['LOG']),
+                  f'{tag} blob, CRC write fails (the v38 blob under the {tag} CRC): the next boot restores the migrated look and relabels ({r["STORE2"]}); log {r["LOG"][1:]}')
         r = load(v32crc, v32, 'blob')
-        check(r['RET2'] == '1' and r['SAME2'] == '1' and r['STORE2'] == f'{cur:08x} 740',
+        check(r['RET2'] == '1' and r['SAME2'] == '1' and r['STORE2'] == f'{cur:08x} 748',
               f'v32 blob, blob write fails: the next boot migrates again ({r["STORE2"]})')
         r = load(0x12345678, v32)
         check(r['RET'] == '0' and r['DEFAULTS'] == '1' and r['STORE'] == '12345678 720 other' and r['BLOB'] == v32hex
@@ -230,21 +234,21 @@ def main():
         check(r['RET'] == '0' and r['DEFAULTS'] == '1' and r['LOG'] == [] and r['STORE'] == '00000000 0 other', 'empty NVS: defaults, nothing logged')
 
         # An older firmware's interrupted migration: its whole blob (v set to its schema, as the migrations do) under any
-        # older CRC loads as that layout, migrates on to v37 and is saved at once; the next boot restores it as is.
+        # older CRC loads as that layout, migrates on to v38 and is saved at once; the next boot restores it as is.
         def with_v(tag, v, name):
             data = bytearray(open(tmp / f'{tag}.bin', 'rb').read()); data[0:4] = v.to_bytes(4, 'little')
             path = tmp / name; path.write_bytes(bytes(data)); return str(path)
         tags = list(LEGACY)
-        for btag in ('v33', 'v34', 'v35', 'v36'):
+        for btag in ('v33', 'v34', 'v35', 'v36', 'v37'):
             bv = int(btag[1:]); blob = with_v(btag, bv, f'{btag}-interrupted.bin')
             for ctag in tags[:tags.index(btag)]:
                 ocrc = LEGACY[ctag][1]; r = load(ocrc, blob); new = r['F']
                 expect = expected(btag, {**blobs[btag]['F'], 'v': bv.to_bytes(4, 'little').hex()})
                 bad = [n for n in sorted(set(expect) | set(new)) if expect.get(n) != new.get(n)]
-                check(r['RET'] == '1' and not bad and r['STORE'] == f'{cur:08x} 740 params' and r['RET2'] == '1' and r['SAME2'] == '1'
-                      and r['STORE2'] == f'{cur:08x} 740' and r['LOG'][1:] == ['params: restored from nvs'],
-                      f'{btag} blob (v {bv}, {SIZE[btag]} B) under the {ctag} CRC (an interrupted {btag} save) -> v37: fields equal by name, '
-                      f'fizzPhys {f32(new["fizzPhys"]):g}, fizzFloat {f32(new["fizzFloat"]):g}, saved as v37 ({r["STORE"]}); log {r["LOG"][:1]}'
+                check(r['RET'] == '1' and not bad and r['STORE'] == f'{cur:08x} 748 params' and r['RET2'] == '1' and r['SAME2'] == '1'
+                      and r['STORE2'] == f'{cur:08x} 748' and r['LOG'][1:] == ['params: restored from nvs'],
+                      f'{btag} blob (v {bv}, {SIZE[btag]} B) under the {ctag} CRC (an interrupted {btag} save) -> v38: fields equal by name, '
+                      f'fizzPhys {f32(new["fizzPhys"]):g}, fizzFloat {f32(new["fizzFloat"]):g}, saved as v38 ({r["STORE"]}); log {r["LOG"][:1]}'
                       + (f'; differ: {bad[:8]}' if bad else ''))
         r = load(LEGACY['v34'][1], with_v('v35', 34, 'v35-v34.bin'))
         check(r['RET'] == '0' and r['DEFAULTS'] == '1' and r['STORE'] == f'{LEGACY["v34"][1]:08x} 732 other',
@@ -252,11 +256,14 @@ def main():
         r = load(LEGACY['v35'][1], with_v('v36', 35, 'v36-v35.bin'))
         check(r['RET'] == '0' and r['DEFAULTS'] == '1' and r['STORE'] == f'{LEGACY["v35"][1]:08x} 736 other',
               f'v36-sized blob with v 35 under the v35 CRC: dropped, NVS kept; log {r["LOG"][:1]}')
-        r = load(LEGACY['v36'][1], str(tmp / 'v36.bin'), 'crc')   # its v37 blob under the v36 CRC, then made wrong in v
-        v37 = bytearray(bytes.fromhex(r['BLOB'])); v37[0:4] = (30).to_bytes(4, 'little'); (tmp / 'v37-v30.bin').write_bytes(bytes(v37))
-        r = load(LEGACY['v34'][1], str(tmp / 'v37-v30.bin'))
-        check(r['RET'] == '0' and r['DEFAULTS'] == '1' and r['STORE'] == f'{LEGACY["v34"][1]:08x} 740 other',
-              f'v37-sized blob with v 30 under the v34 CRC: dropped, NVS kept; log {r["LOG"][:1]}')
+        r = load(LEGACY['v36'][1], with_v('v37', 36, 'v37-v36.bin'))
+        check(r['RET'] == '0' and r['DEFAULTS'] == '1' and r['STORE'] == f'{LEGACY["v36"][1]:08x} 740 other',
+              f'v37-sized blob with v 36 under the v36 CRC: dropped, NVS kept; log {r["LOG"][:1]}')
+        r = load(LEGACY['v37'][1], str(tmp / 'v37.bin'), 'crc')   # its v38 blob under the v37 CRC, then made wrong in v
+        v38 = bytearray(bytes.fromhex(r['BLOB'])); v38[0:4] = (30).to_bytes(4, 'little'); (tmp / 'v38-v30.bin').write_bytes(bytes(v38))
+        r = load(LEGACY['v34'][1], str(tmp / 'v38-v30.bin'))
+        check(r['RET'] == '0' and r['DEFAULTS'] == '1' and r['STORE'] == f'{LEGACY["v34"][1]:08x} 748 other',
+              f'v38-sized blob with v 30 under the v34 CRC: dropped, NVS kept; log {r["LOG"][:1]}')
     print('all ok' if not fails else f'FAIL {len(fails)}')
     sys.exit(1 if fails else 0)
 

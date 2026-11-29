@@ -102,6 +102,8 @@ export interface Params {
   fizzBlick: number;      // 0..1 specular pinpoint on bubbles ≥ 2.5 px radius, on the lit side
   fizzPhys: number;       // 0..1 how much each bubble's shade, pinpoint and rim follow the light it gets where it is (surface, walls, front glass, lid) instead of the explicit fizzShadeOff / fizzBlick / fizzDepth look; 0 = the explicit look everywhere (as before)
   fizzFloat: number;      // 0..1000 gain G of the foam's effective Bond number b = G (r / capLength)²: the bigger parked bubbles float as thin domes on the surface (docs/fizz-meniscus/brief-impl2.md); 0 = every bubble hangs round under it (as before)
+  fizzDomeDark: number;   // 0..1 the floating dome's outline darker than the bubble rim colour: rgb x (1 - this); 0 = the rim colour (as before)
+  fizzDomeWidth: number;  // px 1..2 the floating dome's outline band just inside its arc; 1 = the 1 px band (as before)
   fizzSource: number;     // 0 scattered (born anywhere in the liquid), 1 spring (born at one point, like an aquarium airstone)
   fizzSourceX: number;    // 0..1 spring position along the liquid column (0 = home end, 1 = surface)
   fizzSourceY: number;    // 0..1 spring position across the bore (0 = top wall, 1 = bottom wall)
@@ -209,7 +211,7 @@ export interface Params {
   ambientLight: number;  // 0..1: liquid colours brighter than the diffuse body desaturate toward neutral — reflections of white room light instead of the liquid glowing in its own colour
 }
 
-export const PARAMS_VERSION = 37;
+export const PARAMS_VERSION = 38;
 
 export const DEFAULT_PARAMS: Params = {
   v: PARAMS_VERSION,
@@ -303,6 +305,8 @@ export const DEFAULT_PARAMS: Params = {
   fizzBlick: 0.6,
   fizzPhys: 0,
   fizzFloat: 0,
+  fizzDomeDark: 0,
+  fizzDomeWidth: 1,
   fizzSource: 0,
   fizzSourceX: 0.2,
   fizzSourceY: 1,
@@ -956,7 +960,7 @@ const PRESET_TIDE: Partial<Params> = {
  *  swaps between them. A model sets every GAS_KEYS key (unset ones take DEFAULT_PARAMS). */
 export const GAS_KEYS = [
   'fizz', 'fizzCount', 'fizzSize', 'fizzSizeVar', 'fizzShadeOff', 'fizzSpeed', 'fizzDriftGain', 'fizzAcrossGain',
-  'fizzFlatRise', 'fizzSquash', 'fizzEdgeRise', 'fizzFoamLife', 'fizzDepth', 'fizzBlick', 'fizzPhys', 'fizzFloat',
+  'fizzFlatRise', 'fizzSquash', 'fizzEdgeRise', 'fizzFoamLife', 'fizzDepth', 'fizzBlick', 'fizzPhys', 'fizzFloat', 'fizzDomeDark', 'fizzDomeWidth',
   'fizzSource', 'fizzSourceX', 'fizzSourceY', 'fizzSourceSpread', 'fizzSourceRate',
 ] as const satisfies readonly (keyof Params)[];
 export type GasKey = (typeof GAS_KEYS)[number];
@@ -1663,6 +1667,8 @@ export function migrateParams(o: Record<string, unknown>): Partial<Params> {
   if (from < 35) r.edgeShadeEndWidth = DEFAULT_PARAMS.edgeShadeEndWidth;   // its fade over the whole grey band
   if (from < 36) r.fizzPhys = DEFAULT_PARAMS.fizzPhys;   // the bubbles' physical light, off (the explicit look)
   if (from < 37 && typeof r.fizzFloat !== 'number') r.fizzFloat = DEFAULT_PARAMS.fizzFloat;   // floating foam domes, off (every bubble hangs round; an older look a tool sets it on keeps it)
+  if (from < 38 && typeof r.fizzDomeDark !== 'number') r.fizzDomeDark = DEFAULT_PARAMS.fizzDomeDark;   // the dome's outline in the rim colour
+  if (from < 38 && typeof r.fizzDomeWidth !== 'number') r.fizzDomeWidth = DEFAULT_PARAMS.fizzDomeWidth;   // its 1 px band
   for (const k of Object.keys(r)) if (!(k in DEFAULT_PARAMS)) delete r[k];
   r.v = PARAMS_VERSION;
   return r as Partial<Params>;
@@ -1766,6 +1772,8 @@ export const PARAM_META: Record<string, { group: string; label?: string; help?: 
   fizzBlick: { help: 'Specular pinpoint on the lit side of bubbles of 2.5 px radius and up: neutral white room light (dimmed by brightness only), placed where the lit rim meets the dark core. 0 = none.', group: 'Bubble', label: 'fizz blick', min: 0, max: 1, step: 0.05 },
   fizzPhys: { help: 'How much each bubble is lit where it is: its rim brightens near the open surface, the lit wall and the front glass and dims in the depth of a dark liquid, the bright side of its ring and its pinpoint turn toward the light it actually gets (world-up), and foam under the desk-view lid is seen clear from above. 0 = the explicit look everywhere (fizzShadeOff / fizzBlick / fizzDepth as set).', group: 'Bubble', label: '· fizz physical light', min: 0, max: 1, step: 0.01 },
   fizzFloat: { help: 'Foam floating on the surface: a parked bubble of radius r takes the effective Bond number b = gain x (r / capillary length)², and the bigger it is the more it rides up as a thin, mostly clear dome above the surface with a bright thin ring at the waterline, its cavity below fading; small ones hang under it, round. Size-dependent in absolute terms: fizz size var spreads the foam between the two. A bubble arriving at the surface morphs into its dome as it settles; a rising one stays round. 0 = every bubble hangs round under the surface (as before).', group: 'Bubble', label: '· foam float', min: 0, max: 1000, step: 1 },
+  fizzDomeDark: { help: 'Foam float: how much darker than the bubble rim colour the floating dome\'s upper contour (its outline) is drawn: rgb x (1 - this). 0 = the rim colour.', group: 'Bubble', label: '· dome contour dark', min: 0, max: 1, step: 0.01 },
+  fizzDomeWidth: { help: 'Foam float: the width in px of the floating dome\'s upper contour, a band just inside its arc. 1 = a 1 px line.', group: 'Bubble', label: '· dome contour px', min: 1, max: 2, step: 0.1 },
   fizzSource: { help: 'Where bubbles are born. Scattered: anywhere in the liquid, recycled at the side the flow comes from. Spring: every bubble is born at one point, so they rise as a stream, like an aquarium airstone or an underwater spring. The spring is fixed in the tube and works at any tilt while the liquid covers it, at a steady rate (spring rate): a tilt that shortens the path of the bubbles shows fewer of them rather than a faster stream. With foam life > 0 the glass holds the gas the stream carries into it: at the bore wall the bubbles slide along the glass (one arriving onto another joins it) and let go after about foam life s, so the stream bends along the wall instead of ending there; at a closed end they gather as foam. When a free slug slides off the spring, new bubbles are born scattered instead, and once the liquid is back over it the spring takes its births back over about 3 s. Bubbles already rising keep their paths.', group: 'Bubble', label: 'fizz source', min: 0, max: 1, step: 1, options: ['scattered', 'spring'] },
   fizzSourceX: { help: 'Spring: position along the liquid column as it sits at home, 0 = home end, 1 = the surface (a fraction of the liquid, so it stays submerged as the column changes; a free slug sliding away leaves it behind).', group: 'Bubble', label: '· spring along', min: 0, max: 1, step: 0.01 },
   fizzSourceY: { help: 'Spring: position across the bore, 0 = top wall, 1 = bottom wall (the whole bubble stays inside).', group: 'Bubble', label: '· spring across', min: 0, max: 1, step: 0.01 },

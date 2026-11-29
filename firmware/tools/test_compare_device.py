@@ -247,9 +247,11 @@ def main():
     ap.add_argument('--foam-float', type=float, nargs='*', default=[0, 220], help='the foam scene\'s fizzFloat values (default 0 220; 0 also against --foam-ref)')
     ap.add_argument('--sweep', type=float, nargs='*', default=[440], help='fizzFloat values of the arrival sweep (one bubble of the largest class, x_target - dx r for dx 1.2 .. 0: act 0 -> 1), replay vs native each frame')
     ap.add_argument('--sweep-save', default=None, help='a directory: the sweep\'s frames (native, sim) as PNGs')
+    ap.add_argument('--foam-set', action='append', default=[], metavar='NAME=VALUE', help='a param over the fixture for the foam scene and the sweeps (repeatable; no --foam-ref comparison then)')
     ap.add_argument('--foam-ref', default='d438da4', help='a revision whose native foam scene fizzFloat 0 must equal byte for byte (its firmware/ and spec/ built alike; \'\': none)')
     ap.add_argument('fixture', nargs='?', default=str(ROOT / 'firmware/tools/testdata/tilted-fizz-board-look-lid.json'))
     a = ap.parse_args()
+    foamSet = {k: json.loads(v) for k, v in (x.split('=', 1) for x in a.foam_set)}
     lcd = a.board == 'lcd316'
     if not lcd: a.res = '240'
     params = {**json.load(open(a.fixture)), 'fizz': False}
@@ -314,20 +316,22 @@ def main():
             refDir = tmp / 'ref'; refDir.mkdir()
             tar = subprocess.run(['git', 'archive', a.foam_ref, 'firmware/src', 'spec'], cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout
             subprocess.run(['tar', '-x', '-C', str(refDir)], input=tar, check=True)
-            for name, extra in (('fr', ['-DFOAM_ANALYTIC']), ('frm', [])):
+            refFields = set(re.findall(r'\{"(\w+)", \'[fibc]\'', (refDir / 'firmware/src/gen/params_gen.h').read_text()))
+            refFloat = 'fizzFloat' in refFields   # a reference with floating foam: every fizzFloat and the sweeps compared
+            for name, extra in (('fr', ['-DFOAM_ANALYTIC']), ('frm', [])) + ((('frs', ['-DFOAM_ANALYTIC', '-DFOAM_SWEEP']),) if refFloat else ()):
                 subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++17', '-O2', '-ffp-contract=off', '-fno-strict-aliasing', *extra,
                                 *(['-DBOARD_LCD316', *boardtag.res_flags(a.res, 2)] if lcd else []),
                                 '-I', str(tmp), '-I', str(refDir / 'firmware/src'), '-I', str(refDir / 'spec'),
                                 str(tmp / 'f.cpp'), str(refDir / 'firmware/src/physics.cpp'), '-o', str(tmp / name)], check=True)
         devG = {}   # (phys, float) -> the native analytic canvas
         for ph, fl in [(ph, fl) for fl in a.foam_float for ph in phys]:
-            fp = {**fixture, 'fizz': True, 'fizzSource': 1, 'fizzPhys': ph, 'fizzFloat': fl}
+            fp = {**fixture, 'fizz': True, 'fizzSource': 1, 'fizzPhys': ph, 'fizzFloat': fl, **foamSet}
             fscript = [f'P {k}={fmt(v)}' for k, v in fp.items() if k != 'v']
             fscript += [f'S {i} {STATE[t]["fillTarget"]} {STATE[t]["light"]} {STATE[t]["backTilt"]}' for i, t in enumerate(names)]
-            tag = f'fizzPhys {ph:g}, fizzFloat {fl:g}'
+            tag = f'fizzPhys {ph:g}, fizzFloat {fl:g}' + ('' if not foamSet else ', ' + ', '.join(f'{k} {v}' for k, v in foamSet.items()))
             outs = {}
-            if a.foam_ref and fl == 0:   # fizzFloat 0: the reference revision's native output byte for byte (no fizzFloat there)
-                rscript = [l for l in fscript if not l.startswith('P fizzFloat=')]
+            if a.foam_ref and not foamSet and (fl == 0 or refFloat):   # the reference revision's native output byte for byte (its params only)
+                rscript = [l for l in fscript if not l.startswith('P ') or l[2:].split('=')[0] in refFields]
                 for name, ref in (('f', 'fr'), ('fm', 'frm')):
                     mine = subprocess.run([str(tmp / name)], input='\n'.join(fscript) + '\n', stdout=subprocess.PIPE, text=True, check=True).stdout
                     theirs = subprocess.run([str(tmp / ref)], input='\n'.join(rscript) + '\n', stdout=subprocess.PIPE, text=True, check=True).stdout
@@ -357,19 +361,24 @@ def main():
             build('fs', ['-DFOAM_ANALYTIC', '-DFOAM_SWEEP']); build('fso', ['-DFOAM_ANALYTIC', '-DFOAM_SWEEP', '-DFIZZ_FLOAT_DRAW_OFF'])
             ph = float(fixture.get('fizzPhys', 0))
             for fl in a.sweep:
-                fp = {**fixture, 'fizz': True, 'fizzSource': 1, 'fizzFloat': fl}
-                worstS = 0; bigS = 0; nS = 0; nf = 0
+                fp = {**fixture, 'fizz': True, 'fizzSource': 1, 'fizzFloat': fl, **foamSet}
+                worstS = 0; bigS = 0; nS = 0; nf = 0; refSame = 0
                 for j, dx in enumerate(SWEEP_DX):
                     fscript = [f'P {k}={fmt(v)}' for k, v in fp.items() if k != 'v']
                     fscript += [f'S {i} {STATE[t]["fillTarget"]} {STATE[t]["light"]} {STATE[t]["backTilt"]}' for i, t in enumerate(names)] + [f'W {dx}']
                     fd = subprocess.run([str(tmp / 'fs')], input='\n'.join(fscript) + '\n', stdout=subprocess.PIPE, text=True, check=True).stdout
+                    if a.foam_ref and refFloat and not foamSet:   # the reference's sweep frame byte for byte
+                        rscript = [l for l in fscript if not l.startswith('P ') or l[2:].split('=')[0] in refFields]
+                        refSame += fd == subprocess.run([str(tmp / 'frs')], input='\n'.join(rscript) + '\n', stdout=subprocess.PIPE, text=True, check=True).stdout
                     W, H, TH, Y0, devS, jobS = cd.parse_dump(fd, fp)
                     if sprites: jobS['sprites'] = sprites
                     jobS['fizzLoad'] = fizz_load(fd); nf += sum(len(t['slots']) for t in jobS['fizzLoad'] if t)
                     refS = cd.render_ref(jobS, str(tmp), env, cache)
                     n, big, worst = off(devS, refS, a.tolerance); nS += n; bigS += big; worstS = max(worstS, worst)
                     if a.sweep_save: save(Path(a.sweep_save) / f'sweep-float{fl:g}-{j}-dx{dx:g}', W, H, devS, refS, devS)
-                check(nf == len(SWEEP_DX) and bigS == 0, f'arrival sweep, fizzFloat {fl:g}, fizzPhys {ph:g}, dx {SWEEP_DX[0]:g} .. {SWEEP_DX[-1]:g} r ({len(SWEEP_DX)} frames): replay vs native {nS} px off, {bigS} > {a.tolerance}/255, worst {worstS}')
+                if a.foam_ref and refFloat and not foamSet:
+                    check(refSame == len(SWEEP_DX), f'arrival sweep, fizzFloat {fl:g}: native equals {a.foam_ref}\'s byte for byte in {refSame} of {len(SWEEP_DX)} frames')
+                check(nf == len(SWEEP_DX) and bigS == 0, f'arrival sweep, fizzFloat {fl:g}, fizzPhys {ph:g}{"" if not foamSet else ", " + str(foamSet)}, dx {SWEEP_DX[0]:g} .. {SWEEP_DX[-1]:g} r ({len(SWEEP_DX)} frames): replay vs native {nS} px off, {bigS} > {a.tolerance}/255, worst {worstS}')
                 # the limit: act just above 0 (b_draw ~1e-4 .. 1e-3) drawn as a dome against the same frame drawn as today
                 # (native -DFIZZ_FLOAT_DRAW_OFF, sim job floatDrawOff), each side
                 for dx in LIMIT_DX:

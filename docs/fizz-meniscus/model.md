@@ -82,7 +82,7 @@ sits ~0.5 r higher than its physical wall image), astra-model3.md (shape fit in 
 - Drawing: act = smoothstep(clamp((1 - |f.x - x_target| / r) 1.1)) for parked foam (0 rising), b_draw = b act.
   Pieces anchored on today's disc pivot (= Astra's c_s / L_a at sF 1; without a lid the waterline is today's disc top):
   cavity (ellipsoid surrogate, wall/surface by d438da4's sF, contrast x (1 - 0.9 q)); waterline ring (dry-air ellipse,
-  near 0.70 q / far 0.35 q, light colour; a capsule below ~1 px minor axis); dome (outline FIZZ_DOME_OUTLINE 0.85 q (0.60, then the user: "a little darker")
+  near 0.70 q / far 0.35 q, light colour; a capsule below ~1 px minor axis); dome (outline FIZZ_DOME_OUTLINE 0.85 q (0.60, then the user: "a little darker"); colour x (1 - fizzDomeDark), band width fizzDomeWidth 1..2 px (params v38; width adds no per-pixel work)
   in the rim colour — taste: the film's grazing reflection is its silhouette; 0.12 vanished on the cream lid — film
   0.025 q, highlight 0.30 q). One write per pixel. Firmware: planDome / DomePlan (PSRAM, per tube) / domeRowT (flash).
 - Stand-in review (Opus; Astra out of credits): M1 waterline blob at b -> 0 and doubled edge-on ring, M2 side-chart

@@ -68,7 +68,7 @@ if (Array.isArray(job.fizzLoad)) job.fizzLoad.forEach((t: { bodyH: number; slots
 });
 if (job.fizzSteps) fizzJob(job.fizzSteps);
 else {
-  renderFrame(tubes, tubeParams(job.params));   // each tube at its own px scale (LW_RES tube widths)
+  renderFrame(tubes, tubeParams({ ...DEFAULT_PARAMS, ...job.params }));   // each tube at its own px scale (LW_RES tube widths); a field the job leaves out at its default, as the native side's PRESET_DEFAULT
   fs.writeFileSync(process.argv[3], Buffer.from(fb.buffer, fb.byteOffset, fb.byteLength));
   console.log('ok');
 }

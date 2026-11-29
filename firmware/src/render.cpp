@@ -3576,7 +3576,8 @@ static_assert(sizeof(BubblePlan) == 64, "one cache line a bubble");
 // light's colour (white through the dimmer: the pinpoint's).
 struct DomePlan {
   float sd, axC, sxC, syC, Xc, oL, Aw, Bw, Lh, sW, kW, iW, jW, oA, axA, ayA, iA, jA, Xa, oH, iex2, iey2, hAmp, tR, qW, cavK, popD;
-  uint16_t cLight;
+  float oIn;                 // the outline band's inner edge over a pixel, 0.5 - fizzDomeWidth (-0.5: the 1 px band)
+  uint16_t cLight; int16_t tDark;   // tDark: the outline's rim colour toward black, fizzDomeDark in 1/256 (0: the rim colour)
 };
 
 struct MarkPlan {
@@ -6880,7 +6881,7 @@ static float __attribute__((noinline, optimize("fp-contract=off"))) fizzEndClamp
 // the waterline pinned to today's disc top. b_draw 0: the bubble stays today's (byte for byte). -DFIZZ_FLOAT_DRAW_OFF
 // (test_compare_device's limit check): parked at pf(b), drawn as today.
 static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f, BubblePlan &b, MarkPlan &mp, float fx, float tgt, float r, float m,
-                                               float sF, int sqQ, float popD, uint16_t blickC, bool lidOn) {
+                                               float sF, int sqQ, float popD, uint16_t blickC, bool lidOn, const Params &p) {
 #ifdef FIZZ_FLOAT_DRAW_OFF
   return;
 #endif
@@ -6913,6 +6914,7 @@ static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f
   const float hx = (0.2f * (Ja * sh.F)) * r, hy = (0.25f * sh.rho) * r, ex2 = hx * hx + 0.25f, ey2 = hy * hy + 0.25f;
   dp.iex2 = 1 / ex2; dp.iey2 = 1 / ey2; dp.hAmp = 0.3f * (sh.q * fmn(1, (2 * (hx * hy)) * rsqrtApprox(ex2 * ey2)));
   dp.tR = fmn(0.45f, (0.18f * sh.rho) * r); dp.qW = sh.q; dp.cavK = 1 - 0.9f * sh.q; dp.popD = popD; dp.cLight = blickC;
+  dp.oIn = 0.5f - clampf(p.fizzDomeWidth, 1, 2); dp.tDark = (int16_t)(int)(clampf(p.fizzDomeDark, 0, 1) * 256 + 0.5f);   // (inside the cap: no wider support)
   // the support: every piece's reach (the cavity's AA 1 px, the waterline's and the dome's first-order distance 2 px)
   const float oMax = fmx(fmx(axC * r + 1, oL + Aw + 2), oA + axA + 2), oMin = fmn(-axC * r - 1, oL - Aw - 2);
   const float latR = fmx(fmx(sh.m * r + 1, Bw + 2), ayA + 2);
@@ -6936,7 +6938,7 @@ static inline float domeRecip(float x) { const float q = rsqrtApprox(x); return 
 // the row visits the union of its pieces' chords only. d: the cavity's disc (discOf, discRowOf's per-row fields: wallT
 // the cavity's, x the surface's transmission and cavK), wallT0 the dry pieces' fade, cRim / cLight this row's colours.
 // A pixel whose dry pieces are all under 1e-3: the cavity's write alone, as discRowT. Flash (few bubbles), noinline.
-static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, const DiscRow &d, const DomePlan &dp, float wallT0, uint16_t cLight) {
+static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, const DiscRow &d, const DomePlan &dp, float wallT0, uint16_t cLight, uint16_t cOut) {
   const float dy = d.dy, ady = fabsf(dy), Y = dy * dp.syC, Y2 = Y * Y, r = d.r, wallT = d.wallT, qW = dp.qW;
   // the row's reach in o: the cavity's chord, the waterline's box, the dome's box past Xa
   float lo = 1e30f, hi = -1e30f;
@@ -6973,7 +6975,7 @@ static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, 
     // the dome (its outline, film, highlight) and the waterline ring, through dry air
     const float dA = domeDist(o - dp.oA, dy, dp.iA, dp.jA), clipA = clampf(o - dp.Xa + 0.5f, 0, 1), inA = clampf(0.5f - dA, 0, 1);
     const float covD = fmx(inA * clipA, covW);
-    const float aO = FIZZ_DOME_OUTLINE * qW * (inA - clampf(-0.5f - dA, 0, 1)) * clipA * wallT0;
+    const float aO = FIZZ_DOME_OUTLINE * qW * (inA - clampf(dp.oIn - dA, 0, 1)) * clipA * wallT0;
     const float uh = o - dp.oH, nh = uh * uh * dp.iex2 + dy * dy * dp.iey2;
     const float aF = 0.025f * qW * covD * wallT0, aH = dp.hAmp * fmx(0, 1 - nh) * covD * wallT0;
     const float aR = qW * (0.35f + 0.35f * clampf(0.5f - u, 0, 1)) * sR * wallT0;
@@ -6981,7 +6983,7 @@ static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, 
     uint16_t *const px = row + (x0 + step * ix);
     if (!(aO >= 1e-3f) && !(aL >= 1e-3f)) { if (a1 > 0) rowPxa(px, 0, c1, a1); continue; }   // the cavity alone: discRowT's write
     const float wC = a1 * (1 - aO) * (1 - aL), wO = aO * (1 - aL), A = wC + wO + aL;
-    const uint16_t cX = wO > 0 ? (wC > 0 ? blend565(c1, d.cRim, wO * domeRecip(wC + wO)) : d.cRim) : c1;
+    const uint16_t cX = wO > 0 ? (wC > 0 ? blend565(c1, cOut, wO * domeRecip(wC + wO)) : cOut) : c1;
     rowPxa(px, 0, aL > 0 ? blend565(cX, cLight, aL * domeRecip(A)) : cX, A);
   }
 }
@@ -7047,7 +7049,7 @@ FIZZ_IRAM float __attribute__((noinline)) Tube::planBubble(const Fizz &f, const 
   b.iyA = (int16_t)(int)ffloor(f.y - ry - 1); b.iyB = (int16_t)(int)fceil(f.y + ry);
   b.y = f.y; b.m = m; b.pop = vPop ? popA : pop;
   if (sF > 0) b.pop = b.pop * (1 - sF * fl.lfRefl);   // the surface's transmission (sim popW)
-  if (bd && fl.flOn && f.life != 0 && tgt == tgt) planDome(fl, f, b, *plan, fx, tgt, r, m, sF, sqQ, vPop ? popA : pop, ff.blickC, lid.on);   // floating foam
+  if (bd && fl.flOn && f.life != 0 && tgt == tgt) planDome(fl, f, b, *plan, fx, tgt, r, m, sF, sqQ, vPop ? popA : pop, ff.blickC, lid.on, p);   // floating foam
   b.vPop = vPop; b.kV = p.vertical ? fizzVeilK(f, kR, kL, fx, fizzSurf[fy], fizzSurfL[fy]) * popA : 0;
 #ifdef FIZZ_PROF
   fizzProf[FZ_BUBBLES]++; FZ_ADD(fizzProf, FZ_CYC_SETUP, fb0);
@@ -7219,7 +7221,8 @@ void Tube::domeRows(const BubblePlan &b, int r0, int r1) {
     d.cRim = look->cRim[b.lvl][iy];
     d.cBlick = shF ? shade565(b.cBlick, shF[iy]) : b.cBlick;
     TCLIP(FB + iy * PANEL_W, PANEL_W);
-    domeRowT(FB + iy * PANEL_W, b.ixa, b.ixb, d, dp, wallT0, shF ? shade565(dp.cLight, shF[iy]) : dp.cLight);
+    domeRowT(FB + iy * PANEL_W, b.ixa, b.ixb, d, dp, wallT0, shF ? shade565(dp.cLight, shF[iy]) : dp.cLight,
+             dp.tDark > 0 ? blend565T(d.cRim, 0, dp.tDark) : d.cRim);   // the outline's colour (fizzDomeDark)
   }
 }
 static inline int ifloor(float x) { const int i = (int)x; return i - (x < i); }   // floor for |x| < 2^31

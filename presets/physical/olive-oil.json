@@ -1,5 +1,5 @@
 {
-  "v": 37,
+  "v": 38,
   "tubeHeight": 60,
   "hoursY": 0,
   "minutesY": 180,
@@ -90,6 +90,8 @@
   "fizzBlick": 0.6,
   "fizzPhys": 0,
   "fizzFloat": 0,
+  "fizzDomeDark": 0,
+  "fizzDomeWidth": 1,
   "fizzSource": 0,
   "fizzSourceX": 0.2,
   "fizzSourceY": 1,

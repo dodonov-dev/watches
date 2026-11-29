@@ -96,6 +96,8 @@ struct Params {
   float fizzBlick;
   float fizzPhys;
   float fizzFloat;
+  float fizzDomeDark;
+  float fizzDomeWidth;
   float fizzSource;
   float fizzSourceX;
   float fizzSourceY;
@@ -194,8 +196,8 @@ struct Params {
   float ambientLight;
 };
 
-#define PARAMS_NUM_FIELDS 188
-#define PARAMS_SCHEMA_CRC 0x28021fc0u  // field names+types; guards the NVS blob
+#define PARAMS_NUM_FIELDS 190
+#define PARAMS_SCHEMA_CRC 0x6b6667f0u  // field names+types; guards the NVS blob
 
 // Field table for serial/GATT/JSON access: name, type code (i/f/b/c), byte offset, px = a design-px
 // dimension scaled to the board's canvas: 1 by the tube's px scale, 2 by it and rounded, 3 by the liquid's
@@ -294,6 +296,8 @@ static const ParamField PARAM_FIELDS[PARAMS_NUM_FIELDS] = {
   {"fizzBlick", 'f', (uint16_t)offsetof(Params, fizzBlick), 0},
   {"fizzPhys", 'f', (uint16_t)offsetof(Params, fizzPhys), 0},
   {"fizzFloat", 'f', (uint16_t)offsetof(Params, fizzFloat), 0},
+  {"fizzDomeDark", 'f', (uint16_t)offsetof(Params, fizzDomeDark), 0},
+  {"fizzDomeWidth", 'f', (uint16_t)offsetof(Params, fizzDomeWidth), 0},
   {"fizzSource", 'f', (uint16_t)offsetof(Params, fizzSource), 0},
   {"fizzSourceX", 'f', (uint16_t)offsetof(Params, fizzSourceX), 0},
   {"fizzSourceY", 'f', (uint16_t)offsetof(Params, fizzSourceY), 0},
@@ -394,7 +398,7 @@ static const ParamField PARAM_FIELDS[PARAMS_NUM_FIELDS] = {
 
 // from presets/1.json
 static const Params PRESET_1 = {
-  37, // v
+  38, // v
   72.0f, // tubeHeight
   0.0f, // hoursY
   168.0f, // minutesY
@@ -486,6 +490,8 @@ static const Params PRESET_1 = {
   0.6f, // fizzBlick
   0.0f, // fizzPhys
   0.0f, // fizzFloat
+  0.0f, // fizzDomeDark
+  1.0f, // fizzDomeWidth
   0.0f, // fizzSource
   0.2f, // fizzSourceX
   1.0f, // fizzSourceY
