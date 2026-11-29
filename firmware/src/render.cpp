@@ -6923,7 +6923,7 @@ static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f
 }
 // The dome's outline weight x q (bubble rim colour; a thin film reflects most near grazing: its silhouette is the film's
 // strongest feature; sim FIZZ_DOME_OUTLINE).
-#define FIZZ_DOME_OUTLINE 0.6f
+#define FIZZ_DOME_OUTLINE 0.85f
 // The signed distance px of (u, w) to the ellipse u^2 iA + w^2 iB = 1, first order: (n^2 - 1) / |grad n^2|.
 static inline float domeDist(float u, float w, float iA, float iB) {
   const float n2 = u * u * iA + w * w * iB, gx = u * iA, gy = w * iB, g2 = gx * gx + gy * gy;

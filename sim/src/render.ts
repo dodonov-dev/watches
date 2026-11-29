@@ -1541,7 +1541,7 @@ const fizzLidV32 = (l: FizzLid | null, v: number): FizzLid | null => l && l.view
 const FIZZ_MM_PX = F(F(DESIGN_MM_PER_PX) / F(PX_SCALE_FIZZ));
 /** The floating dome's outline weight x q (bubble rim colour; a thin film reflects most near grazing, so its silhouette is
  *  the film's strongest feature). Firmware FIZZ_DOME_OUTLINE. */
-const FIZZ_DOME_OUTLINE = 0.6;
+const FIZZ_DOME_OUTLINE = 0.85;
 /** Test switch (render-ref job floatDrawOff; firmware -DFIZZ_FLOAT_DRAW_OFF): floating foam parks at pf(b) but is drawn as today. */
 let fizzFloatDrawOff = false;
 export const setFizzFloatDrawOff = (off: boolean): void => { fizzFloatDrawOff = off; };
