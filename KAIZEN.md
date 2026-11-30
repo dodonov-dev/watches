@@ -954,11 +954,8 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - Depth budget caps scar width: at 0.7 total relief a scar wider than ~9 mm on the R30 flanks is no longer concave. Bigger scars need a deeper budget or a thicker wall.
 - relief_natural.py caches the hull depth (out-coupon/relief-c-natural-depth.npy): a build takes ~3 s. relief_c.py could read the same cache.
 
-## 2026-11-26 simplified Schleiferbock stencils
-- Stencil glow previews blur by a guessed 0.3 mm; measure the real spread from a photo of a lit stencil behind the 1.3 skin.
-- `schleiferbock_stencils.inscribed_w` caps at 4.0 (search limit 2.0): wrong for anything wider.
-- Simplified Schleiferbock stencils have no STEP (polyline apertures made the old one 9 MB); export splines if a STEP is wanted.
-- Simplified goat head has no eye: an island needs bridges; in the "sparks" type it could stand on the floor.
+## 2026-11-25 pebble logo LED hotspot (side note)
+- Schleiferbock "sparks" slits (0.3–0.4 wide in a 1.6 stencil) will pass little light under any indirect/diffuse logo lighting; they need a thin mask zone (Fable).
 
 ## 2026-11-26 seam coupon (plate _13)
 - Slicer CLIs drop a changed project setting unless it is also listed in `different_settings_to_system` (OrcaSlicer 2.5.0; seen with `wall_sequence`). Per-object keys in `model_settings.config` are taken as is.
@@ -968,6 +965,12 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - `make_plate.py` could paint the full shells too: cavity wall in the slot and notch zones, edge routes in the foot and dome bands; plus a seam blocker over the front as a safety net (untested).
 - Seam route finder works on y(x) of the back contour: fine within ~0.45 of the half width, artefacts on the shoulders.
 - The coupon STLs differ only in the id notches (5 MB each); one STL plus notch modifiers on the plate would do.
+
+## 2026-11-26 simplified Schleiferbock stencils
+- Stencil glow previews blur by a guessed 0.3 mm; measure the real spread from a photo of a lit stencil behind the 1.3 skin.
+- `schleiferbock_stencils.inscribed_w` caps at 4.0 (search limit 2.0): wrong for anything wider.
+- Simplified Schleiferbock stencils have no STEP (polyline apertures made the old one 9 MB); export splines if a STEP is wanted.
+- Simplified goat head has no eye: an island needs bridges; in the "sparks" type it could stand on the floor.
 
 ## 2026-11-26 seam on the full shells (plate _15)
 - Bambu Studio's CLI places the shells 2.00 mm off in y from make_plate's nominal position (object centre), cause unknown; `seam_shell.py check` takes the frame from the outer walls' bounding box instead.
