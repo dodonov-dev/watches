@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Translucent-logo coupons (AMS co-print test, X1E): slices of the printed housings round their logo spot, the logo
-running through the wall in translucent PLA (filament 3), the rest in the body filament (1 = white matte pebble, 2 = black
-matte roly-poly). {pebble E relief N1, roly-poly round 8 + keeper} x {E+H, Schleiferbock simple wheel, gear}.
+running through the wall in translucent PLA (filament 2), the rest in the body filament 1 (white matte pebble / black matte
+roly-poly: one plate per housing). {pebble E relief N1, roly-poly round 8 + keeper} x {E+H, Schleiferbock simple wheel, gear}.
 
   logo prism   the 2D outline in the logo's tangent plane (u right, v up, both seen from OUTSIDE: it reads as drawn),
                extruded along the logo's outward axis n from 1 mm outside the shell to past its inner side
@@ -19,7 +19,7 @@ Frames (print frame = the STL's own: pebble rim on the bed; roly-poly seam ring 
   ~/.venvs/cad/bin/python cad/desk/translucent_logo_coupons.py            (~1 min; --frame also re-derives the pebble's
                                                                            logo centre from smooth.py: +3 min)
 Writes to-print/logo-coupon-translucent-{pebble,rolypoly}-{eh,wheel,gear}-{body,logo}.stl, the plate
-to-print/_23_plate_translucent_logo_coupons.3mf (through make_plate.py) and out-coupons/translucent-logo-coupons.{txt,png},
+to-print/_23a_plate_translucent_logo_pebble.3mf, _23b_plate_translucent_logo_rolypoly.3mf (through make_plate.py) and out-coupons/translucent-logo-coupons.{txt,png},
 out-coupons/translucent-logo-plate.png.
 """
 import sys, os, math, json, pathlib, subprocess
@@ -44,7 +44,8 @@ BOTTOM = 4.0                                   # flat bottom cut this far below 
 OUT_W = 1.0                                    # the prism starts this far outside the tangent plane
 SEG = 96
 MIN_W = 0.5                                    # thinnest logo feature / body strip wanted (0.4 nozzle)
-PLATE = "_23_plate_translucent_logo_coupons.3mf"
+PLATES = {"pebble": ("_23a_plate_translucent_logo_pebble.3mf", "#FFFFFF"),      # body filament 1 (matte), logos 2
+          "rolypoly": ("_23b_plate_translucent_logo_rolypoly.3mf", "#000000")}
 
 # pebble (smooth.py, round E = C's logo): FRONT_LOGO "front", 14 x 8.83 letters, centre s from front_logo_wz (B, 2026-11-23)
 PEB_STL = TP / "pebble-E-shell-relief-N1.stl"
@@ -60,7 +61,6 @@ ROLY_STL = HERE / "out-rolypoly" / "keeper" / "body.stl"   # = rolypoly-r8-body.
 ROLY_BACK = 16.0                               # back cut plane this far behind the tangent plane (the wall turns away on +u)
 
 KINDS = ("eh", "wheel", "gear")
-FILAMENTS = (1, 2)                             # body filament: pebble, roly-poly; the logos: 3
 
 
 def check(c, msg):
@@ -327,7 +327,7 @@ def main():
 
     logos = {k: logo_cs(k) for k in KINDS}
     results = {}
-    for H, fil in ((peb, FILAMENTS[0]), (roly, FILAMENTS[1])):
+    for H in (peb, roly):
         for k in KINDS:
             r = build_coupon(H, k, logos[k], depth[H.key])
             sl, lg, bd = r["slice"], r["logo"], r["body"]
@@ -358,7 +358,7 @@ def main():
             foot = sl.slice(zb + 0.1)
             fb = foot.bounds()
             foot_w = thinnest(foot, hi=8.0)[0]
-            res = dict(H=H, k=k, fil=fil, r=r, sb=sb, sg=sg, ov=ov, vsum=vsum, flush=d, nflush=nv, tw=(tw_d, tw_m, tw_d_at),
+            res = dict(H=H, k=k, r=r, sb=sb, sg=sg, ov=ov, vsum=vsum, flush=d, nflush=nv, tw=(tw_d, tw_m, tw_d_at),
                        st=(st_d, st_m, st_d_at, st_m_at), area=(area_d, area_m), band=(float(zl.min() - zb), float(zl.max() - zb)),
                        height=float(zall.max() - zb), oh=oh, foot=(foot.area(), fb, foot_w))
             results[(H.key, k)] = res
@@ -375,7 +375,7 @@ def main():
 # ---- report / pictures / plate ---------------------------------------------------------------------------------------
 def write_report(R, peb, roly, pinfo, extra):
     import rolypoly as rp
-    L = ["TRANSLUCENT LOGO COUPONS (translucent_logo_coupons.py, 2026-11-30): AMS co-print test, X1E 0.4, plate " + PLATE,
+    L = ["TRANSLUCENT LOGO COUPONS (translucent_logo_coupons.py, 2026-11-30): AMS co-print test, X1E 0.4, plates " + " / ".join(v[0] for v in PLATES.values()),
          "[d] designed, [m] measured on the exported meshes. Print frame = the housing's own (pebble rim on the bed, 15 deg leaning "
          "face; roly-poly seam ring on the bed = body z - 22); each coupon keeps it, its bottom a flat cut on the bed.",
          f"sources      pebble {PEB_STL.relative_to(HERE)} (on plate _22); roly-poly {ROLY_STL.relative_to(HERE)} (= rolypoly-r8-body.stl "
@@ -446,39 +446,40 @@ def render(R):
 
 
 def plate(R):
-    """Two rows (pebble back, roly-poly front), the prime tower clear behind-right (template: 164.9, 216)."""
-    objs = []
-    xs = (70.0, 112.0, 154.0)
-    ys = {"pebble": 150.0, "rolypoly": 100.0}
-    for (hk, k), r in R.items():
-        x, y = xs[KINDS.index(k)], ys[hk]
-        stem = f"logo-coupon-translucent-{hk}-{k}"
-        cfg = {"brim_type": "outer_only", "brim_width": "5"} if r["height"] / max(r["foot"][2], 1e-6) > 4 else {}
-        r["brim"] = bool(cfg)
-        objs.append([f"translucent logo {hk} {k}", [[f"{stem}-body.stl", r["fil"], f"{hk} body"], [f"{stem}-logo.stl", 3, "logo (translucent)"]],
-                     cfg, x, y, False])
-    fil = [dict(settings_id="Bambu PLA Matte @BBL X1C", colour="#FFFFFF", **MATTE),
-           dict(settings_id="Bambu PLA Matte @BBL X1C", colour="#000000", **MATTE),
-           dict(settings_id="Bambu PLA Translucent @BBL X1C", colour="#CFE8F2", **TRANSLUCENT)]
-    env = dict(os.environ, PLATE_OUT=PLATE, PLATE_OBJECTS=json.dumps(objs), PLATE_FILAMENTS=json.dumps(fil))
-    subprocess.run([sys.executable, str(HERE / "make_plate.py")], env=env, check=True)
-    # top view of the layout
+    """One plate per housing, two filaments each (1 = the body's matte, 2 = translucent): no layer swaps between the bodies.
+    The coupons in a row in front of the template's prime tower (164.9, 216; ~35 wide), brims clear of its brim."""
     import pyvista as pv
-    pl = pv.Plotter(off_screen=True, window_size=(1100, 1100))
-    pl.add_mesh(pv.Box(bounds=(0, 256, 0, 256, -1, 0)), color="#cfd3d6")
-    pl.add_mesh(pv.Box(bounds=(164.864, 164.864 + 35, 215.978, 215.978 + 25, 0, 2)), color="#b04040", opacity=0.5)
-    for (hk, k), r in R.items():
-        x, y = xs[KINDS.index(k)], ys[hk]
-        allv = np.vstack([np.asarray(r["r"][p].to_mesh().vert_properties)[:, :3] for p in ("body", "logo")])
-        c = (allv.min(0) + allv.max(0)) / 2
-        for part, col in (("body", "#f2f0ea" if hk == "pebble" else "#2b2b2b"), ("logo", "#ff8c1a" if hk == "pebble" else "#33d6ff")):
-            T = tm(r["r"][part])
-            T.vertices = T.vertices - [c[0] - x, c[1] - y, allv[:, 2].min()]
-            pl.add_mesh(pv.wrap(T), color=col)
-        pl.add_point_labels([[x, y - 14, 25]], [f"{hk} {k}"], font_size=14, shape_opacity=0.0, always_visible=True)
-    pl.add_text("plate _23 top view (bed 256 x 256; red: prime tower ~35 wide at the template's 164.9, 216)", font_size=10, color="black")
-    pl.view_xy()
-    pl.camera.parallel_projection = True
+    xs, y = (50.0, 90.0, 130.0), 195.0
+    pl = pv.Plotter(off_screen=True, window_size=(1600, 820), shape=(1, 2))
+    for col_i, (hk, (out, colour)) in enumerate(PLATES.items()):
+        objs = []
+        for k in KINDS:
+            r = R[(hk, k)]
+            stem = f"logo-coupon-translucent-{hk}-{k}"
+            cfg = {"brim_type": "outer_only", "brim_width": "5"} if r["height"] / max(r["foot"][2], 1e-6) > 4 else {}
+            r["brim"] = bool(cfg)
+            objs.append([f"translucent logo {hk} {k}", [[f"{stem}-body.stl", 1, f"{hk} body"], [f"{stem}-logo.stl", 2, "logo (translucent)"]],
+                         cfg, xs[KINDS.index(k)], y, False])
+        fil = [dict(settings_id="Bambu PLA Matte @BBL X1C", colour=colour, **MATTE),
+               dict(settings_id="Bambu PLA Translucent @BBL X1C", colour="#CFE8F2", **TRANSLUCENT)]
+        env = dict(os.environ, PLATE_OUT=out, PLATE_OBJECTS=json.dumps(objs), PLATE_FILAMENTS=json.dumps(fil))
+        subprocess.run([sys.executable, str(HERE / "make_plate.py")], env=env, check=True)
+        # top view
+        pl.subplot(0, col_i)
+        pl.add_mesh(pv.Box(bounds=(0, 256, 0, 256, -1, 0)), color="#cfd3d6")
+        pl.add_mesh(pv.Box(bounds=(164.864, 164.864 + 35, 215.978, 215.978 + 25, 0, 2)), color="#b04040", opacity=0.5)
+        for k in KINDS:
+            r, x = R[(hk, k)], xs[KINDS.index(k)]
+            allv = np.vstack([np.asarray(r["r"][p].to_mesh().vert_properties)[:, :3] for p in ("body", "logo")])
+            c = (allv.min(0) + allv.max(0)) / 2
+            for part, cl in (("body", "#f2f0ea" if hk == "pebble" else "#2b2b2b"), ("logo", "#ff8c1a" if hk == "pebble" else "#33d6ff")):
+                T = tm(r["r"][part])
+                T.vertices = T.vertices - [c[0] - x, c[1] - y, allv[:, 2].min()]
+                pl.add_mesh(pv.wrap(T), color=cl)
+            pl.add_point_labels([[x, y - 16, 25]], [k], font_size=12, shape_opacity=0.0, always_visible=True)
+        pl.add_text(f"{out} top view (bed 256; red: prime tower ~35 wide at 164.9, 216)", font_size=9, color="black")
+        pl.view_xy()
+        pl.camera.parallel_projection = True
     pl.screenshot(str(OUT / "translucent-logo-plate.png"))
 
 

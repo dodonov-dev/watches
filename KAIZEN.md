@@ -1332,10 +1332,10 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - `docs/edge-shade-session/scripts/*` (archived) hardcode the removed `watches-edge-shade` worktree path.
 - `cad/desk/make_plate.py`'s template `_7_plate_roly_poly_pebble.3mf` (round 7, untracked until this merge) could be replaced by the tracked `_7_..._ringE.3mf` if their print settings agree.
 
-## 2026-11-30 translucent logo coupons (plate `_23`)
-- This machine has no flatpak / Bambu Studio (the 11-26 CLI note is from the other box); `_23` was sliced with the Windows OrcaSlicer CLI from WSL (needs `--allow-newer-file` for the 02.09 template; prints nothing, exit code = Utils.hpp CLI_*). Re-slice in Bambu Studio before printing.
+## 2026-11-30 translucent logo coupons (plates `_23a` / `_23b`)
+- This machine has no flatpak / Bambu Studio (the 11-26 CLI note is from the other box); `_23a` / `_23b` were sliced with the Windows OrcaSlicer CLI from WSL (needs `--allow-newer-file` for the 02.09 template; prints nothing, exit code = Utils.hpp CLI_*). Re-slice in Bambu Studio before printing.
 - `~/.venvs/cad` here lacked manifold3d (stencil / slot / coupon scripts need it): installed 3.5.5 with uv. trimesh's path sections need networkx (not installed).
 - `make_plate.py`'s STL folder was hard-coded to /home/andrey (5b0c5b5 fixed only the template): now beside the script.
 - Flush matrix: Bambu's colour formula only (no measured pairs / GenericFlushPredictor); Bambu Studio's auto-calc may differ. Matte / Translucent values are diffs from BambuStudio master profiles, not the template's 02.09.01.70.
 - Pebble coupon's back cut (0.02 inside the flat inner face) also trims the inner ramp near the rim, in the bottom margin.
-- `_23` mixes white and black bodies: a change on every layer (347 changes, 157 g purge, 14 h). Two plates (pebble white+translucent, roly-poly black+translucent) sliced at 4.6 h / 44 g and 5.5 h / 73 g; not made (one plate asked).
+- One plate with white and black bodies cost a change on every layer (347 changes, 157 g purge, 14 h): split into `_23a` / `_23b`. The roly-poly's black -> translucent purge (637 mm3, ~0.5 g a change) is most of `_23b`'s 59 g; a measured Bambu flush value may be lower.
