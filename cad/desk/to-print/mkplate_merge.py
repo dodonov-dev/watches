@@ -7,12 +7,14 @@ support enforcers and settings.
    SET:NAME:KEY=VALUE (any number): a per-object setting for every object of OUT whose name contains NAME (replaced or added),
    e.g. SET:rolypoly-r8-body:support_type=tree(manual).
    ENF:ID=ENFORCER.stl,PART.stl: a support-enforcer part for ADD's item ID; ENFORCER.stl is in the frame of PART.stl, the
-   STL the item's mesh was made from (the plate scripts centre a mesh on its bounding box)."""
+   STL the item's mesh was made from (the plate scripts centre a mesh on its bounding box).
+   STL:NAME=PART.stl,X,Y: one more object straight from an STL, as it lies in the file, its centre at X, Y, no settings."""
 import sys, re, json, uuid, zipfile
 import numpy as np
 
 BASE, ADD, OUT = sys.argv[1:4]
-PLACE = {a.split("=")[0]: tuple(float(v) for v in a.split("=")[1].split(",")) for a in sys.argv[4:] if a[:4] not in ("SET:", "ENF:")}
+PLACE = {a.split("=")[0]: tuple(float(v) for v in a.split("=")[1].split(",")) for a in sys.argv[4:] if a[:4] not in ("SET:", "ENF:", "STL:")}
+STLS = [(a[4:].split("=")[0], *a.split("=", 1)[1].split(",")) for a in sys.argv[4:] if a.startswith("STL:")]
 ENF = {a[4:].split("=")[0]: a.split("=", 1)[1].split(",") for a in sys.argv[4:] if a.startswith("ENF:")}
 SETS = [(a.split(":", 2)[1], *a.split(":", 2)[2].split("=", 1)) for a in sys.argv[4:] if a.startswith("SET:")]
 zb, za = zipfile.ZipFile(BASE), zipfile.ZipFile(ADD)
@@ -85,6 +87,36 @@ for oid, tr in re.findall(r'<item objectid="(\d+)"[^>]*transform="([^"]+)"', amo
     name = re.search(r'key="name" value="([^"]+)"', o).group(1)
     print(f"added {name}: object {new_o} / part {new_c}, x {W[:, 0].min():.1f}..{W[:, 0].max():.1f}, y {W[:, 1].min():.1f}..{W[:, 1].max():.1f}, "
           f"z {W[:, 2].min():.2f}..{W[:, 2].max():.1f}")
+
+for nm, path, px, py in STLS:
+    import pyvista as pv
+    m = pv.read(path).triangulate().clean()
+    b = np.array(m.bounds).reshape(3, 2)
+    P, F = np.asarray(m.points) - b.mean(1), m.faces.reshape(-1, 4)[:, 1:]
+    k += 1
+    new_c = fresh(used); used.add(new_c)
+    new_o = fresh(used); used.add(new_o)
+    fn = f"3D/Objects/object_{30 + k}.model"
+    head = files[next(iter(files))].split(b"<resources>")[0].decode() if files else rd(zb, next(n for n in zb.namelist() if n.startswith("3D/Objects/"))).split("<resources>")[0]
+    files[fn] = (head + f'<resources>\n  <object id="{new_c}" p:UUID="{uuid.uuid4()}" type="model">\n   <mesh>\n    <vertices>\n'
+                 + "".join(f'     <vertex x="{a:.6f}" y="{b_:.6f}" z="{c:.6f}"/>\n' for a, b_, c in P) + "    </vertices>\n    <triangles>\n"
+                 + "".join(f'     <triangle v1="{a}" v2="{b_}" v3="{c}"/>\n' for a, b_, c in F)
+                 + "    </triangles>\n   </mesh>\n  </object>\n </resources>\n <build/>\n</model>\n").encode()
+    model = model.replace(" </resources>", f'  <object id="{new_o}" p:UUID="{uuid.uuid4()}" type="model">\n   <components>\n'
+                          f'    <component p:path="/{fn}" objectid="{new_c}" p:UUID="{uuid.uuid4()}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>\n'
+                          f'   </components>\n  </object>\n </resources>', 1)
+    model = model.replace(" </build>", f'  <item objectid="{new_o}" p:UUID="{uuid.uuid4()}" transform="1 0 0 0 1 0 0 0 1 {float(px):g} {float(py):g} {(b[2, 1] - b[2, 0]) / 2:.6f}" printable="1"/>\n </build>', 1)
+    rels = rels.replace("</Relationships>", f' <Relationship Target="/{fn}" Id="rel-add-{k}" '
+                        f'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n</Relationships>')
+    cfg = cfg.replace("  <plate>", f'  <object id="{new_o}">\n    <metadata key="name" value="{nm}"/>\n    <metadata key="extruder" value="1"/>\n'
+                      f'    <part id="{new_c}" subtype="normal_part">\n      <metadata key="name" value="{nm}"/>\n'
+                      '      <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n    </part>\n  </object>\n  <plate>', 1)
+    ident = fresh(idents); idents.add(ident)
+    last = cfg.rindex("    </model_instance>") + len("    </model_instance>\n")
+    cfg = (cfg[:last] + f'    <model_instance>\n      <metadata key="object_id" value="{new_o}"/>\n      <metadata key="instance_id" value="0"/>\n'
+           f'      <metadata key="identify_id" value="{ident}"/>\n    </model_instance>\n' + cfg[last:])
+    d = (b[:, 1] - b[:, 0]) / 2
+    print(f"added {nm} from {path.rsplit('/', 1)[-1]}: object {new_o} / part {new_c}, x {float(px) - d[0]:.1f}..{float(px) + d[0]:.1f}, y {float(py) - d[1]:.1f}..{float(py) + d[1]:.1f}, z 0..{2 * d[2]:.2f}")
 
 for nm, key, val in SETS:
     hit = 0

@@ -31,7 +31,8 @@ Photos and the printed gcode: `cad/desk/to-print/_20_plate_res/`. Both shells st
   unions it in. The wall there is 2.2 (was the 1.0 skin), a 0.2 dip is left on the inside, the outer surface is
   untouched. No stencil, no LEDs behind it. `rolypoly.py` itself still cuts the pocket.
 - **Plate:** `to-print/_22_plate_pebble_E_N1_roly_poly_r8_keeper2.3mf` (as `_20`: the pebble's rebuilt `_18` with the
-  11 x 5.5 slot + body + fork; sliced: 15.2 h, 144.5 g with the file's PLA Basic, supports as above). The cup plate `_21`
+  11 x 5.5 slot + body + fork + the pebble's E+H stencils (`logo-stencils-pebble-C.stl`, three web widths, at 150, 55;
+  user: to see them in black); sliced: 15.25 h, 145.1 g with the file's PLA Basic, supports as above). The cup plate `_21`
   is unchanged. The body-only plate `_19` is deleted: it carried the auto supports that failed, the 2.2 pads and the pocket.
 - **Open:** the cast under the port. The extension's straight plug head (~13.5 long) reaches about 9.5 below the seam plus
   the ribbon's bend; the cast's top is 5.4 below the seam there (round 8's dimple is for the old right-angle head). Not
