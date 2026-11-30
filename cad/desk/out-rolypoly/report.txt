@@ -1,86 +1,73 @@
-DESK HOUSING track B: roly-poly, FDM prototype, round 2  (outline: the study's XOFF -5.0 Z2L 90 A2L 28.5 Z2R 102 A2R 34; keel 'square' NC 4.5; wall 2.4; slot E)
-[m] measured on the exported files / solids; [d] designed; [calc] calculated from them with ASSUMED masses: nominal board 30 g, battery 55 g, misc 10 g, cast 5.1 g/cm3; bad case board 40, battery 60, cast 4.8
+DESK HOUSING track B: roly-poly, FDM prototype, round 8  (outline: the study's XOFF -5.0 Z2L 90 A2L 28.5 Z2R 102 A2R 34; keel 'square' NC 4.5; wall 2.4; TILT 8 deg; lipped slots; one cup)
+[m] measured on the exported files / solids; [d] designed; [calc] calculated from them with WEIGHED masses: nominal board 34 g, battery 47 g, misc 10 g, cast 5.1 g/cm3; bad case board 38, battery 50, cast 4.8; [est] the surface-level grid model (no bosses, land, logo; trim as one 15 g lump)
 
-ROUND 5: the letter pockets get 45 deg roofs (a slicer filled them with support); lit outline, floors and skin unchanged
-ROUND 4: the logo moved from x 28 to x 32 (off the alcove's flare onto the plain belly; same 14 mm, z 30, glow-through); everything else as round 3
-ROUND 3: checks and build-sheet text only, no geometry change (pole continuity, logo skin and openness over both letter floors, LED room / door tool minimums, final trim layouts, fore-aft from upright and from rest, tip ranges)
-
-ROUND 2 CHANGES
-  keel       side view's lower corner squared: corner exponent 3.2 -> 4.5 (same corner height 28, same depth, front view, R44 arc and seam); comparison: keel-compare.png
-  pole       the outer loft closes at the bottom pole in a point: the R44 arc runs through it (no flat)
-  cup-rock   printed standing on its back: every layer draws the R44 arc; arc-gauge.stl to check (and true) it
-  ballast    the cast is 304 balls 2-6 mm locked in epoxy, filled by weight; trim plan: segments slide along their rows
-  breakout   no cradle: it comes up through a bulkhead notch in front of its seat and slides back (swept, asserted)
-  magnets    pockets magnet + 0.1, set flush against a flat plate in glue; joint proof test in the build sheet
-  checks     sideways over the full revolution; fore-aft limit to 0.02 deg; bad case asserted; only the pourable cast counted
-  dropped    cup-rock-steps (BUILD_STEPS = False); no hole for the power slide
+ROUND 8 (face tilted back, pebble-like front, one cup)
+  tilt       face, glass, board, rods, land, battery (taped to the board's back) and the USB head turn 8 deg back about the board stack's bottom back edge (y -3.90, z 26.00; lifted 0). The glass's top front edge goes 10.9 back (y -2.0, z 104.2); the board's top back edge at y +7.1, z 104.1. The USB head's far end goes down to z 15.63 (round 7: 17.5, 0.5 over the cast's top z 17): the cast gets a dimple there (0.18 cm3, up to 1.87 deep, made by the printed cast-plug.stl in the last batch); the cable leaves the head's far end (z 19.10) and runs back level at z 20.00 (round 7: 21), clear of the cast. A lift of the board instead (1.87) raised the centre of mass 0.5: a second rest lying on its side (~96 deg)
+  front      [d] the body's own surface: each horizontal section is the study's superellipse whose two front quarter-curves are pulled apart by a flat over x -22.26..+12.26 (both slots' openings + 0.3); the curves leave it with zero slope and zero curvature. On the flat the front is the face plane from z 35.27 to 102.06 (the slots' ends + 0.3 along the lean), 3 in front of the land. Below, the centre line blends (C1 ease) from the study's belly and keel (z 0) into the plane, the flat fading in with it: at the seam the front is at y -18.76 (round 7's cups: -17.75 with the alcove's flare) and leans at most 19.4 deg from vertical between the seam and the slots (asserted <= 30: no shelf). Above, the head rounds over (exponent 2.4) from the plane's line, the flat fading out over 25: nothing stands in front of the plane above z 35.3 (+0.0e+00: no brow). The body above the seam leans back with the face: the sections' centre moves back 6.6 from z 22 to 100 (a smoothstep, 0.6 x the face's lean on average), constant above: the battery's top corners need it (see 'battery'); leaning on to the crown bent the head's front corners with R 3.1 (they read as edges)
+  front [m]  smallest radius of curvature over the front 4.78 at ('column', -4.26, 127.56) (rows and columns from 6 below the seam to the head; asserted >= 2.5); the flat's ends 6.5 inside the flanks at least; on the lofted solid the flat lies within 0.0001 of the face plane (9315 points; asserted <= 0.01)
+  slots      [d] 8.1 x 66.85 straight through, a 0.6 land at the inner face, then on each long side a round lip (pebble-A): a quarter ellipse 2.75 across x 2.40 deep (radius 2.09 at the land, 3.16 at the face), vertical at the land's top, stopped 3 deg short of the face and run out along its tangent: it meets the face at 3 deg; each opening 13.46 on the face, the flat strip between them 7.00; straight ends
+  slots [m]  on 23 board-frame sections along each slot: 8.100..8.100 wide at the inner face, land 0.60..0.60 deep (wall within 3e-05), the walls within 0.000 of the designed land + lip at every depth (asserted <= 0.03), opening 13.26 at 2.995 in front of the land (designed 13.26); rods to the body 0.058 at the closest
+  thickness  [m] the front along both slots' edges (rays along the face's normal 0.1 outside each opening, 752 points along the long sides and across the ends): 3.000..3.000 (asserted 3 -+ 0.05). The rods (8 x 4 half-rounds, flat on the glass) stand 0.55..0.75 proud of the face at their crowns (tape 0.05 / 0.25), along their whole length
+  land       [m] the inner land is flat at y -13.40 (board frame) over the glass + 1 (6504 points every 0.5); glass on it 0.50 (the gasket tape); its lower edge rises 50 deg towards the back in the world
+  seam, cup  one surface for body and cup: [m] the body's and the cup's outer sections at the seam 0.0117 apart (asserted <= 0.02); no alcove flare any more. The cup's front changed from the keel up: the centre line moves back by at most 0.037 below z 5, 0.55 below z 10, 4.24 at the seam (round 6's cup without its alcove: the study's keel) [d]; the rolling arc (front view, section y 0), keel exponent and cast step as before; the cable notch 1 lower (z 20), still split by the seam
+  board      in from below (cup off), rods taped on: along the lean 4.25 behind its seat, then forward onto the land; [m] least gaps: up 0.50, forward 0.50 (asserted >= 0.3); the rods into their slots 0.050 a side; seated, the board's nearest body surface 0.50; held by the gasket tape on the glass's border and a foam pad behind the battery
+  battery    taped to the board's back (Kapton, 1), tilts with it. In from below after the board, along the lean, 0.5 behind its seat: up at x -0.45, from z 24.83 (board frame) -0.53 sideways, up to z 27.00 at x -0.98, forward onto the board; [d] 0.51 a side on the inner sections (its top corners, where the body narrows, decide it: at 8 deg without the body's lean it was negative); [m] up 0.36, across 0.46, up to the seat 0.45, forward 0.45 (asserted >= 0.25); to the seated board >= 1.00; seated: 0.61 to the body (the back wall 0.61), 1.00 over the USB head (asserted >= 1)
+  head       [m] above the board's highest point (z 105.3) the cavity is 20.2 high, 14.3 cm3 (inner grid); the board's top 0.50 from the body at the closest
+  trim spots on the back inner wall, right of the centre line, turned to the wall: x +27.5: z 25.5..44.5, turned -26.4 deg, resting on its edges (2.00 off the wall at its middle), 0.019 to the body, 2.40 to the battery (seated and on its way in), 6.00 to the USB head / cable, 6.00 to the board's way in; x +13.0: z 28.5..47.5, turned -6.9 deg, resting on its edges (0.73 off the wall at its middle), 0.000 to the body, 6.00 to the battery (seated and on its way in), 6.00 to the USB head / cable, 6.00 to the board's way in; x +18.0: z 48.0..67.0, turned -15.8 deg, resting on its edges (0.87 off the wall at its middle), 0.024 to the body, 5.59 to the battery (seated and on its way in), 6.00 to the USB head / cable, 6.00 to the board's way in [m]
+  logo       stencil pocket as 7b, letters 14 mm, MOVED from x 32, z 31 to x 27, z 38: there the pocket straddled the new front's turn from the belly into the leaning face (its lower right flank leaned into the axis: the stencil would not go in); at x 30 the LEDs' room came 2.5 from the battery (needs 3); [m] the letters 7.67 right of the front's flat (asserted >= 2), the pocket's floor 6.58 (asserted >= 0), the pocket 4.76 from the right slot's lip; the surface turns 8 / 11 / 23 deg from the front across the letters (round 7: 17 / 30 / 51)
+  TILT 6 / 8 / 10 [d, surface level, for the side views (tilt-compare.png)]:
+    tilt  6.0: body lean 0.6, plane z 34.9..101.9, the board's top +8.2 back; front: smallest radius 6.27, lean above the seam 18.5 deg; head cavity 15 cm3
+    tilt  8.0: body lean 0.6, plane z 35.3..102.1, the board's top +11.0 back; front: smallest radius 4.78, lean above the seam 19.4 deg; head cavity 14 cm3
+    tilt 10.0: body lean 0.6, plane z 35.7..102.1, the board's top +13.7 back; front: smallest radius 3.70, lean above the seam 20.2 deg; head cavity 13 cm3
+ROUND 7 (printed 2026-11-23): no door, a vertical flat zone recessed into the body (brow and shelf), cups as round 6, logo stencil 7b; nominal 8.57 mm, fwd 28.3 / back 31.1; bad 6.17
+ROUND 6: USB extension in the board's own port, cable through a D5.6 hole split by the seam; slots 8.1 with a 0.6 land; logo skin 1.0; battery over the USB head; cast to z 17. ROUND 5-2: logo, keel, pole, cast ballast, magnets
 
 SIZE AND SURFACE
-  outer      [m] 86.5 wide x 49.9 deep x 128.0 tall on the rocking cup; 116.0 on the flat cup
-  surface    [m] outer loft within 0.014 of the study's function (with the square keel); inner lofts within 0.005 of their points
-  pole       [m] cup-rock.stl below z 0.001: 0.01 wide across, 2.00 along (the R44 arc alone: 0.59); arc y 0, z 0.005..21.75 (every level present): off R44 by 0.005, left-right 0.005 (radial); sections x / y 0.01 run as one curve through the bottom (lowest z 0.0009 / 0.0000, largest mesh step there 1.04)
-  wall       [m] body 2.39 at least; cup-rock 2.40, cup-flat 1.38 (foot); [d] thicker at the alcove's shoulder (inner flare 10.5)
-  seam       [d] z 22.0: body above, cups below, all cut from the one outer loft
+  outer      [m] 86.5 wide x 51.2 deep x 128.0 tall on the rocking cup
+  surface    [m] outer loft within 0.002 of its function, inner within 0.002 of its points
+  pole       [m] cup-rock.stl below z 0.001: 0.10 wide across, 3.42 along; arc y 0 off R44 by 0.008, left-right 0.006; sections x / y 0.01 run as one curve through the bottom
+  wall       [m] body 2.40 at least (3 over the glass); cup-rock 2.40
 
 PARTS  [m] volume, mass (solid PLA 1.24), centroid
-  body             44.8 cm3   55.6 g   (-0.90, +5.10, 68.70)
-  cup-rock         13.3 cm3   16.5 g   (-0.06, +0.93, 11.44)
-  cup-flat         10.0 cm3   12.5 g   (-0.03, +0.87, 16.10)
-  door              5.8 cm3    7.1 g   (-5.00, -13.39, 63.86)
+  body             43.2 cm3   53.6 g   (-1.78, +7.94, 69.04)
+  cup-rock         12.7 cm3   15.8 g   (-0.02, +1.98, 11.12)
+  cast-plug         0.3 cm3    0.4 g   (-5.00, +3.68, 18.03)
+  logo stencil     0.10 cm3   0.13 g   (seated, as designed; in the mass model with the body)
   arc-gauge      concave R44 cradle, 60 x 20
-
-DOOR AND BOARD
-  door       [d] 42.5 x 82.0 R6.75, 3 thick (E), x -5.0, z 24.42..106.42; face y -15.03, set back 7.97 at its centre
-  opening    [d] 43.0 x 82.5 R7.0; the board needs 42.35 x 80.85 (J5/I2C plugs 4.0 assumed)
-  way in     [m] door edge gap 0.25; glass 1.57, pcb 0.50, button-boot 3.82, button-rst 3.54, button-slide 3.82, plug-j5 0.82, plug-i2c 0.82, door ribs 0.37; PCB to the tabs 0.50
-  slots      [d] 8.6 x 66.85 for 66.65 rods: 0.1 play per end, as track A (intended: the visible opening is the slot; the rod sits 0.1 short of each end); x -15.23 / 5.23, z 33.90..100.75
-  stack      [d] board stack 9.0 (housing.py's measured value; the drawing says 9.3): battery to the board 1.00 [m], 0.70 with the drawing's 9.3
-  power      no hole for the slide switch (the user drills one if wanted); RST / BOOT behind the door
-  held by    [d] 4 x D2.0x1.0 pairs, door <-> tabs; opened with a suction cup on the face, or a blunt tool from below on the door's back strip under the PCB ([m] tool path free of the body; 0.50 from the board / battery, asserted >= 0.3)
+  (round 7: body 56.0 g, cup-rock 16.7 g)
 
 INSIDE
-  battery    [d] 68 x 35 x 10 on its long edge, x -0.12, z 23.0..58, taped to the bulkhead; [m] up through the seam 0.38, to the body 0.38
-  breakout   [d] up from below 2.5 in front of its seat (through a bulkhead notch 22.6 wide, to z 34.6), then 2.5 back: socket into the hole, PCB edge into the wall pocket, side strips onto two ledges; glued
-             [m] way up (PCB, socket, wire stubs): breakout 0.40, socket 0.35, wires 2.00; sliding in: no overlap (touching its seat allowed: this proves no overlap, not a clearance); with the battery already in: breakout 0.43, socket 6.00, wires 0.63
-  trim spots [m] x +27.5, +15.0, z 27.5..46.5 on the bulkhead's back: no overlap with the body (they sit on the bulkhead: no overlap, not a clearance), >= 0.3 from the battery and the breakout; final trim layouts (left out, slid, spots) checked against body, cup, battery, breakout and wires for both cases
-  logo       [d] 14 mm letters at x 32.0, z 30.0; [m] pockets with 45 deg roofs: lit outline within 0.15 at the skin (248 points inside / 248 outside the edges, 114 on top edges); faces steeper than 46 deg only within 0.082 of the skin (77 facets), 139 roof facets at 45 deg; skin 0.800..0.800 normal to the surface over 530 points on both letter floors; open to the cavity along the projection: E 100 %, H 100 % of the floor; outside, 2.05 past the end of the alcove's flare (x 25.4..37.7; at x 28 it was -3.33, on the flare); the surface turns 18 / 30 / 51 deg from the front at its left end / centre / right end; LEDs' room (4.5..8.5 behind the letters' centre) free: >= 6 from the battery's way up, >= 6 from the board's way in (asserted >= 3.0)
-  wiring     [d] J5 -> breakout 55 mm over the bulkhead + 40 service loop; I2C 3V3 -> LEDs 69 + 40; loops lie on the battery's top (z 58..61 behind the board)
+  board      [d] stack 9.0 (housing.py's measured value): glass y -12.90..-9.00, board back -3.90 (board frame); battery to the board 1.00 [m]; RST / BOOT reachable from below with the cup off
+  usb head   [d] port at x -5, y -5.90 (board frame, ASSUMED); turned with the board: world box x -11.0..1.0, y -12.0..10.0, z 15.6..27.0; [m] seated: body 2.50, battery 1.00, cast 0.50, cup 4.64; pushed up into the port along the lean: body 2.50, battery 1.00, board / rods 0.00; cup off straight down 4.20
+  usb cable  [d] D5 straight back (horizontal; it bends 8 deg at the head) from the far end's centre (y 9.27, z 20.00) through the D5.6 hole split by the seam (from y 13.27); [m] in the hole: body 0.30, cup 0.30; its run inside: body 0.94, cup 0.59, cast 0.50, battery 3.38; laid up into the body's notch 0.30; cup off 0.30; the passage overlaps nothing: rock 0.0000 mm3, body 0.0000 mm3
+  segments   [m] to the USB head / cable (seated and as the cup comes off): cup-rock nominal 1.24, cup-rock bad 6.00
+  pocket     [d] floor 16.20 x 11.03 R2 projected along the logo's normal onto the outer surface moved 1 in; the floor lies 0.98..1.91 behind the logo's tangent plane; flanks 45 deg from the floor's normal, the top one 60 (27..60 deg from the axis)
+  pocket     [m] skin 0.999..1.001 over 1000 points of the floor (asserted 0.98..1.05), 0.999 at the thinnest anywhere; open to the cavity over 100 % of the floor; the floor's outline within 0.1 (148 points); printed rim-down, faces steeper than 46 deg only within 0.084 of the skin (asserted <= 0.3), the steepest further in 39.8 deg from vertical; 6.34 from a seam hole, 5.21 from a boss, 4.56 from the inner land, 4.76 from a slot, its lowest point 8.20 above the seam
+  stencil    [m] 0.82..1.87 thick (back plane w 2.84); its back -0.66..+0.47 proud of the inner face; goes in along the axis from 15 inside without touching the body; seated 0.090 to the flanks; 1.66 to the LEDs' room (asserted >= 0.2); to the board, battery, rods, USB (seated, and the ways in) >= 6.00 (seated glass; asserted >= 0.5); frame round the letters 0.74
+  stencils   [m] out-rolypoly/logo-stencil.stl / .step: 3 stencils, webs 0.72, 1.00, 1.40; 16.00 x 10.83 x 1.87 each, flat back on the bed
+  LEDs       room free: 3.80 from the battery (seated and its way in), >= 6 from the board's way in (asserted >= 3.0)
+  wiring     [d] I2C 3V3 -> LEDs 61 mm + slack; leads plugged from below with the cup off (~50 mm each: ASSUMED, check)
 
-SEAM JOINT
-  [d] 6 x D3.0x2.0 pairs + 2 x D3.0x10.0 dowels; pockets 2.1 deep, magnets set flush against a flat plate in glue; [m] wall to the outside: body 1.26, cups 0.98
-  [calc] lifted by the body the joint carries 172 g; proof test (build sheet) before the ballast goes in
+SEAM JOINT (new positions on the new seam section; the parts as round 6)
+  [d] 6 x D3.0x2.0 pairs + 2 x D3.0x10.0 dowels at mag x -27.2 y +18.2, mag x -21.1 y +21.6, mag x +21.1 y +21.6, mag x +27.2 y +18.2, mag x -31.0 y -12.5, mag x +22.0 y -15.0, pin x -14.5 y +23.1, pin x +14.5 y +23.1; [m] wall to the outside: body 0.97, cup 0.98
+  [calc] lifted by the body the joint carries 149 g
 
 BALLAST
-  cast       [m] pourable cavity up to z 17.9 (the step): 25.65 cm3, 15.5 deep; [calc] 131 g at 5.1 (123 g at 4.8); centroid (+0.02, +1.85, 11.78); left out: 2 pockets in the dowel holes (13.5 mm3)
-  balls      [calc] 304 balls to fill by weight: 119 g for 5.1 (packing 0.59), 110 g gives 4.8 (packing 0.54); epoxy ~11 ml; two pours, the first to z 10.2
-  trim layer [m] 6 segments fit on the cast (z 17.9..21.9); row y +1.0: 5, row y +17.5: 1
-  cup-flat   [m] z 13.40: 6, z 17.40: 6 = 12 segments (60 g); floor 1.40
+  cast       [m] pourable cavity up to z 17.0: 23.26 cm3 (round 7: 23.53); [calc] 119 g at 5.1 (112 g at 4.8); balls 108 g, epoxy ~10 ml, three batches to z 9.5 / 13.5 / 17.0
+  dimple     [d] under the USB head's far end: 0.18 cm3 (0.9 g of cast less), x -11.5..1.5, y -4.5..9.5, down to z 15.07; the plug (cast-plug.stl) is its shape plus a 5 x 5 handle
+  trim layer [m] 3 segments fit on the cast (z 17.0..21.0); row y +6.0: 1, row y +6.0: 2
 
-ROCKING, NOMINAL [calc]
-  plumb      ballast (cast + all 6 segments) centre needed at x +1.64 (non-ballast parts 178 g at x -1.48); plan: 1 segment(s) on the bulkhead's back at x +27.5, leave out 1 of the trim layer (x -24.5 y +1.0), slide the rest 95 % of their rows' slack to the right -> x +0.000; trim layer's reach with all in: -0.80..-0.73 mm
-  result     339 g; centre of mass z 33.91 (y +1.84): 10.09 under the rocking centre; period 0.95 s (ideal rocker); righting 0.59 mN m per deg
-  sideways   rests only upright over the whole revolution (-0.25, +0.25 deg: the pole's 0.002 closing cone); crests at -176.0 deg
-  fore-aft   rests at +0.02 deg (+ = back); crests found from the rest angle, sampled every 0.02 deg: forward 31.00 from upright (31.02 from rest), backward 31.54 from upright (31.52 from rest); needs 28 from upright
-ROCKING, BAD CASE [calc]
-  plumb      ballast (cast + all 6 segments) centre needed at x +2.05 (non-ballast parts 193 g at x -1.62); plan: 1 segment(s) on the bulkhead's back at x +27.5, leave out 2 of the trim layer (x -24.5 y +1.0, x -12.2 y +1.0), slide the rest 94 % of their rows' slack to the right -> x -0.000; trim layer's reach with all in: -0.93..-0.86 mm
-  result     341 g; centre of mass z 35.63 (y +1.62): 8.37 under the rocking centre; period 1.07 s (ideal rocker); righting 0.49 mN m per deg
-  sideways   rests only upright over the whole revolution (-0.25, +0.25 deg: the pole's 0.002 closing cone); crests at -176.0 deg
-  fore-aft   rests at +0.02 deg (+ = back); crests found from the rest angle, sampled every 0.02 deg: forward 28.98 from upright (29.00 from rest), backward 30.26 from upright (30.24 from rest); needs 25 from upright
-  what-if    [calc] battery upright on the door: 6.05 under, fore-aft 28 / 28 deg
-
-STABLE CUP, nominal [calc] 234 g with 12 segments; centre of mass 32.1 over the desk; tips beyond 62-65 deg right, 43-45 left, 36-37 forward, 36-38 backward (a range where the crest is broad: within 0.005 of its top)
-STABLE CUP, bad [calc] 249 g with 12 segments; centre of mass 32.9 over the desk; tips beyond 50-57 deg right, 42-44 left, 34-36 forward, 36-38 backward (a range where the crest is broad: within 0.005 of its top)
+ROCKING [calc, report only; weighed masses]: nominal (board 34, battery 47): 313 g, margin 8.72, period 1.05 s, forward 33.2 / back 25.8 deg, rests -0.2, +0.2, plumb -0.00 with 3 spot(s); bad case (board 38, battery 50, cast 4.8): 303 g, margin 7.14, period 1.19 s, forward 31.5 / back 24.9 deg, rests -0.2, +0.2, +88.5, +100.8, +101.2, plumb -0.00 with 3 spot(s); outside the old limits: bad: sideways rest positions [-0.25, 0.25, 88.5, 100.75, 101.25] (upright only, expected); bad case: centre of mass 7.14 under the rocking centre (needs 8.0); bad case fore-aft 31.54 / 24.92 < 25.0
 
 PRINT ORIENTATION, overhangs steeper than 45 deg [m on the meshes]
-  body rim-down:    1046 mm2 in all (0 on the outside); inside the crown above z 100: 881; the opening's top edge: 96
-  cup-rock on back: 1613 mm2 (680 outside, at the back's lower corner; the rolling band |y| < 12, z < 12: 0)
-  cup-rock rim-down (round 1, not used): 2421 mm2, and a 6.5 mm flat at the pole from one 0.12 layer
+  body rim-down:    578 mm2 in all: outside 0.0 (asserted < 1; the outside leans at most 31.0 deg from vertical over the bed); the slots' top ends 54 (bridges, the end faces look 8 deg off straight down: [m] on the mesh 8.10 wide along the land, 13.46 at the face incl. the lips' run-out; designed 8.1 / 13.46 + 2 x the run-out); inside the crown above z 100: 452; round the logo pocket 2; the cable notch's arch 10; other inside 60
+  cup-rock on its back: 1620 mm2 (670 outside; the rolling band: 0); on its front: 1616 mm2 (897 outside; the rolling band: 0)
 
 FILES  [m] each STEP re-imported (solids, valid, closed, triangulated volume), each STL re-read (closed, one body, volume vs 0.05 mesh)
-  body           STEP 1 solid, 220 faces, -0.0045 %, 15849 kB; STL 239590 triangles, +0.079 %, 11699 kB
-  cup-rock       STEP 1 solid, 59 faces, -0.0060 %, 12755 kB; STL 328548 triangles, +0.029 %, 16043 kB
-  cup-flat       STEP 1 solid, 63 faces, -0.0045 %, 10493 kB; STL 85780 triangles, +0.049 %, 4189 kB
-  door           STEP 1 solid, 54 faces, -0.0000 %, 166 kB; STL 2676 triangles, +0.009 %, 131 kB
+  body           STEP 1 solid, 398 faces, +0.0002 %, 9302 kB; STL 147382 triangles, +0.018 %, 7196 kB
+  cup-rock       STEP 1 solid, 62 faces, -0.0575 %, 14556 kB; STL 192922 triangles, +0.027 %, 9420 kB
   arc-gauge      STEP 1 solid, 6 faces, -0.0000 %, 16 kB; STL 208 triangles, -0.035 %, 10 kB
+  cast-plug      STEP 1 solid, 10 faces, -0.0000 %, 28 kB; STL 24 triangles, +0.000 %, 1 kB
+  logo-stencil   STEP 3 solid, 166 faces, -0.0552 %, 2513 kB; STL 5508 triangles, +0.000 %, 269 kB
 
-NOT VERIFIED HERE: the real masses and the cast's packing, J5 plug + pigtail protrusion (4 assumed), the breakout's socket height, magnet pull in the print, slicer toolpaths (supports, 0.8 logo skin, the opening's bridge), epoxy heat, cable lean, rocking feel, logo glow
+NOT VERIFIED HERE: the cast's packing (filled by feel), the USB cable's mass (~5 g in misc); the USB extension's head (12 x 21 x 8.5, ASSUMED), the port's position (2.0 in front of the board's back, ASSUMED) and the cable's bend at the head; the plugs' protrusion (4 assumed); the leads' length; the gasket tape's hold on a tilted face; the face's look (clay views only); the slicer's toolpaths (the slots' bridges, the lips at 0.08 layers); magnet pull; cable lean; rocking feel; the stencil's fit and the logo's glow

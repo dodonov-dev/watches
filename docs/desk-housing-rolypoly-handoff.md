@@ -5,7 +5,158 @@ plumb. No stand and no mechanism: a rounded, weighted underside. The liquid on t
 Order of work: the decisions are settled and the clay views accepted; **the CAD for a cheap FDM print is built
 (round 2, see "CAD state"); then the user's print test, then the final white body by SLA.**
 
-## Start here (next session, 2026-11-20): battery position
+## Grey print of plate `_20` (2026-11-28): spaghetti at z ~80; fit findings; plate `_22`
+Photos and the printed gcode: `cad/desk/to-print/_20_plate_res/`. Both shells stopped at z ~80 of 106; both forks finished.
+- **What failed:** the roly-poly body's tree supports (auto, from the plate only; kept since round 7, where they
+  improved the slots' top ends). The slicer grew ONE free-standing trunk from the plate, 18 mm at the foot, on to a
+  3 x 4.5 mm patch inside the crown (z 103.4); the supports for the two slot top ends (z 79.3..79.8) left it as twigs
+  3..5 mm across from z 50. The twigs gave way at z 72..80; their loops were dragged across the body. The slicer said
+  "Success", no warnings; I had not looked at the supports. The pebble's tree (two 6..8 mm branches) still stood.
+- **Now:** the body's supports are manual, as the pebble's: an enforcer over the middle 6 mm of each slot top end
+  (`keeper/slot-top-enforcer.stl`), tree(manual) from the plate, branch angle 5 deg (the face leans 8: at the default
+  45 one tree stood OUTSIDE and came in through the slots), 2 walls, branch diameter 5, xy distance 0.7. Sliced: two
+  trunks inside the body, 16 mm at the foot, no island under 6.4 across, contact at z 79.2..79.6 only. Nothing for the
+  crown's inside or the USB opening's 9.3 mm roof (both hidden). On this plate the pebble's tree also has 2 walls and
+  branch diameter 5 (thinnest 6.4 across above z 20, was 5.6); its own plate `_18` is unchanged (see KAIZEN).
+  `to-print/gcode_supports.py` reads a sliced plate and lists every object's support (height, contact layers, thinnest
+  island per 10 mm): run it on every plate before it goes out, and look where the trunks stand.
+- **Fork loose** (user): pads were 2.2 as printed, 0.2 over the plate's seat without the foam strips. Now 3.0 as printed
+  (2.0 to the plate as assembled + 1.0 proud, sand to fit). The fork's lower end has no ribs; the cell and the fins stop
+  it: fins now 0.3 behind the cell (were 0.6, for tape).
+- **USB-C:** both extensions go in, with effort (their rigid ends are about equally long). The opening is the pebble's
+  (`4e6806c`): 11 x 5.5, round-ended, tight on purpose (sand to fit), for the socket end (11 x 5.5) to sit in the wall;
+  still 2.5 above the seam.
+- **Logo pocket closed** (user: the body will be black, and the pocket showed from outside): `roly_logo_fill.py` (~2 min)
+  takes round 8's own pocket cutter from `rolypoly.py`, grows it 4 % and writes `keeper/logo-fill.stl`; `roly_keeper.py`
+  unions it in. The wall there is 2.2 (was the 1.0 skin), a 0.2 dip is left on the inside, the outer surface is
+  untouched. No stencil, no LEDs behind it. `rolypoly.py` itself still cuts the pocket.
+- **Plate:** `to-print/_22_plate_pebble_E_N1_roly_poly_r8_keeper2.3mf` (as `_20`: the pebble's rebuilt `_18` with the
+  11 x 5.5 slot + body + fork + the pebble's E+H stencils (`logo-stencils-pebble-C.stl`, three web widths, at 150, 55;
+  user: to see them in black); sliced: 15.25 h, 145.1 g with the file's PLA Basic, supports as above). The cup plate `_21`
+  is unchanged. The body-only plate `_19` is deleted: it carried the auto supports that failed, the 2.2 pads and the pocket.
+- **Open:** the cast under the port. The extension's straight plug head (~13.5 long) reaches about 9.5 below the seam plus
+  the ribbon's bend; the cast's top is 5.4 below the seam there (round 8's dimple is for the old right-angle head). Not
+  checked with a cup on; needs the head's length and a deeper pocket in `rolypoly.py`'s cast plug.
+
+## Board keeper on round 8 (2026-11-27): built, plate `_19` ready
+The pebble's round E keeper carried over (`cad/desk/roly_keeper.py`, a mesh post-step on round 8's `out-rolypoly/body.stl`,
+~1 min, no shell rebuild; outputs, numbers and picture in `out-rolypoly/keeper/`: `report.txt`, `keeper-views.png`).
+The branch is rebased on `desk-housing`'s round E (`4c235ab`).
+- **Why:** the rods are not glued to the glass and the board slides in along the front wall (user, 2026-11-27), so the
+  shell has to locate and hold the board; round 8 had only gasket tape and a foam pad.
+- **Fork:** the pebble's frame fork (top bar across both upper screws, the button side's prong, a lower block across
+  both lower screws, 4 pads printed +0.7: sand to fit, no foam strips). 56.7 x 82 x 4.7, printed flat, pads up.
+- **In the body:** two upper ribs behind the bar (button side to |u| 11, plug side a 45 deg wedge), glass stops on the
+  front wall (rails 0.15 from the glass, a top wedge, bottom corners from the seam ring), two fins from the back wall
+  behind the cell. +5.2 g, steepest added face 44.4 deg, no supports for them. Outside unchanged but for the USB slot.
+- **Cell:** measured 66.8 x 36 x 9.75 (user; the model had 68 x 35 x 10). It now sits on its long edge right behind
+  the fork, 4.0 behind the plate instead of 1.0 (0.56 spare a side as a square box). It fills the width there, so the
+  pebble's lower side ribs have no room: the fork's lower block is backed by the cell, the cell by the fins (0.6 gap:
+  foam or tape as needed). The earlier "the cell cannot move back" came from the model's insertion sweep, not from
+  the seated room.
+- **Order:** board (up along the front wall, over the bottom corners, forward into the stops), fork, I2C plug through
+  the fork's open side, USB head (the fork's lower block rests 0.3 above it), cell, cup. UART and J5 stay empty: their
+  plugs would stand in the cell's face.
+- **USB-C slot (user, 2026-11-27: the short bendable extension's socket end sits in it, as on the pebble; all in the
+  body, which will be black):** 11 x 5, round-ended, level through the body's back wall at x -5.5..5.5, world z
+  24.5..29.5 (2.5 above the seam), closed all round. The old round notch at x -5 (split by the seam) is filled in the
+  body and in the cup (`keeper/cup-rock.stl`: round 8's cup + 66 mm3, by a hull of the wall beside the notch: a
+  ~0.1 chord across its 5.6 on the outside). Fins moved to x -9.9 and 7.75 (0.75 beside the socket's way; the right
+  one steps down under the x 13 trim spot). **Open, needs the cable's measurements:** the cell's back is 14.0 behind
+  the wall there, so a socket end over 16.5 long stands proud outside or meets the cell; the plug end has 9.4 under
+  the port to the cast (the cast plug's dimple is still the old right-angle head's); the checks' USB head and cable
+  are still round 8's.
+- **Trim segments:** the one at x 27.5 (placed by `rolypoly.py` for the old cell) now touches the cell's back: stick it
+  higher or further along the wall. The fins stand clear of all three spots (0.98), of the USB head (2.1) and cable.
+- **Reviewed** by a Claude agent (the Astra agent is not available outside the proxy session): the port's offsets,
+  sides, transforms and checks found right; fixed after it: a fin stood in the x 13 trim spot, the other 0.15 from a
+  pin boss; fins are now checked against the head, cable, spots and seam holes; each stop is tested for its hold in
+  the wall on its own. The USB slot, the notch fills and the fins' move came after the review.
+- **Cup plate:** `to-print/_21_plate_roly_poly_r8_keeper_cup.3mf` (`ONLY=cup`, the cup with the closed notch + the cast plug; not sliced here).
+- **Plate:** `to-print/_19_plate_roly_poly_r8_keeper_body_fork.3mf` (`ONLY=body LID=.../keeper/fork-print-plate.stl
+  mkplate8.py`: the body with round 7's settings, the fork flat beside it). Not sliced here. The cup is unchanged.
+- **One plate with the pebble (user, 2026-11-27, for one overnight print):**
+  `to-print/_20_plate_pebble_E_N1_roly_poly_r8_keeper.3mf` = the pebble's plate `_18` as it is (shell with seam paint and
+  slot supports, fork; same places) + this body and fork (`to-print/mkplate_merge.py`; the two projects' settings are
+  identical, the parts keep their per-object settings). Sliced once (Bambu Studio CLI): 15 h 11 min, 140 g, no
+  warnings; the pebble's seam check was not re-run on it.
+- **Not updated:** `rolypoly.py` itself (its battery is still 68 x 35 x 10 at 1.0 behind the plate, its plugs side
+  plugs, its 0.5 gasket; so `report.txt`'s masses, `build-sheet.txt` and the dummies there are round 8's). The cell's
+  47 g sit 3 mm further back; ballast by feel as before.
+- Options sketched before (`cad/desk/concept/rolypoly_keeper*.py`, `images/rolypoly-keeper/`): of their day; the
+  section sheet still shows round D's one-prong fork.
+
+## Start here: round 8 built, plate ready; wavy seam next (2026-11-25), worktree `../watches-rolypoly`, branch `rolypoly-print`
+Round 8 = face, tubes, board and battery tilted back 8 deg (`TILT`, pivot at the board's bottom back edge); the front is
+the body's own superellipse sections with a flat only as wide as the slots need (x -22.3..+12.3), fading into the head
+over 25 mm (polish pass: no band, no shoulder kink); pebble-A slot lips (0.6 land, quarter-ellipse 2.75 x 2.40, 7.00
+strip); body above the seam leans back to z 100; body and cup cut from one surface (seam 0.012); logo moved to x 27,
+z 38; new `cast-plug.stl` dimples the cast under the tilted USB head; cup-flat dropped. Checks: front 3.000 at the slot
+edges, outside overhang 0, min radius 4.78, battery way in 0.36. Masses weighed (board 34, battery 47, misc ~10; printed
+body 56 / cup 17 = the model); all rocking checks are report-only (nominal margin 8.72, fwd 33.2 / back 25.8).
+Views: `out-rolypoly/compare-r7-r8.png`, `band-before-after.png`, `tilt-compare.png`, `face-views.png`.
+- **Plate:** `to-print/_9_plate_roly_poly_r8.3mf` (builder `to-print/mkplate8.py`; sliced 7 h 18 min, 74 g): body as
+  round 7's settings; cup-rock on its back tipped 35 deg toward the rim (`CUP_TILT`): round 7's ring patch moves to the
+  lower front by the keel, supports mostly inside the bowl, brim on the rim's back edge (at 40 deg it hangs on its
+  supports). Fallback `_9_plate_roly_poly_r8_cup-as-r7.3mf` (cup as round 7). The 3MFs carry PLA Basic: switch to Matte.
+- **User rules (2026-11-24/25):** shape and printability first; few checks, few builds; mass sim report-only, ballast
+  by feel. Scars hidden (low, back) or artistic: the through-cut + inlay logo was rejected (its fit line).
+- **Next: wavy seam.** The cup's rim rises toward the front in a smooth S (cubic / tanh-like, user's sketch: low and
+  level at the back, rising to the front), so the logo can sit in the ivory cup in a black-over-ivory "Dead Poly"
+  colourway and glow through the skin as now. Variants first (side sections + clay), then CAD. Masses unaffected.
+- **Later:** AMS-translucent logo coupon (user ordering translucent filament; also black outer skin over a white core
+  with a bright LED).
+
+## Round 7 (2026-11-23)
+Round 7 = no door: board and battery in from below (cup off), battery taped to the board's back, no bulkhead, trim
+spots on the back inner wall; front = a vertical flat zone (y -16.40) over the slots, 3.0 thick at the slot edges (rods
+0.75 proud); cups byte-identical to round 6. Round 7b = logo as one rounded pocket (1.0 skin, curved floor) + a
+separate black-painted stencil (`out-rolypoly/logo-stencil.stl`), logo at z 31. Faults 45/45. Nominal margin 8.57,
+fwd 28.3 / back 31.1, upright only; bad case 6.17 (fails, as before). Plate: `to-print/_7_plate_roly_poly_pebble_ringE.3mf`
+(builder `to-print/mkplate7.py`), body + `enable_overhang_speed` 0 (closure-ring test: B best).
+- **Print results (2026-11-23, photos `to-print/_7_plate_res/`):** good overall. Slicer tree supports from the plate
+  to the slot tops improved them (keep). Logo pocket faintly visible (letter pockets -> stencil, done in 7b). Rocking
+  cup front shows topographic rings (turn it on the plate so that patch lands on the back). The vertical flat zone
+  reads as a recess with a brow above and a shelf at the seam (the cups still carry round 6's alcove). Flat cup looks
+  fat: dropped, the pebble is the flat version.
+- **Round 8 (user):** face + tubes tilted back ~8 deg (angle to settle from CAD side views 6/8/10), front = the body's own
+  smooth oval curve like pebble-A (rounded slot lips, 7 mm strip between the slots), no recess / brow / shelf; new
+  rocking cup rim; no flat cup. Concepts: `images/rolypoly-r8/` (Codex did not show the tilt; front treatment only).
+- Still open: weigh board + battery (bad case); the user is testing weights and magnets.
+
+## Round 6 (2026-11-20)
+Round 6 = first print: the USB extension plugs into the board's own port from below (breakout + J5 gone), cable out
+through a Ø5.6 hole split by the seam at x -5, z 21; slots 8.1 with a 0.6 land; logo skin 1.0; battery up to z 27
+(clears the plug head); cast top 17.0 (120 g), 4 trim segments in cup-rock (was 6), 7 in cup-flat (was 12); bad case
+board 52 g; 5-minute-epoxy cast in three batches; X1E / Bambu Studio / PLA Matte white (door white too).
+- **Build:** every geometry, fit and USB check passes; the STLs are identical over four builds and copied to
+  `to-print/`. Fault injection (`cad/desk/rolypoly_faults.py` on a `ROLY_DUMP` pickle): all 14 faults fire, baselines
+  silent. Plate: `to-print/_5_thith_plate_roly_poly_fixed.3mf` (cup turned onto its back with supports + brim; body
+  6 walls, supports from the plate only); sliced headless: 10 h 17 min, 105 g at 0.08. The filament profile in it
+  is still PLA Basic (the user switches to Matte).
+- **Mass model fails (assumed masses), the build raises after writing report + build sheet:**
+  nominal 8.11 mm, 1.10 s, fore-aft 28.5 / 29.7°, 315 g (passes) but a shallow rest lying on its side at ~94°
+  (round 5: upright only); bad case (board 52 g) 5.85 mm, 1.34 s, 26.0° forward, plumb needs both spots.
+  Masses change the fill and trim, not the print. **Weigh the board and battery.** Ideas if the margin is short: fill
+  the cast to 17.9 by hand except under the head; more steel at the trim spots; a lower head (other extension) so
+  the battery and cast go back down.
+- **Next:** weigh; Astra review (critical only, reproduce from the exports); docs (`desk-housing-plan.md` round 6,
+  `desk-housing-parts.md`: no breakout / J5 pigtail, the extension instead); commit; after the print: rocking, cable,
+  logo glow, trim.
+
+## Print round 6 results (user, 2026-11-21; photos `cad/desk/to-print/_5_thith_plate_res/`)
+- PLA Matte white at 0.08 HQ looks like cast alabaster / unglazed porcelain: the material for this line.
+- Rocking cup on its back: the rolling surface is perfect; the back is coarse from brim + supports (sand). The arc
+  gauge is not needed.
+- Door printed face down on textured PEI: the face took the plate's grain. Face up + ironing, or a smooth plate.
+- Line at the layer where the opening's top closes, on the right side (pebble stronger, roly-poly weaker); in the
+  first plates it was a ridge, now a trench. G-code of this plate: on that one layer the outer wall runs 10 mm/s
+  "overhang wall" over the opening and 60 mm/s elsewhere; the filament profile was PLA Basic with Matte loaded.
+  User: avoid it, or at least make it a ridge that can be sanded.
+- User: drop the door; keep the separate bottom cup (it is what makes the rolling surface perfect); front like the
+  oval / pebble. Codex concepts: `images/rolypoly-r7/r7-{1-inset,2-flush,3-facet}.png` (prompts beside them).
+
+## Earlier start (2026-11-20, done: battery settled below, round 6 above)
 The CAD below (round 5) is built but **not printed yet**. Before printing, the user wants to reconsider the battery:
 lower, or lying flat, or a smaller cell (the 3000 mAh 10 × 35 × 68 is not a requirement). See "Open idea" at the end.
 1. **Weigh** the real board and battery (the model assumes 30 g / 55 g; the rocking is most sensitive to them).
@@ -260,9 +411,32 @@ reproduced the numbers below and the fits: no CAD blocker, ready to print. Print
 - A hand-cast or thick shell raises the centre of mass; keep the upper walls thin.
 - agy's image quota is small; use codex for consistent pictures.
 
-## Open idea (user, 2026-11-20): battery lower or lying flat
-The battery is not a hard requirement (one 3000 mAh cell is plenty; a smaller one is fine). Lying flat low in the
-belly (just above the seam) or a flat cell in the bowl would turn its ~55 g into ballast: lower centre of mass,
-less steel or calmer rocking. Affects the bulkhead, insertion from below, the breakout and the logo LEDs' room.
-Next: compare positions and sizes with `cad/desk/concept/rolypoly.py` (centre of mass, period, tip limits, steel
-needed) before any CAD; weigh the real board and battery first.
+## Battery study (2026-11-20): settled, keep the 3000 mAh on its edge
+The user's idea: a smaller cell lying flat, low in the belly, to act as ballast. Study
+`cad/desk/concept/rolypoly_battery.py` (round-5 meshes, cast integrated from the CAD's inner sections, trimmed plumb;
+reproduces round 5: cast 132 g, 10.4 mm, 0.93 s). Board 30 g:
+
+| Cell | On its edge behind the board | Flat on the seam behind the board | Flat in the bowl (lowest fit, cast round it) |
+|---|---|---|---|
+| 3000 mAh 10 × 35 × 68 (have) | 10.4 mm, 0.93 s, fwd 30.7° | does not fit (35 deep, 26 free) | 9.5 mm, 1.02 s (z 15–25) |
+| 2000 mAh 103450 | 10.8 | does not fit | 9.6 |
+| 1500 mAh 103048 | 11.2 | does not fit | 9.9 |
+| 1000 mAh 102050 | 11.7 | 12.0 | 8.9 |
+
+- The bowl is the worst place: a cell (~2.3 g/cm³) displaces the cast (5.1 g/cm³), and the bowl is too narrow low down
+  (the cells fit only from z 13–16). The steel does the work; the battery moves the margin by 1.5 mm at most.
+- With the board at 52 g (the user's figure from online; which part it belongs to is unclear): 3000 mAh on its edge
+  8.5 mm, 1.07 s, forward 27.7°.
+- **Decision: keep the 3000 mAh cell on its long edge behind the board; nothing to order.**
+
+## Open idea (user, 2026-11-20): fewer parts after the FDM test
+Not for round 6; decide after the first print (size, rocking, trim known).
+- **One piece (body + cup), door kept:** suits the SLA body (no seam, no magnets or dowels). Ballast and trim go in
+  through the door opening; the battery is tilted in through it (68 long, opening 43 wide). Loses the cheap cup reprint
+  and the rock / stable swap. FDM is poor here: the rolling surface gets supports or a flat at the pole.
+- **Smooth face, no door (like the oval), bottom cup kept:** everything goes in from below. Removes the door's
+  seam, magnets, tabs and release tool; the dark panel becomes slots in the white face (a change of look). The seam can
+  become a design line (not level, e.g. merging with the alcove's lower flare), as long as it stays a single height
+  function over the plan (the cup comes off straight down). Limits: the seam opening must pass the battery (68 long
+  needs it at z ~21 at the sides; a cell ≤ 50 long allows ~z 14), and a lower cup holds less cast (most of the
+  132 g sits between z 10 and 18).

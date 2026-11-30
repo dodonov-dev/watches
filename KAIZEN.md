@@ -996,3 +996,75 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - Relief shells for round E have no seam plate for W (only N1, plate `_18`).
 - `keeper_clay.py` / `keeper_e_clay.py` / `pocket_sketch.py` repeat the model's numbers by hand; they are sketches of their day, not kept in step.
 - `gcode_supports.py` (the sliced supports reader) lives only on `rolypoly-print`; run from that worktree for pebble plate `_18`. Belongs next to `seam_shell.py` once the branches meet.
+
+## 2026-11-20 roly-poly round 6
+- Cast top lowered globally (17.9 -> 17.0) for the USB head: a level pour can't dip locally without a printed dam (a well round the head's footprint, its own fill target); worth ~0.4 mm of margin if wanted.
+- Cable leaves at x -5 (port under the board's centre), not on the rocking centre line: its weight/pull leans the clock slightly; a cable bent to x 0 inside, or a hole at x 0, untested.
+- Battery's way up now needs a ~0.85 mm sideways step at 1.5 mm above the seam (straight up leaves -0.07 per side): a 1 mm narrower cell (or a 0.5 mm wider seam) would make it straight again.
+- Plug's sweep up into the port is geometrically the same test as the seated head (nothing of the body lies below the head's bottom); kept as a separate assert for the assembly order.
+- Mass-model asserts are now collected and raised after the report is written (a failing case still fails the build, with numbers on paper).
+
+## 2026-11-21 roly-poly round 7
+- A vertical face plane must sit behind the natural surface at the slots' top-left corner, where the body has already leaned back ~4 mm: the zone ends up 2-6.6 mm recessed. A plane tilted with the front's lean (a few degrees) would need far less recess; not pursued (vertical asked).
+- The printed cups carry round 6's alcove flare at their front rim: the body meets it exactly at the seam, with a slope change across the parting line. A cup reprint without the flare would let the front run smooth through the seam.
+- Rods could be dropped in through the slots from the front after the board is in (8.0 into 8.1): the board's up-move would then need only ~1 mm behind its seat instead of 4.05.
+- `misc` (10 g: wires, USB head, LEDs) stays at the study's (0, 8, 35) though the head moved ~1.4 forward.
+- Two surfaces (round 6 for the cups, round 7 for the body) are lofted every build: ~2 extra minutes; cache the cups (they are fixed now) or load them from the STEP.
+- Trim-spot placement (0.5 mm z search with OCC overlaps per step) takes ~10 min of the ~25 min build: search on the designed sections first, confirm once on the solid.
+- The flat zone fades into the cups' flare over 6 mm above the seam: from the front the cup's dent reads as a small shelf at the parting line (face-views.png, right panel).
+- Bad case (board 52 g) still misses the 8 mm margin (6.16) and rests on its side at ~101 deg; it now needs a third trim spot (x +20, above the other two) for plumb.
+- `face-views.png`'s slot cut panel is hard to read (camera inside the cavity); a 2D section plot would be clearer.
+- Closure line (ring test 2026-11-21: B = no overhang slowdown best, still a faint line): try slot tops that are not one flat z (arched/pointed), so the closure spreads over many layers.
+
+## 2026-11-23 roly-poly round 7b (logo stencil)
+- The belly turns ~33 deg across the 14 mm letters: a flat stencil floor would leave 1.0..~3.4 of skin (more than the 2.4 wall). The stencil's front follows the floor instead (flat back). A logo on a flatter spot, or a narrower one, would allow a plain flat stencil.
+- The front seam boss (x 22.5) sits right behind the pocket's lower left corner: the logo moved up 1 mm. That boss 2 mm further left (at the next cup reprint) would free the logo's height.
+- The stencil is up to ~3 mm thick at its centre: flare the letter holes towards the back (or paint only the front face) so the LEDs' oblique light reaches the outer strokes.
+- The stencil's curved front prints as 0.08 terraces against the smooth floor; try ironing / finer top layers if the letter edges halo.
+- overlap() against the whole body takes ~100 s per call; clipping the body to a local box first would speed the logo and trim checks.
+
+## 2026-11-23 roly-poly round 8 (tilted face, pebble-like front)
+- The tilted USB head's far end dips ~1.9 into the cast's level: solved with a printed cast plug (dimple). A shorter / flatter right-angle head, or the head turned to send its cable sideways, would need none.
+- Battery's way in is set by its top corners against the narrowing back once tilted: the body above the seam leans fully with the face to give 0.5 a side. A 2000 mAh / shorter cell would free the lean as a pure design choice.
+- The belly below the face is an S-curve (convex keel, concave waist, plane): a slightly smaller belly (keel corner at z 5-15) would calm it further, at some cast mass.
+- `misc` (10 g) still at the study's (0, 8, 35): it does not tilt with the board.
+- The front_check's column sampling evaluates the full section per z (slow, ~1 min): sample only the front half near the column.
+- The logo moved to x 27, z 38 for its pocket's flanks and the LEDs' room; the surface turns less there: a plain flat stencil could do.
+- slot_land_measure / front_thickness / land checks take ~15 min on the lipped body (many facet faces): section a local box of the front once and reuse it.
+- The build stalled ~21 h once in make_body (machine asleep or heavy swap?); a per-stage timer in the log would show it.
+- Trim spots are fixed x positions, so plumb comes in 5 g steps (round 8: the third moved 20 -> 18 for the nominal case, the bad case now misses by 0.02 mm): let the plan slide the last spot along the wall.
+- Round 8 lets the body above the seam lean back (smoothstep to z 70) mainly for the battery's way in; at 10 deg the head needs the full lean or its WALL offset folds at the crown.
+- Look: the head's round-over starts right above the slots (z 103): a soft horizontal band shows there in the clay views, and the crown is narrow in the side view. A lower slot top or a longer head would let it round over sooner and fuller.
+- A cached-report mode (pickle the report's inputs) would let mass or wording changes skip the 30-min build.
+- Polish (round 8): the flat's left edge still reads faintly where the left shoulder narrows (curve only ~10 mm wide there); a slightly wider left shoulder (A2L) would soften it.
+- Roly-poly colourway "Dead Poly" (Totes Stehaufmännchen / Мёртвая неваляшка): black body, ivory cup (split at the seam, so it costs nothing), dark liquid with sparkling fizz, vertical remaining-time mode. In black, the logo does not glow through the 1.0 skin. Options: (a) through-cut + light inlay (REJECTED by the user: the fit line around the logo is a visible scar that is not artistic); (d) one colour change by height in the body (ivory below, black above; a single AMS swap, a crisp level line; the logo sits in the ivory band and glows through the skin as now; the body-cup seam then lies inside the ivory, less visible; needs the logo below the line, e.g. under the slots); (b) AMS logo in natural/translucent PLA (crisp, flush, but ~1 swap per layer over ~11 mm: est. ~140 swaps, ~3 h, ~80 g purge; acceptable to the user: test a coupon once the translucent filament arrives, incl. a black outer skin over a white core lit by a bright LED); (c) seam as a wave rising in front so the logo sits in the ivory cup (a design change: magnets, board way in, seam fit).
+
+## 2026-11-25 roly-poly round 9 (wavy seam study)
+- Logo in the cup: its LEDs could ride on a small carrier on the board's lower right edge (wired to I2C), so nothing is glued into the cup; the rising cup rim needs them >= 7 mm behind the letters.
+- A 0.4 x 45 deg V-groove on both parts at the seam would keep the black/ivory line crisp and hide support marks and fit tolerance.
+- A front rim of 28 (cast down to 15) leaves no room for a 14 mm logo between the cast and the rim; a 12 mm logo would fit there.
+
+## 2026-11-27 roly-poly board keeper (pebble round E carried over)
+- `rolypoly.py` still has the cell as 68 x 35 x 10, 1.0 behind the plate (measured 66.8 x 36 x 9.75, now behind the fork), side plugs in `board_bodies_b()`, `hw.GASKET` 0.5 and `Rod` / tape as the board's location. Fold `roly_keeper.py` into its build at the next shell rebuild.
+- `battery_path()`'s way-in margin read as "the cell cannot move back"; the seated room said otherwise. Sweep margins are not fit limits.
+- Not pursued: a stick with a leg behind the cell (soft lower hold), the cell upright behind the fork (centre of mass up), a smaller cell (103450), stub ribs under the cell (they block its way in), tabs on the cup backing the fork's feet.
+- The fork has no STEP (built on the mesh); the fins and corners are cut at the seam plane, so a wavy seam (round 9) moves them.
+- The Astra agent needs the proxy session (`gpt-6.2-astra` not found here); the keeper was reviewed by a Claude agent instead.
+- `mkplate8.py`'s `LID=` slot places any extra part at (128, 205) unturned; the fork needed a pre-turned copy (`fork-print-plate.stl`).
+- `rolypoly.py`'s trim spot at x 27.5 touches the moved cell (0.00); re-place the spots when the keeper is folded into the build.
+- Roly-poly USB-C slot: the new bendable extension is not modelled (socket end's length, plug's depth under the port, cable); the cast plug's dimple and the head / cable dummies are the old right-angle one's. Model it in `rolypoly.py` with the measured cable, and cut the cup without the notch there instead of the hull fill.
+- `cup-rock.stl` (round 8) carries two zero-volume slivers at the bottom pole.
+
+## 2026-11-28 plate `_20` spaghetti (grey print)
+- `mkplate8.py`'s template gives the roly-poly body auto tree supports (one trunk to the crown, twigs to the slot tops: plate `_20`'s failure); manual + enforcer only on the merged plate (`mkplate_merge.py ENF: / SET:`). `_19` / `_9` body plates and `rolypoly.py`'s build sheet still say auto.
+- I first switched the body's supports off altogether (read the twigs as needless); the user: the slot tops need them, as on the pebble (dent). Check what a support is for before removing it.
+- Pebble plate `_18` (main checkout): its tree stands 88 mm with branches 5.6..8.4 across; on `_22` it got 2 walls and branch diameter 5. If it fails there too: a printed-in breakaway post in each slot instead of a tree.
+- The grey pebble's centre bar shows shifted layers in its upper half (photo `15-37-32.jpg`): it stands free until the slots' top ends.
+- `gcode_supports.py` counts islands by bounding box; a leaning branch reads wider than it is.
+- Roly-poly cast plug: no pocket for the straight USB-C plug head (see the handoff's "Open").
+- `roly_keeper.py`'s fork still checks against round 8's right-angle USB head dummy.
+- Bambu Studio's CLI prints the global support settings in the gcode header even when an object overrides them.
+- build123d's `Shape.scale()` scales about the origin even after a `Pos` move: the first logo filler sat 1.4 off. `gp_Trsf.SetScale(point, f)` instead.
+- `rolypoly.py` still cuts the logo pocket and exports the stencil; the black body closes it in the mesh (`roly_logo_fill.py`). Drop pocket, stencil and their checks at the next shell rebuild if black stays.
+- Roly-poly USB opening is a copy of `PEBBLE["USB_SLOT"]` (11 x 5.5), not an import; it goes stale if the pebble's changes again.
+- No roly-poly-only body plate now (`_19` deleted); `mkplate_merge.py` needs a base plate.
