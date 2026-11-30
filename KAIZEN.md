@@ -8,6 +8,9 @@
 ## Visual / layout
 - Tilt pose currently uses the two in-plane gravity axes; face-down horizontal is indistinguishable
   from face-up. Carry signed normal gravity through the input pipeline if upside-down release is wanted.
+- Vertical watch tilted back θ: the free surface stays level, so in the tube it slopes front-to-back (front lower by
+  D·tanθ, ~1.6 mm at 15° in a 6 mm bore). Seen from the front it should read as an elliptical band, not a line. Done as
+  the desk-view lid (params viewElevation, 2026-11-22); off by default.
 - Rear ticks still round their parallax to whole pixels (each tick at its own depth, so the ladder steps one tick at a time). The same bilinear placement would smooth the ticks.
 - `tickParallax` has no physical basis (2026-11-06 verdict that removed `digitParallax`: with the eye fixed to the watch the liquid
   fills the bore and gravity does not change the path behind a full column). The digits' gated view-angle model
@@ -1068,3 +1071,250 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - `rolypoly.py` still cuts the logo pocket and exports the stencil; the black body closes it in the mesh (`roly_logo_fill.py`). Drop pocket, stencil and their checks at the next shell rebuild if black stays.
 - Roly-poly USB opening is a copy of `PEBBLE["USB_SLOT"]` (11 x 5.5), not an import; it goes stale if the pebble's changes again.
 - No roly-poly-only body plate now (`_19` deleted); `mkplate_merge.py` needs a base plate.
+
+## Edge shade (2026-11-19)
+- liquidThin: no visible effect on the board's look (glassWall 10, wallWet 0.79, user 2026-11-19); unchecked.
+- Edge shade where the lens cannot stay with the push (`!shadeSrcOk`: a drawn row shown on two rows with different
+  factors, e.g. lens -0.4 / curve 0.6; -0.2 / 0.2 at ~55-66 LCD rows): strip lens + strip pass, no change record. A per-row factor in the push
+  (turn_rows) would keep it deferred.
+- After flash-win.sh the board stayed in ROM download mode (stub running, app silent); `esptool --before no-reset
+  --after watchdog-reset chip-id` started the app without BOOT + RST (port ACM0 -> ACM1).
+- The board went silent right after a ~2 min bench of the first edge-shade build (shade at 0.6 for half of it), after the
+  bench's restores: USB serial up, no reply, esptool's USB reset "No serial data received" / RTS ioctl EPROTO. Cause
+  unknown; not reproduced (cf. 2026-11-06, silent right after bench.py too).
+- The board's look before this flash was not the brief's saved look (subtle-soda with 9 changes, 42 keys off); both
+  JSONs are in the session scratchpad.
+- `npm run check:presets` still fails on its path (KAIZEN 2026-11-10); the compiled file run by hand passes.
+- `-DAB_COMPARE` lcd316 build fails in toolchain headers (functional_hash.h: declval / __void_t) on the edge-shade parent too (2026-11-20); the main.cpp AB top-strip call now passes frameLayout.yH, compiled unchecked.
+
+## Edge shade folded (2026-11-20)
+- effectTable (hard-edge glow table) is keyed on gen / H / lightK only, not the palette's light (`pal.light`): a light
+  change at a constant lightK keeps the old rows' glow. Unshaded rows still (shaded: keyed on pal.ver since the review;
+  check_shade_frames palette, 523 words on 438ccc9).
+- `x` (compare-device) renders the strips without the push's lens map (strip lens + postShade): the spare-row path of
+  the push (lensMap) is proven on the host only (check_board_render --tiles --push-lens) and by PUSH_VERIFY.
+- Sim throughLiquid (float) and the firmware's (integer) can disagree on the floor's direction where the luma
+  difference is ~0; on shaded rows that happens more (26 px on cola, AMOLED), so the sim takes the firmware's integers
+  there (throughLiquidM). Unshaded rows keep the float path (edgeShade 0 byte-identical).
+- Worker stack free fell 1036 -> 952 B with the fold (buildShade's conflict flags on the stack, larger kernels' frames).
+- Spare rows still cost ~0.2 ms a core on the user's look (2 rows: a PSRAM read, the shade, a copy); a band-time copy
+  from the tile into a third (internal) slot would drop the read, at ~6.5 KB internal a lane.
+- The contrast floor's direction on shaded rows is restored only where the shade made mark and pixel one colour (d = 0);
+  a small nonzero d whose sign the quantisation flipped keeps the flipped direction.
+- Lens row maps: firmware float32 + powf (newlib on the board, glibc on the host), sim doubles. A strong lens (1 / 3)
+  places rows differently on the host at edgeShade 0 (963 px > 12/255, user1120-lens1c3); the board agreed with the sim's
+  double map on the user's look where a float32 emulation did not. A double, powf-free map on both sides would settle it
+  (changes the firmware at edgeShade 0).
+- Rod profile: digits cost +0.7 ms a core on the user's look (sprite texels shaded one by one on nearly every row); a SIMD
+  multiply of the colour lanes in pieBlend would cut it.
+- Perceptual edge shade: the ray grid (ROD_RAYS 8192) is not converged to the last code: vs 65536 rays ~15% of looks have a
+  row 1/256 apart (rounding ties; 32768 still differs). Harmless; a finer grid costs rebuild time and 128 KB PSRAM a step.
+- Edge shade floor off the body: the folded framebuffer cannot tell a body pixel from a highlight that shades to the same
+  565 (Astra review 6 item 2: 4a69 vs 2124). Exact output needs shading deferred on those rows until rear marks are done.
+- Edge shade rebuild 5-8 ms a tube (PSRAM ray table + rodInner); an internal-RAM table or fewer groups would cut it.
+- NVS migration covers v31 -> v32 only (main.cpp paramsLoad, static_assert on the CRC); a general per-version field map
+  would carry looks across every schema change.
+- Edge shade: the generated ray tables put 128 KB a rod in the image (flash time); rodFold still runs at boot (~ms).
+- Fizz parity: the legacy settleFoam packing tests contacts its last sweep left at exactly touching distance, so doubles
+  (sim) and floats (firmware) take or skip a push / slide there; free-running shared jobs drift apart after ~200 steps
+  (check_fizz_steps.py --sim --free). A float32-ordered landscape kernel in the sim would make them exact.
+- Fizz: legacy (landscape) foam / spawn bounds are [wall + r, H - wall - r] (centre H/2), half a pixel off boreR's
+  (H - 1)/2 rows and 1 px past the bore on the far wall (the vertical kernel uses the eroded disc since block 2).
+- Fizz drawing has no sim-vs-firmware pixel check (check_board_render fizz off, check_render_frames never steps it, no
+  vertical scenes): the vertical pop / foam veil are mirrored by reading only. Point 1's shared fizz-state jobs could feed it.
+- sim blend565 (float t, unquantised) still feeds other band / edge colours; the firmware rounds t to 1/256. Each such mix
+  is a 1-step parity seed that a stacked write can cross a 565 boundary with (nocturne@240f, 2026-11-22).
+- The fill's foam veil is a front-glass wedge (FOAM_VEIL, linear across the band), not the fill as drawn (smoothstep,
+  coverage); blick and rim veil by their drawn opacity since 2026-11-22. One model for all three would be simpler.
+- Tilted fizz --free feeds the firmware frame's fizz inputs (surf, strokes, len, shift) to the sim kernel: sim drawTube
+  edges are doubles (ulps off), and packing contacts amplify ulps. A float32 edge pipeline would let surfaces run free too.
+- Vertical fizz: free bubbles never collide with each other (only with foam), so a pushed-aside cluster can overlap.
+- Vertical fizz: a centred spring (fizzSourceSpread 1) gives a ruler-straight rope / upright file; the funnel of the art
+  direction needs spread births (look decision, not physics).
+- Vertical fizz: bubbles resting on a closed glass end never leave (no gas loss): a full tube or upside down fills the pool.
+- check_fizz_steps job 'height + mode changes' runs the legacy landscape kernel mid-job: diagnostic only under --free.
+- Point 8 (neutral blick, every preset) changed landscape pixels: byte-identity checks now take 4842d1d as reference.
+- Vertical fizz frames, sim vs firmware (scratch harness, firmware state loaded into the sim, point 7): worst 148/255,
+  ~2k px > 12 over 23 back-15 frames, the same before point 7: unexplained residue (placement? mask x rounding?).
+- Vertical endpoint rule: stepper on the physical circle, render clamp on the drawn lens footprint (r / fizzMag rows): where m < 1 it pulls parked foam back each frame; mag rows published with the surfaces would let the stepper agree.
+- fizzEndClampX computes fizzMag that planBubble computes again right after (one extra per vertical bubble per frame).
+- Vertical foam: a free bubble held behind a lone foam bubble on the ridge waits for it to pop (stand pose 60 s: 44 holds >= 0.5 s, longest 1 s); a held contact that also nudges the foam aside in the surface plane would let it surface.
+- IRAM_ATTR does not reach lambdas: settleFoam's (and stepFizzVertical's) lambdas link to flash while the body is IRAM.
+- BLE window (lcd316@320w8-8, 2 tubes, stepFizzVertical in flash): 4.9 KB internal free advertising, min 3.2 KB / largest
+  block 2.0 KB under BLE traffic; any new internal buffer or IRAM kernel breaks B1 (BLE_INIT malloc fails -> panic).
+- BLE window with a central + traffic: 9-24 fps, frame-p95 up to 255 ms (live IMU, serial polls too); unmeasured pinned.
+- Vertical fizz step grows superlinearly with the pool at the stand pose (fizz_bench, both tubes full): 120 -> 2.8-3.1 ms, 240 -> 7.3-8.0, 480 -> 16-19 ms
+  (480 swing hits the 5-step cap, ~10-12 fps).
+- Vertical foam: near-centred arrivals behind a lone ridge foam bubble escape only at the frictionless rate (e-fold m / k_w U b_x ~0.2 s); a small bounded perturbation would shorten them (look decision).
+- Vertical foam (surface model): the drift gathers a layered 6-8 cap on the front ridge where the rope arrives; arrivals queue under it (stand 60 s: 118 waits >= 0.5 s vs 44 on c6e77da). Fuller-width foam (a count / life matter) or the fringe map (model point 5) would give them room.
+- Vertical foam: the glide and push-back along the tube use the common fizzSpeed dt, the surface model U_i only in the plane (per-bubble U_i axially moved big ones 1.46x fizzSpeed dt down, past the stand job bound).
+- Desk-view lid: sprite digits take no band (step-8 look decision), so under the lid they draw dry over its wash and its front rim (the line passes behind the digit); bitmap digits and ticks composite through it.
+- Desk-view lid: surfaceBlick is the side view's mid-band patch; the spec's thin crescent at the back rim is not done.
+- Vertical fizz perf (bit-exact pass, 2026-11-22): ~1 ms for the board look is not reachable without a behaviour change: the
+  bubble loop alone is ~0.6 ms (~1000 cycles a bubble: 2 roots + 2 divisions on the wall, ~50 / 33 cycles each), the packing
+  ~10 placements per foam bubble a step (3 fixed sweeps of a jammed cap). Levers left that change bits: fewer FOAM_RELAX
+  sweeps once nothing moved, k shared between the drift and its target (one root + division a foam bubble; the board may fuse
+  the two copies differently), reciprocals for the clamps' a / sqrt.
+- Board-only last-bit differences: restructuring settleFoam's placement (target bound before the support) moved the board's
+  madd.s contraction (X sequence: first 238 frames identical, minutes tube from frame 239; host x86 --fma: the board look
+  from frame 25); host contract-off stays bit-identical. Pinning contraction per expression would make such rewrites provable.
+- Shared ~/.platformio/packages-lcd316: concurrent agents' hybrid lib rebuilds break each other's links ("file format not
+  recognized", missing partitions csv); a lock in flash.sh / pkgdir.sh would serialize them.
+- check_board_steps across a lib rebuild: same source, other elf; compare A/B only from one build environment.
+- Packing with ~40+ foam a tube (fizz_bench 240 / 480) stays superlinear: contacts per foam bubble grow with the pile
+  (240: ~16 placements a foam bubble a step); a gather costs ~1100 cycles (grid range scan, PSRAM lists).
+- Desk-view lid fizz: sigma_y under the lid is the mid line's row slope (the ring), the dish's own rise toward the side walls is not published there.
+- Desk-view lid: the closed-end transition shrinks the lid over 2 R tan tau of fill (a geometric stand-in for the plane meeting the end glass, not a volume model).
+- Board vs host fizz state (`X` state hashes, seqhost-style host build, contract off): equal through frame 119 of 350 on the board look and the lid fixture, then the hours tube differs in X's pitching phase (2nd foam wave). Unproven cause; likely newlib vs glibc libm in physics.cpp (asinf / cosf / sinf of the contact leads and tilt) - a libm-free physics path would settle it.
+- Board `X` strip hashes never matched the host's (the render's pixel kernels keep madd.s); only the new state hashes are host-comparable.
+- check_board_steps.py is a board A/B tool; a --host mode (build the seq harness with the board's X seed, compare state hashes) would make the host == board check one command.
+- Vertical fizz perf after part C (lid look, stand, lcd316@320w8-8): 2.25 ms a step (target 1.2). FIZZ_PROF split: bubble loop ~770 us (165 bubbles, ~4.6 us each), settle ~1260 us for ~20 foam (prep / box bounds ~320, glide + drift ~360, sweeps ~585: ~54 contacts, 63 gathers), ~60 us a foam bubble a step for ~8 placements - far more than its arithmetic. Unexplained: profile place() / fizzEndLowBox per call on the board next; candidates an internal-RAM AoS foam slot (7 PSRAM arrays a placement), settleFoam's lambdas in flash, or one fizz step per frame (dt = the frame's steps).
+- Vertical foam: a monolayer raft stays in contact (m = r1 + r2 + 0.5 margin, arrivals keep compressing it): ~6 parting placements a foam bubble a step on the lid look; physical, but every one costs a full placement.
+- Sim side-view frame geometry (capShape, edgeX / wallX / edgeXL, xe, xs) still doubles, rounded once into the lid's float32 rows: non-lid vertical jobs' independent pipeline still drifts (steps 203-433); a float32 port in render.cpp's order would close it.
+- libm: host glibc 2.39 tanf != correctly rounded tan (the sim's fround(Math.tan)) on ~0.1 % of floats in +-90 deg (2.16 M of 2.14 G); lidSlope / lidEnd tan per frame can differ by a last bit sim vs host (and newlib on the board); none seen in the lid jobs.
+- check_fizz_steps --sim with -mfma -ffp-contract=fast forced onto the harness (CXX wrapper): SELFTEST rebuild fails 8 (fizzBodiesFor row / level not derived, slots at |y| ~ a); the tool pins --sim to contract off, the lid code is not involved.
+- Board crash triage: a task-watchdog abort (IDLE0 starved > 5 s) prints a backtrace in the hot loop and a stale EXCVADDR; `f` could report render0's longest step so a seconds-long fizz step shows before the panic.
+- Full-monolayer settle (~50 jammed foam right after an end opens over a pile): ~6.3K placements a step (host 0.46 ms, ~0.2 s on the S3) for ~0.5 s; a cheaper jam rule (seated pairs skip the parting) would smooth it.
+- fizzBodiesFor's geometry rebuild clears FIZZ_C_BURST (contact = 0): a popping bubble then settles as foam for its last <= 0.3 s.
+- check_fizz_steps: the board/host settle cost ratio (~250-500x on the drain) is only inferred from frame logs; a FIZZ_PROF placement counter on the board would pin it.
+- Drain start with ~150 live bubbles: one 77-142 ms frame (stranded-foam bursts in one step at retract 0.03-0.08); spreading the bursts over steps would hide it.
+
+## perf-cheap (2026-11-24)
+- IMU: QMI8658 at 500 Hz ODR, no LPF (CTRL5 0), read once per 20 ms step: the rest noise (~0.4 mg, 1 mg `i` resolution) is
+  the full 250 Hz band aliased. The chip's accel LPF or averaging the samples per step would cut it ~2-3x at no lag cost.
+- Vertical watch flat on its back: angleRest = min(1, 2|g_inplane|) atan2 of the in-plane noise: ~0.2 deg p2p of edge skew
+  from noise alone (now held by quantHyst; the rest pose itself is arbitrary there).
+- Lying on its side (along ~0.06 g), the vertical watch's free slug slides along at rest (reading 0): the minutes tube redraws
+  every frame for real motion, not noise (the board's pose during the 2026-11-24 benches).
+- check:presets (npm script) runs node_modules/.cache/check-presets/tools/check-presets.js but tsc emits sim/tools/...
+  there (the script imports outside sim/): fails on a fresh checkout; run the emitted path.
+- B1 changed GCC's inlining of tickPx / stepFizzTube (+256 B IRAM, no code of theirs touched): the IRAM budget moves with
+  unrelated edits in render.cpp's translation unit.
+- perf-cheap A (holding the physics' light / skew / back tilt, reverted in 338b7ee): any held physics output feeds hard
+  thresholds downstream (highlight row, wet share, the lid's end factor); reviews 1-3 found a new failure each round. A' keys
+  only the palette's colours instead. The edge skew still shimmers with the IMU noise at rest (a few edge tiles a frame).
+- Host checks allocate with calloc (check_board_render, check_render_frames): uninitialised PSRAM reads stay hidden. A
+  0xa5-filled stub changes what they read but cannot detect the read itself (review 2); valgrind / MSan on the host
+  harness would.
+- 9 mm tubes (H 121): one 1/32 deg skew step moves the end rows 0.065 px (just over 1/16).
+- Not done (brief B): hash only possibly-changed tiles (needs every stage's per-band inputs proven equal: palette, shade,
+  edges / strokes, residue columns, mark plans, this and last frame's fizz lists, lens); ramp alpha from a phase table
+  (edges are arbitrary floats per row, no exact phase key); tick / label plan memo (rear shifts, parallax floats, inkRow,
+  planTicks' digitRows depth side effect: a wide key for O(ticks + glyphs) work); residue row constants (2 divisions, 2
+  expand565 and 6 table loads a row); skipping frames with no input change (fizz on in the user's look: never idle).
+- perf-cheap A' (review 4): a rear tick's contrast floor picks lighter / darker from the quantised backing colour, so a
+  1-LSB body-row step (a held palette key) can flip a tick grey <-> black. Not reached on the user's look or cola at stand
+  / flat with the board's noise (same-instant max 8/255, 0 px > 12/255 against 87f19af); a known bound.
+- Pre-existing (review 4): the hard-edge glow table (effectTable) keys on pv = 0 when the edge shade is off, so with
+  edgeSoft 0, 0 < edgeGlow <= 16 and edgeLight / agitation constant it can keep the previous highlight row's colours across
+  a palette rebuild; its key needs pal.ver on the unshaded path too.
+- The sim builds its palette every animation frame, also when paused or when the key and row repeat (review 4-sim): a
+  per-tube palette cache keyed on (params, key, row) would save it.
+- render.cpp contracts floating point on the board outside its fp-contract=off regions (only the fizz stepping, capShape,
+  drawTube, the lens / rod maps are pinned): the LCD build fuses highlightTop's yc - yc * sinf(...) into msub.s while the
+  host checks build -ffp-contract=off (review 5: H 72, highlightH 11, light 34.28989 deg: row 10 on the board, 11 on the host).
+  Pre-existing; the `x` dump's HITOP line covers replay. A whole-file pin (or -ffp-contract=off for the LCD) would close it.
+- edge-ends 2026-11-25: after the lcd316 app flash (flash.sh -> flash-win.sh, /dev/ttyACM0), the board stayed silent (no
+  reply to `v`) until `esptool chip-id` reset it. Then it booted normally. flash-win.sh could finish with that reset.
+- edge-ends: the NVS recovery covers a v35 blob left under an older CRC; a v34 blob left under the v33 CRC by an
+  interrupted save of the earlier v34 firmware is still dropped (no board is known in that state).
+
+## Fizz light (fizzPhys, 2026-11-25)
+- Not built (docs/fizz-light/astra-model.md f): the surface's mirror image of a bubble from below (total reflection past
+  48.6 deg), a brighter core where the bubble removes absorbing path (x1.3 on the centre ray in ink), a per-pixel ring
+  gradient instead of the shifted core, the bubble's shadow / caustic on the back.
+- No sim-vs-firmware PIXEL check exists for fizz (check_board_render and compare-device switch it off; check_fizz_steps
+  --sim compares state). check_fizz_light.py compares the light kernel's numbers only.
+- A black liquid has bubbleRimRows = 0 on every row (rowL / rowLMax of a zero luma): with fizzPhys 0 its rings are black
+  and only the pinpoints show. fizzPhys mixes in the unshaded rim; the explicit path was left as it is.
+- The view axis for the ring's cone and the pinpoint is the screen normal; the desk view's eye (delta above it, refracted
+  to ~5 deg in the liquid) is ignored there, and the lid's projected x is used as the axial position.
+- fizzPhys reads the pose from the last fizz step (Tube::fizzUp / sim fizzUp); a frame rendered before any step is lit
+  face-up. Not in the `x` dump: a replayed frame with fizz would need it (fizz is off in compare-device).
+- fizzPhys perf (2026-11-26): fizzLit is ~5.6 us a bubble on the S3 (4 inline roots, a soft-float division or two, no
+  fused multiply-add in its fp-contract=off region). Left: 1 / E by rsqrt, sqrtApprox with a sim mirror, the lid's
+  k B from fizzEndClampX (it computes k and drops it). The per-slot memo (every 4th frame) is firmware only: the sim
+  lights every bubble every frame.
+- A double in a per-frame firmware path is soft float (the Fresnel term of fizzLightFrame was most of ~0.38 ms a tube a
+  frame); bench.py's cores h / m lines showed it as a cost that did not scale with the bubble count.
+- `B1` on the lcd316 build of 2026-11-26 answered but `s` still read `ble off` 20 s later (heap unchanged): the BLE
+  window was not checked with the 3.2 KB of new IRAM.
+
+## Lid fill (2026-11-27)
+- Not built (docs/lid-fill/astra-model.md): the fill's colour still mixes the body row (which already holds the back's
+  share) instead of the intrinsic liquid colour; the near-side grazing shoulder (~2 px of strong reflection off the dish,
+  mirroring the dish itself) and a mirror ray that reaches the room instead of the tube back; rows off centre scale the
+  path by the chord only; the foam veil's lid branch (a popping bubble's fade target) keeps the linear fill.
+- The lid's blick takes liquidHi's luma: on a look with liquidHi #000000 it is a black patch mid-lid, not a reflection.
+- The back contour (0.5 px, surfaceRim) has no physical counterpart on a dark liquid over a light back (the liquid thins
+  out to the backing there); it stays as the line the time is read at.
+- check_render_frames has no lid scenes (vertical / viewElevation never set): the lid is covered by check_meniscus and
+  test_compare_device only.
+- render.cpp's inlining sits at GCC's budget limit: small additions flip blend565T / tickOp inlining in unrelated kernels
+  (the lid port had to use sqrtf in lidLawBuild: sqrtExact there de-inlined a blend in the IRAM surface() lambda).
+- The lid itself costs ~2.5 ms of render on the ink look (lid on 14.4 ms vs viewElevation 0 11.8 ms, fizz off, pinned
+  stand pose): not looked into.
+- Lid perf (2026-11-27): the per-pixel law is ~0.4 ms a frame on the ink look (two table lerps + the exp table a lid
+  pixel, in flash). Levers not tried: a 9-entry opacity table per lid row, lidRow in IRAM, the row's colours from the
+  band cache again. bench.py across two builds could not resolve < 1 ms on this look: the old build's base read 20.5,
+  21.5 and 21.8 ms in three runs (random fizz under the lid); an in-function cycle counter (TU_MARK around lidDraw) would.
+- Lid, 2026-11-27 (band + crescent): no repo check draws the light's crescent over rear marks under the lid (the port
+  was checked with a throwaway harness: 144 lid scenes with thin ticks, surfaceBlick 1); such scenes also give lone
+  17/255 pixels in 27 frames (ticks under the lid, float / double geometry; the same before the change), more than
+  check_meniscus's allowance of 2, so they cannot simply be added to it.
+- Lid: refraction of rear marks under it is not drawn (a mark on the back wall is seen ~0.6x compressed along the tube
+  through the surface, kinked at the back contact line); the foam veil's lid branch still uses the old 0.5 px contour and
+  the mid-dish blick.
+- A clean firmware build (fresh .pio/libdeps) pulls NimBLE-Arduino 2.6.0 (platformio.ini `^2.2.3`), which defines
+  `bleInUse` as src/ble.cpp does: the link fails. The working tree builds only because its libdeps hold 2.5.2. Pin the
+  version or rename ours.
+- Lid 2026-11-28: LID_GL_INV is 2.771412 (1 / (sin 30 - sin 8 deg)); the brief's 2.7714329 was a typo. bandMark grew by
+  60 B of flash (one more division, the law's coordinate); two rearrangements to avoid it moved IRAM kernels instead.
+- render.cpp's codegen is order-sensitive at the object level: one unused 3-line function near the top changes 21
+  function sizes (IRAM kernels by +-1..16 B); the same function at the end changes none. "IRAM byte-identical" is not a
+  usable acceptance test for an edit; callee sets and section totals are. Tube::fzLidUnused is a dead member kept
+  because removing it shifted the Tube's layout (IRAM +60 B, stepFizzTubeK +68 B).
+- A non-popping foam bubble under the lid differs sim vs firmware by 1-5 disc-edge px beyond 12/255 in a throwaway
+  harness (the same on dd0e5bf; none with the lid off): probably the masked bubble's 1/4-px position against the bright
+  tube back; not chased.
+- Foam's k rule under the lid (fizzLidK) still scales depth by the un-eroded z_R = sqrt(R^2 - y^2) while the lid's
+  height per row is now the thick-glass k (sB - sF): an approximation away from the centre row.
+- check_*.py --reference with a render.cpp older than the thick-glass lid needs that commit's lid_law.h beside it
+  (fizzSinCos moved into lid_law.h).
+- Exact foam optics not built: the image through the surface is an ellipse (axial semi-axis a r_b), and a bubble at the
+  front glass is seen through the wall, not the surface (below e ~34 deg at tau 13); one round disc and one pf for all.
+- Thick-glass lid, the silhouette row (b = Ro, the outer surface grazed): its front line steps against the next row by
+  ~Ro c_o tan delta (1 px on the stand; 27 px at delta 75 deg, i.e. a near top view with wallWet ~1). Sample the row
+  inside its pixel (b <= Ro - 0.5) or average over it. check_lid_law prints the delta 75 deg step, no limit.
+- check-meniscus' tau sweep: worst frame step 16.45/255 against the 17 limit (tau -44.95 deg, e 20): 0.55 of margin.
+- Board A/B of the thick-glass lid against 9c46fdc not measured (the agent's baseline flash was not permitted);
+  steady state on the user's transparent look, new build: ~44 fps, render 21.1 ms, 86 + 91 bubbles.
+- Lid warp perf (Astra review 7, suspects, not measured): the board went ~40-42 -> ~38.6 fps on the user's look with
+  c2ea5df + c7d4e0d (cores h 19.4 -> 21.0, m 16.9 -> 18.2 ms). Suspects: the wet share rebuilt every frame under a
+  lid (its cache disabled), more columns on the glyph ramp path + offMax-widened planning, bandVeil's q x dens per
+  pixel, 17 quadratic samples per row on a re-key. Price each with a -D switch in one build.
+- Lid warp, ticks: whole-px destination mapping only (no fractional coverage as the glyphs have): a thin tick under a
+  strongly compressed lid can snap a column frame to frame.
+- Lid warp, per row: the along-tube offset is per column (u_c on the centre row); the side rows' own distortion through
+  the steep side meniscus is not modelled.
+- Foam at the meniscus (docs/fizz-meniscus): fizzLit counts an exposed surface as lit past the escape cone (Astra Q3b);
+  the bubble masks round x to 1/4 px (vs the sim up to ~124/255 on overlapping foam at fizzPhys 1; pre-existing);
+  not built: the double image near the front line, foam faded with the lid's presentation; squashed foam is drawn
+  analytically (off the mask path): its board cost unmeasured beyond the frame-rate reading.
+
+- Floating foam (fizzFloat, docs/fizz-meniscus/brief-impl2.md), not built: front foam's placement vs its physical wall
+  image (drawn ~0.5 r high, astra-model2); bright rings overwrite the meniscus underside band (fizzEndClampX's veil
+  exemption k 1 under the lid); two-route double images; raft elevation.
+- fizzFloat's mm/px: DESIGN_MM_PER_PX (0.083) gives board-look-7's classes b 0.33..0.83 at G 220; Astra's G 220 table
+  assumed ~0.157 mm/px (b 1.17..2.96, ~G 790 here). Calibrate G by eye.
+- fizzFloat: a resting parked bubble whose render target (lens-squashed support) sits above the stepper's has act just
+  under 1 and re-evaluates its shape every frame (lidFloatShape, ~1-2 us on the S3): snap or cache if the board shows it.
+- fizzFloat under the lid: the cavity keeps today's pivot (Astra's c_s at sF 1); at sF 0 (the wall route) its waterline
+  drifts ~0.34 r from the wall image's (review M2). The side chart (no lid / home edge) pins it to today's disc top.
+
+- Ticks under the lid drawn per run of the mapping (TICK_RUNS_MAX 3): MAX_TICK_SEGS sized for 3 runs on every tick
+  (~15-20 KB PSRAM a tube at boot); only ticks near the front line's fold use more than one: a per-layer budget would do.
+  With tickEmboss two runs 1 px apart read as one wider mark (emboss fills the gap; board-look-7 e 50: 11 px vs dry 6).
+  Pre-existing on f102c80: check_board_render glycerol-dark 182 px > 12/255; check_board_render --res 320w10-8-6
+  --tubes 3 does not compile (static asserts: SPRITE_CELL_H, MarkPlan; pio with boardtag's flags: tiles.h too) - how is
+  the 10-8-6 board built?; test_compare_device at viewElevation 50 fails its "limit act -> 0+ (0 dome)" line.

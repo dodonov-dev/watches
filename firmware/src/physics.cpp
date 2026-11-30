@@ -3,6 +3,9 @@
 #include <esp_heap_caps.h>
 #include <math.h>
 #include <string.h>
+// No fused multiply-add in the physics (as the host checks build it, -ffp-contract=off): the tube states it steps feed the
+// fizz's frame inputs (surfaces, strokes, length), so the board's fizz state can be compared with the host's (`X`).
+#pragma GCC optimize("fp-contract=off")
 
 static inline float clampf(float v, float lo, float hi) { return v < lo ? lo : v > hi ? hi : v; }
 static inline float dz(float v, float d) { return fabsf(v) < d ? 0 : v - (v > 0 ? d : -d); }
@@ -343,14 +346,41 @@ float GravityNorm::update(float n) {
   return fmaxf(0.5f, mag);
 }
 
+float poseBackTilt(const Pose &pose) {
+  const float t = atan2f(pose.z, pose.x), hi = BACK_TILT_MAX_DEG * (float)M_PI / 180;
+  return t > hi ? hi : t < -hi ? -hi : t;   // signed (< 0 forward); NaN-free: the pose is a unit vector (POSE_DEFAULT before a sample)
+}
+bool updatePose(Pose &pose, float along, float across, float normal) {
+  const float x = -along, y = -across, z = normal, m2 = x * x + y * y + z * z;
+  if (!(m2 >= POSE_MIN_G * POSE_MIN_G) || !isfinite(m2)) return false;
+  const float inv = 1 / sqrtf(m2);   // once per 50 Hz step
+  pose = {x * inv, y * inv, z * inv};
+  return true;
+}
+
+float lidTauStep(float cur, float target, float dt) {
+  const float h = LID_TAU_HYST * (float)M_PI / 180, e = target - cur;
+  const float ex = e > h ? e - h : e < -h ? e + h : 0.0f;
+  if (ex == 0) return cur;
+  const float a = 1 - expf(-2 * (float)M_PI * LID_TAU_HZ * dt);
+  return cur + ex * a;
+}
 TiltInput ImuFilter::step(const TiltInput &raw, const Params &p, float dt) {
   const float inAlong = clampf(raw.along, -1.2f, 1.2f), inAcross = clampf(raw.across, -1.2f, 1.2f);
-  if (!init) { lpAlong = lpAlong2 = inAlong; lpAcross = lpAcross2 = inAcross; hpPrevIn = raw.gyroAcross; init = true; }
+  const float inNormal = clampf(raw.normal, -1.2f, 1.2f);
+  if (!init) { lpAlong = lpAlong2 = inAlong; lpAcross = lpAcross2 = inAcross; lpNormal = lpNormal2 = inNormal; hpPrevIn = raw.gyroAcross; init = true; }
   const float a = 1 - expf(-2 * (float)M_PI * p.accelLpHz * dt);
   lpAlong += (inAlong - lpAlong) * a;
   lpAcross += (inAcross - lpAcross) * a;
   lpAlong2 += (lpAlong - lpAlong2) * a;
   lpAcross2 += (lpAcross - lpAcross2) * a;
+  lpNormal += (inNormal - lpNormal) * a;
+  lpNormal2 += (lpNormal - lpNormal2) * a;
+  if (updatePose(pose, lpAlong2, lpAcross2, lpNormal2)) poseValid = true;
+  if (poseValid) {
+    const float t = poseBackTilt(pose);
+    if (!lidTauInit) { lidTau = t; lidTauInit = true; } else lidTau = lidTauStep(lidTau, t, dt);
+  }
   float g;
   if (p.gyroHpHz <= 0) g = raw.gyroAcross;
   else {
@@ -361,5 +391,5 @@ TiltInput ImuFilter::step(const TiltInput &raw, const Params &p, float dt) {
   const float gl = 1 - expf(-2 * (float)M_PI * GYRO_LP_HZ * dt);
   lpGyroAcross += (clampf(dz(g, p.gyroDeadzone), -p.gyroMax, p.gyroMax) - lpGyroAcross) * gl;
   lpGyroAlong += (clampf(dz(raw.gyroAlong, p.gyroDeadzone), -p.gyroMax, p.gyroMax) - lpGyroAlong) * gl;
-  return { lpAlong2 * p.inputGain, lpAcross2 * p.inputGain, lpGyroAlong * p.inputGain, lpGyroAcross * p.inputGain };
+  return { lpAlong2 * p.inputGain, lpAcross2 * p.inputGain, lpGyroAlong * p.inputGain, lpGyroAcross * p.inputGain, lpNormal2 * p.inputGain };
 }

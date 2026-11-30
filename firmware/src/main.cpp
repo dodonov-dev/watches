@@ -44,11 +44,13 @@
 #include "physics.h"
 #include "render.h"
 #include "seq.h"
+#include "state_dump.h"
 #include "tiles.h"
 #ifdef AB_COMPARE
 #include "render_ab.h"
 #endif
 #include "gen/params_gen.h"
+#include "params_nvs.h"
 
 #ifndef BOOT_MODE
 #define BOOT_MODE 'l'
@@ -124,9 +126,9 @@ static void paramsChanged() {
 #endif
   paramsGen++;
 }
-// NVS autosave: namespace lw, blob cur. Written 2 s after the last change; ignored if the schema CRC differs.
-// What NVS keeps: `p` writes go to params and here, `p~` writes (volatile) to params only, and the autosave writes this
-// copy. PSRAM, allocated once at boot (paramsLoad); without it `p~` is refused.
+// NVS autosave: namespace lw, blob cur. Written 2 s after the last change; a v31 / v32 blob is migrated at boot, another
+// schema ignored (params_nvs.h). What NVS keeps: `p` writes go to params and here, `p~` writes (volatile) to params only,
+// and the autosave writes this copy. PSRAM, allocated once at boot (paramsLoad); without it `p~` is refused.
 static Preferences prefs;
 static uint32_t paramsDirtyAt = 0;
 static Params *paramsSaved = nullptr;
@@ -134,16 +136,14 @@ static void paramsLoad() {
   paramsSaved = (Params *)heap_caps_malloc(sizeof(Params), MALLOC_CAP_SPIRAM);
   if (!paramsSaved) out.println("error params: no PSRAM for the saved copy (p~ refused)");
   prefs.begin("lw", false);
-  if (prefs.getUInt("crc") == PARAMS_SCHEMA_CRC && prefs.getBytesLength("cur") == sizeof(Params)) {
-    prefs.getBytes("cur", &params, sizeof(Params)); paramsChanged(); out.println("params: restored from nvs");
-  }
+  if (paramsNvsLoad(prefs, params, out)) paramsChanged();
   if (paramsSaved) *paramsSaved = params;
 }
 static void paramsTouch() { paramsDirtyAt = millis() | 1; }
 static void paramsFlush() {
   if (!paramsDirtyAt || millis() - paramsDirtyAt < 2000) return;
   paramsDirtyAt = 0;
-  prefs.putBytes("cur", paramsSaved ? paramsSaved : &params, sizeof(Params)); prefs.putUInt("crc", PARAMS_SCHEMA_CRC);
+  paramsNvsSave(prefs, paramsSaved ? *paramsSaved : params, out, "autosave");
 }
 static void paramsErase() { paramsDirtyAt = 0; prefs.remove("cur"); prefs.remove("crc"); }
 static TubeState tubeH, tubeM;
@@ -155,7 +155,7 @@ static TubeState &tubeOf(int idx) { return idx ? tubeM : tubeH; }
 #endif
 static GravityNorm gnorm;
 static ImuFilter imuFilter;
-static TiltInput rawTilt = {0, 0, 0, 0};
+static TiltInput rawTilt = {0, 0, 0, 0, 1};   // face up until the IMU or a `g` says otherwise
 static float demoSpeed = 1;          // time multiplier (d<N>); NVS key "demo", so demo mode survives resets and power loss
 // Wall clock lives in the RTC-backed system time (settimeofday): survives the USB-CDC DTR/RTS reset
 // that every host port open/close triggers. Power-on starts at 0 → last saved sim time from NVS, else 10:09:30.
@@ -265,7 +265,7 @@ static FaceLayout frameLayout;   // this frame's (renderBoth): the tubes' top ro
 #define FRAME_TOP(idx) frameLayout.top(idx)
 static void renderOneTube(int idx, uint16_t *dst) {
 #ifdef AB_COMPARE   // A/B face: the native minutes tube on core 0 (top slot), the AB_COMPARE-row one here (bottom)
-  if (idx == 0) renderTube(1, tubeM, effM, paramsGen, dst, &lensRows[0]);
+  if (idx == 0) renderTube(1, tubeM, effM, paramsGen, dst, &lensRows[0], frameLayout.yH);   // shaded for the row it is pushed at
   else abcmp::render(dst, params, paramsGen, &lensRows[1]);
   return;
 #endif
@@ -315,13 +315,15 @@ static uint32_t workerUs = 0, workerPushUs = 0;   // last hours render / push ti
 #else
 #define FIZZ_SPLIT 0
 #endif
-struct FizzStepIn { float along, across, agitation; };
+// normal = the filtered signed normal (TiltInput.normal, + face up), pose = the physical buoyancy direction (physics.h
+// Pose, no inputGain): recorded per step, the pose for the vertical fizz kernel (stepFizzTube).
+struct FizzStepIn { float along, across, agitation, normal; Pose pose; };
 static FizzStepIn fizzIn[5]; static int fizzInN = 0;   // this frame's steps (<= 5)
 static uint32_t workerFizzUs[5];                        // the hours tube's fizz steps, each, written by the worker
 static void runFizzSteps(int idx, uint32_t *us) {
   for (int s = 0; s < fizzInN; s++) {
     const uint32_t t0 = micros();
-    stepFizzTube(idx, effOf(idx), PHYS_DT, fizzIn[s].along, fizzIn[s].across, fizzIn[s].agitation);
+    stepFizzTube(idx, effOf(idx), PHYS_DT, fizzIn[s].along, fizzIn[s].across, fizzIn[s].agitation, fizzIn[s].pose);
     us[s] = micros() - t0;
   }
 }
@@ -355,18 +357,21 @@ static void physStep(int k) {
   demoOffset += PHYS_DT * (demoSpeed - 1);
   if (sweepPeriod > 0) sweepPhase = fmod(sweepPhase + PHYS_DT / sweepPeriod, 1.0);
   updateTimeTargets(PHYS_DT);
-  TiltInput in = have_imu ? imuFilter.step(rawTilt, effH) : TiltInput{0, 0, 0, 0};   // no px params
+  TiltInput in = have_imu ? imuFilter.step(rawTilt, effH) : TiltInput{0, 0, 0, 0, 1};   // no px params; no IMU: flat, face up
+  const Pose pose = have_imu ? imuFilter.pose : POSE_DEFAULT;
   const uint32_t p0 = micros();
   stepTube(tubeH, in, effH, PHYS_DT, TUBE_PX_SCALE(0));
   stepTube(tubeM, in, effM, PHYS_DT, TUBE_PX_SCALE(1));
 #if TUBE_COUNT == 3
   stepTube(tubeS, in, effS, PHYS_DT, TUBE_PX_SCALE(2));
+  tubeS.backTilt = have_imu ? imuFilter.backTilt() : 0.0f;
 #endif
+  tubeH.backTilt = tubeM.backTilt = have_imu ? imuFilter.backTilt() : 0.0f;   // desk view: the stand's back tilt, for the lid (render only; 0 before a valid sample)
   const uint32_t p1 = micros();
-  if (FIZZ_SPLIT) fizzIn[k] = {in.along, in.across, tubeH.agitation};
-  else stepFizz(effH, effM, PHYS_DT, in.along, in.across, tubeH.agitation);   // AB_COMPARE only: two tubes
+  if (FIZZ_SPLIT) fizzIn[k] = {in.along, in.across, tubeH.agitation, in.normal, pose};
+  else stepFizz(effH, effM, PHYS_DT, in.along, in.across, tubeH.agitation, pose);   // AB_COMPARE only: two tubes
 #ifdef AB_COMPARE
-  abcmp::step(in.along, in.across, in.gyroAlong, in.gyroAcross, tubeM.fillTarget, params, paramsGen, PHYS_DT);
+  abcmp::step(in.along, in.across, in.gyroAlong, in.gyroAcross, pose.x, pose.y, pose.z, tubeM.fillTarget, params, paramsGen, PHYS_DT);
 #endif
   const uint32_t fz = micros() - p1;
   tubeStepUs += p1 - p0; fizzStepUs += fz; physSteps++;
@@ -614,6 +619,7 @@ static void face_ruler() {
 }
 
 // Live figures of whatever the loop is rendering (2 s rolling window, see liquid_tick).
+static bool liquidOk = true;   // every boot allocation of the face succeeded (setup); else the face (and `x` / `X`) never runs
 static void report_fps() {
   int foamH = 0, foamM = 0, slotsH = 0, slotsM = 0; const int fizzH = fizzCounts(0, foamH, slotsH), fizzM = fizzCounts(1, foamM, slotsM);
 #if TUBE_COUNT == 3
@@ -628,6 +634,10 @@ static void report_fps() {
              fps, renderMs, waitMs, hoursMs, minutesMs, mode, params.liquidTransparency,
              (unsigned)frameP95Ms, stepsPerFrame, tubeStepMs, fizzStepMs, fizzStepMaxMs, pushMs, restMs, fizzH, foamH, slotsH, fizzM, foamM, slotsM, secs, scanPct,
              (unsigned)refill.late, (unsigned)refill.restarts, (unsigned)refill.worstPct);
+  {   // vertical fizz births postponed since boot (no room in the bore or along the column; bodies a geometry change retired)
+    int nb = 0; for (int i = 0; i < TUBE_COUNT; i++) nb += fizzBlocked(i);
+    if (nb) { out.printf("  births postponed"); for (int i = 0; i < TUBE_COUNT; i++) out.printf(" %d", fizzBlocked(i)); }
+  }
 #ifdef DIGIT_VERIFY
   { uint32_t px = 0, bad = 0; render_digit_verify(px, bad); out.printf("  digit-verify bad %u of %u px", (unsigned)bad, (unsigned)px); }
 #endif
@@ -643,6 +653,8 @@ static void report_fps() {
     out.printf("  push-verify bad %u of %u px  stored %u of %u words  skipped %u of %u segments", (unsigned)v.bad, (unsigned)v.checked,
                (unsigned)v.stored, (unsigned)v.words, (unsigned)v.skipped, (unsigned)v.segs); }
 #endif
+  if (liquidOk) { out.printf("  shade-build");
+    for (int i = 0; i < TUBE_COUNT; i++) { uint32_t l, m, n, r; render_shade_build(i, l, m, n, r); out.printf(" %c %u/%u us (%u, rays %u us)", "hms"[i], (unsigned)l, (unsigned)m, (unsigned)n, (unsigned)r); } }
   out.printf("\n");
 #if defined(PUSH_PROF) && defined(BOARD_LCD316)
   { uint32_t k[TUBE_COUNT][PUSH_PROF_N]; display_push_prof(k, true);
@@ -650,6 +662,7 @@ static void report_fps() {
       out.printf("push-prof %d pushes %u (by record %u)  us hash %.0f store %.0f gather-wait %.0f  changed segs %.0f  units %.1f\n", i, (unsigned)k[i][0],
                  (unsigned)k[i][6], k[i][1] / 240.0f / n, k[i][2] / 240.0f / n, k[i][4] / 240.0f / n, k[i][3] / n, k[i][5] / n); } }
 #endif
+  if (!liquidOk) return;   // the renderer's profiles read every tube: only once the face came up (setup)
 #ifdef TUBE_PROF
   const uint32_t k0frames = render_tube_profile(0)[0];
   for (int i = 0; i < TUBE_COUNT; i++) {   // per-frame averages over the frames since the last `f` (cycles / 240 = us), TU_* order
@@ -760,6 +773,17 @@ static void liquid_tick() {
     static int reported = 0; const int over = fizzOverflow();
     if (over > reported) { reported = over; out.printf("error fizz pool: %d bubbles requested, fixed pool holds fewer (capped)\n", over); }
   }
+  {   // a rear tick under the lid with more runs through the surface than planned (TICK_RUNS_MAX): its extra copies not drawn
+    static int reported = 0; const int over = tickRunOverflow();
+    if (over > reported && reported == 0) { reported = over; out.printf("error tick runs: a tick under the lid had more runs through the surface than TICK_RUNS_MAX, extra copies dropped (%d)\n", over); }
+  }
+  {   // vertical fizz births postponed (no room in the bore or along the column): say so, at most every 10 s while it grows
+    static int reported = 0; static uint32_t at = 0; int nb = 0;
+    for (int i = 0; i < TUBE_COUNT; i++) nb += fizzBlocked(i);
+    if (nb > reported && (reported == 0 || millis() - at >= 10000)) {
+      reported = nb; at = millis(); out.printf("error fizz births: %d postponed since boot (no room: a bubble larger than the bore, or no span of the column)\n", nb);
+    }
+  }
   {   // fizz size params past the sliders: the masks do not fit their pool, bubbles draw analytically (slower)
     static int reported = 0; const int over = fizzMaskOverflow();
     if (over > reported) { reported = over;
@@ -802,6 +826,7 @@ static void imu_poll() {
   rawTilt.across = IMU_ACROSS_TUBE_SIGN * a[IMU_AXIS_ACROSS_TUBE] / n;
   rawTilt.gyroAlong = g[IMU_AXIS_ALONG_TUBE];
   rawTilt.gyroAcross = g[IMU_AXIS_ACROSS_TUBE];
+  rawTilt.normal = IMU_NORMAL_SIGN * a[IMU_AXIS_NORMAL] / n;   // measured, signed (+ face up)
   static uint32_t next = 0;
   if (imu_stream && millis() >= next) {
     next = millis() + 20;
@@ -818,7 +843,7 @@ static bool setParam(Params &dst, const char *name, const char *val) {
   const ParamField *f = findField(name); if (!f) return false;
   uint8_t *p = (uint8_t *)&dst + f->off;
   switch (f->type) {
-    case 'f': *(float *)p = atof(val); break;
+    case 'f': { const float v = atof(val); if (!isfinite(v)) return false; *(float *)p = v; break; }   // nan / inf: rejected (not stored)
     case 'i': *(int *)p = atoi(val); break;
     case 'b': *(bool *)p = !(val[0] == '0' || val[0] == 'f' || val[0] == 'F' || val[0] == 'n'); break;
     case 'c': *(uint32_t *)p = strtoul(val[0] == '#' ? val + 1 : val, nullptr, 16); break;
@@ -846,14 +871,11 @@ static void dumpParams() {
   out.println("}");
 }
 
-#if TUBE_COUNT == 3
-static bool liquidOk = true;   // every boot allocation of the face succeeded (setup); else the face never runs
-#endif
+static bool displayOk = true;  // the display and the canvas (fb) are there (setup); else no face at all: diagnostics only
 static void show(char m) {
+  if (!displayOk) { out.println("error face: the display or its canvas failed at boot (see the boot log): serial diagnostics only"); mode = 0; return; }
   display_wait_all();
-#if TUBE_COUNT == 3
   if (m == 'l' && !liquidOk) { out.println("error liquid face: a boot allocation failed (see the boot log), hello face instead"); m = 'h'; }
-#endif
   mode = m;
   switch (m) {
     case 'h': face_hello(); break;
@@ -871,13 +893,14 @@ static void handleLine(char *line) {
     case 'h': case 'c': case 'm': case 'l': show(c); break;
     case 'f': report_fps(); break;   // query only: does not change the face
     case 'i': imu_stream = !imu_stream; out.printf("imu stream %s\n", imu_stream ? "on (t_ms,ax,ay,az,gx,gy,gz)" : "off"); break;
-    case 'g': {
-      float v[4] = {0, 0, 0, 0}; const int n = sscanf(arg, "%f %f %f %f", &v[0], &v[1], &v[2], &v[3]);
-      if (n >= 2 && !(isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]) && isfinite(v[3]))) { out.println("usage: g <along> <across> [gyroAlong gyroAcross] | g"); break; }   // sscanf takes nan / inf: they would stick in the filters
+    case 'g': {   // normal omitted: face up, sqrt(1 - along^2 - across^2) (a test pose, not a measurement)
+      float v[5] = {0, 0, 0, 0, 0}; const int n = sscanf(arg, "%f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4]);
+      if (n >= 2 && !(isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]) && isfinite(v[3]) && isfinite(v[4]))) { out.println("usage: g <along> <across> [gyroAlong gyroAcross [normal]] | g"); break; }   // sscanf takes nan / inf: they would stick in the filters
+      if (n < 5) v[4] = sqrtf(fmaxf(0, 1 - v[0] * v[0] - v[1] * v[1]));
       tiltOverride = n >= 2;
-      if (tiltOverride) { rawTilt = {v[0], v[1], v[2], v[3]}; have_imu = true; }   // a dead IMU still takes the override
+      if (tiltOverride) { rawTilt = {v[0], v[1], v[2], v[3], v[4]}; have_imu = true; }   // a dead IMU still takes the override
       else have_imu = imu_ok;
-      out.printf(tiltOverride ? "tilt override %.3f %.3f gyro %.1f %.1f\n" : "tilt from imu\n", v[0], v[1], v[2], v[3]);
+      out.printf(tiltOverride ? "tilt override %.3f %.3f gyro %.1f %.1f normal %.3f\n" : "tilt from imu\n", v[0], v[1], v[2], v[3], v[4]);
       break; }
     case 'b': { int v = atoi(arg); display_set_brightness(constrain(v, 0, 255)); out.printf("brightness %d\n", v); break; }
     case 'H': { bool on = atoi(arg) != 0; display_set_hbm(on); out.printf("hbm %s\n", on ? "on" : "off"); break; }   // experiment only: tints cyan, browns out the board
@@ -907,6 +930,11 @@ static void handleLine(char *line) {
         out.printf(ok ? "ok %s\n" : "unknown param %s\n", arg); }
       break; }
     case 'x': {  // dump state + every strip (hex) for offline comparison with the sim
+      if (!liquidOk || !displayOk
+#ifdef BOARD_LCD316
+          || !dumpHex
+#endif
+         ) { out.println("error x: a boot allocation failed (see the boot log)"); break; }
       display_wait_all(); display_next_strips(strip); dropPending();   // strips re-rendered without the lens map
       const FaceLayout l = currentLayout();   // canvas W H, hours rows, tops, minutes rows (tube widths may differ)
 #if TUBE_COUNT == 3
@@ -916,13 +944,13 @@ static void handleLine(char *line) {
       renderTube(0, tubeH, effH, paramsGen, strip[0], nullptr, l.yH); renderTube(1, tubeM, effM, paramsGen, strip[1], nullptr, l.yM);
       out.printf("LAYOUT %d %d %d %d %d %d\n", PANEL_W, PANEL_H, l.Hh, l.yH, l.yM, l.Hm);
 #endif
-      auto dumpState = [&](const TubeState &t) {
-        out.printf(" %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %.6f %d %d %d %d",
-                   t.fillTarget, t.fillPos, t.angle, t.light, t.edgeLight, t.agitation,
-                   t.acrossTilt, t.cap, t.filmFree, t.filmHome, t.slugPos, t.reading, t.pinFree, t.pinHome,
-                   t.lineVFree, t.lineVHome, t.rearX16, t.rearY16, t.rearX16w, t.rearY16w);   // the rear parallax as rendered (1/16 px)
+      auto dumpState = [&](const TubeState &t) {   // state_dump.h: the fields render-ref replays (compare-device.py)
+        const int n = formatTubeState(dumpHex, DUMP_HEX_BYTES, t);
+        if (n > 0 && n < DUMP_HEX_BYTES) out.print(dumpHex); else out.print(" [STATE TRUNC]");
       };
       out.print("STATE"); for (int t = 0; t < TUBE_COUNT; t++) dumpState(tubeOf(t)); out.println();
+      out.print("LKEY"); for (int t = 0; t < TUBE_COUNT; t++) out.printf(" %.9g", render_light_key(t)); out.println();   // perf-cheap A': each tube's palette light (render-ref replays it)
+      out.print("HITOP"); for (int t = 0; t < TUBE_COUNT; t++) out.printf(" %d", render_hi_top(t)); out.println();   // and its highlight row (the board's own rounding)
       char *const thex = dumpHex;   // dried-trace residue and its wet part, hex per tube (see compare-device.py)
       auto dumpTrace = [&](const uint16_t *v) {
         if (v) for (int x = 0; x < TUBE_LENGTH_PX; x++) sprintf(thex + x * 4, "%04x", v[x]);
@@ -945,6 +973,7 @@ static void handleLine(char *line) {
       out.println("END");
       break; }
     case 'X': {  // deterministic sequence (seq.h) on the current params, frame hashes (tools/check_board_steps.py)
+      if (!liquidOk || !displayOk) { out.println("error X: a boot allocation failed (see the boot log)"); break; }
       display_wait_all(); display_next_strips(strip); dropPending();   // strips rendered without the lens map, as `x`
       const bool seeded = render_seq_reset(0x5eedu);
       const FaceLayout l = currentLayout();
@@ -968,6 +997,8 @@ static void handleLine(char *line) {
         for (int i = 0; i < TUBE_COUNT; i++) out.printf(" %08lx", (unsigned long)hash[i]);
         out.print(" fizz");
         for (int i = 0; i < TUBE_COUNT; i++) { int f, sl; const int live = fizzCounts(i, f, sl); out.printf(" %d/%d", live, f); }
+        out.print(" state");   // the stepped fizz state: comparable with the host's (the strips are not: the board contracts the render)
+        for (int i = 0; i < TUBE_COUNT; i++) out.printf(" %08lx", (unsigned long)fizzStateHash(i));
         out.println();
         delay(1);   // the idle task (task watchdog)
         diag_feed();
@@ -975,10 +1006,12 @@ static void handleLine(char *line) {
       out.printf("SEQ END %d frames %lu ms%s\n", SEQ_FRAMES, (unsigned long)(millis() - t0), seeded ? "" : " (fizz unseeded: esp_random)");
       clockJumped = true;   // the fills jump back to the clock
       break; }
-    case 's': out.printf("mode %c fps %.1f clock %02d:%02d:%02d along %.3f across %.3f gyro %.1f fillH %.3f fillM %.3f heap %u worker-stack-free %u loop-stack-free %u",
+    case 's': out.printf("mode %c fps %.1f clock %02d:%02d:%02d along %.3f across %.3f gyro %.1f normal %.3f fillH %.3f fillM %.3f heap %u heap-min %u heap-big %u worker-stack-free %u loop-stack-free %u",
                  mode, fps, (int)clockSec / 3600, ((int)clockSec / 60) % 60, (int)clockSec % 60,
-                 rawTilt.along, rawTilt.across, rawTilt.gyroAcross, tubeH.fillTarget, tubeM.fillTarget,
-                 ESP.getFreeHeap(), (unsigned)workerStackFree, loopTask ? (unsigned)uxTaskGetStackHighWaterMark(loopTask) : 0u);
+                 rawTilt.along, rawTilt.across, rawTilt.gyroAcross, rawTilt.normal, tubeH.fillTarget, tubeM.fillTarget,
+                 ESP.getFreeHeap(), (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),   // internal: free now, lowest since boot,
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)workerStackFree,   // largest block now
+                 loopTask ? (unsigned)uxTaskGetStackHighWaterMark(loopTask) : 0u);
 #if TUBE_COUNT == 3
       out.printf(" fillS %.3f", tubeS.fillTarget);
 #endif
@@ -1031,15 +1064,20 @@ void setup() {
   const bool dispOk = display_init(); diag_stage(DIAG_DISPLAY);
   const bool renderOk = render_init(!ble_on()), physOk = physics_init(); diag_stage(DIAG_RENDER);
   if (!dispOk) out.println("display init FAILED");
-  if (!renderOk) out.println("render init FAILED (glyph pools / mark tables / film tables / lane table, PSRAM)");
+  if (!renderOk) out.println("render init FAILED (glyph pools / mark tables / film tables / lane table / edge shade tables, PSRAM)");
   if (!physOk) out.println("physics init FAILED (wet-film buffers, PSRAM): no residue");
 #if TUBE_COUNT == 3
   pendMap = (int16_t *)heap_caps_malloc(3 * TUBE_HEIGHT_MAX * sizeof(int16_t), MALLOC_CAP_SPIRAM);
   if (!pendMap) out.println("FATAL: pending lens map alloc failed");
   liquidOk = dispOk && renderOk && physOk && pendMap;   // the seconds tube's state lives in these allocations: no face without them
+#else
+  liquidOk = dispOk && renderOk;   // the renderer's tables (edge shade LUT, ShadePal, ...): no face without them (physics: no residue)
 #endif
+  displayOk = dispOk && fb.buf;    // the hello face and every push need both
 #ifdef AB_COMPARE
-  out.printf("ab face: native top, %dx%d bottom%s\n", abcmp::width(), abcmp::height(), abcmp::init() ? "" : " - init FAILED");
+  { const bool abOk = abcmp::init();
+    out.printf("ab face: native top, %dx%d bottom%s\n", abcmp::width(), abcmp::height(), abOk ? "" : " - init FAILED: no liquid face");
+    if (!abOk) liquidOk = false; }
 #endif
   for (int t = 0; t < TUBE_COUNT; t++) {
     tubeOf(t).trace = traceBuf(t);         // dried-trace buffers (see physics.h; seconds' in PSRAM)
@@ -1047,6 +1085,7 @@ void setup() {
   }
   display_next_strips(strip);
   workerStart();
+  if (!workerTask) { out.println("render worker task FAILED: no liquid face"); liquidOk = false; }
   Wire.begin(PIN_I2C_SDA, PIN_I2C_SCL, 400000);   // IMU and RTC share the board bus
 #ifdef PIN_BAT_ADC
   analogReadMilliVolts(PIN_BAT_ADC);   // the ADC driver allocates on its first read: at boot, not on the first `s`

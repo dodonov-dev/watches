@@ -7,16 +7,22 @@
 #include "physics.h"
 
 // Fizz animation state (sim: stepFizz), call at PHYS_HZ; each tube on its own params (pH hours, pM minutes: boardParams
-// at its px scale).
-void stepFizz(const Params &pH, const Params &pM, float dt, float along = 0, float across = 0, float agitation = 0);
+// at its px scale). along / across: the legacy (gain, deadzone) tilt the landscape kernel reads; pose: the gain-free
+// physical buoyancy direction (ImuFilter::pose, physics.h), all the vertical watch's kernel reads.
+void stepFizz(const Params &pH, const Params &pM, float dt, float along, float across, float agitation, const Pose &pose);
 #if TUBE_COUNT == 3
-void stepFizz(const Params &pH, const Params &pM, const Params &pS, float dt, float along = 0, float across = 0, float agitation = 0);
+void stepFizz(const Params &pH, const Params &pM, const Params &pS, float dt, float along, float across, float agitation, const Pose &pose);
 #endif
 // One tube's share of stepFizz (idx 0 hours, 1 minutes, 2 seconds): the tubes are independent, so they may step at once
 // on two cores.
-void stepFizzTube(int idx, const Params &p, float dt, float along, float across, float agitation);
+void stepFizzTube(int idx, const Params &p, float dt, float along, float across, float agitation, const Pose &pose);
 // Largest fizz count requested past the fixed pool since boot (0 = everything fitted); main reports it.
 int fizzOverflow();
+// Rear ticks under the lid whose mapping through the surface had more runs than drawn (TICK_RUNS_MAX) since boot; main reports it.
+int tickRunOverflow();
+uint32_t fizzStateHash(int idx);   // tube idx's stepped fizz state (the `X` lines; host check_fizz_steps HARNESS fizzHash)
+// Vertical-watch births tube idx postponed since boot because no bubble of the drawn size fits the bore (0 = none).
+int fizzBlocked(int idx);
 // Bytes the fizz size params asked of the mask pool past its boot-time size (0: they fit); bubbles then draw analytically.
 int fizzMaskOverflow();
 // Before rendering both tubes at once (main renderBoth): builds the fizz masks for these params on this core, so neither
@@ -88,9 +94,10 @@ inline FaceLayout faceLayout(const Params &pH, const Params &pM, const Params &p
 bool render_init(bool fast = true);
 // gen: params generation counter (bumped by main on every param write / preset load / NVS restore);
 // all param-only tables inside the renderer are keyed on it.
-// lensRows (optional): when nothing is drawn after the whole-tube lens (no front-printed digits), the lens is not
-// applied to the strip; *lensRows gets its row map instead (strip row r shows row lensRows[r], H entries, valid until
-// the next render of this tube; nullptr = no lens), for a push that remaps rows anyway (display_lcd316.cpp).
+// lensRows (optional): when nothing is drawn after the whole-tube lens (no front-printed digits), the lens is not applied
+// to the strip; *lensRows gets its row map instead (strip row r shows row lensRows[r], H entries, valid until
+// the next render of this tube; nullptr = no lens; an edge shade's spare rows past the tube can be among them, within the
+// strip's TUBE_HEIGHT_MAX rows), for a push that remaps rows anyway (display_lcd316.cpp).
 void renderTube(int idx, const TubeState &s, const Params &p, uint32_t gen, uint16_t *strip, const int16_t **lensRows = nullptr, int y0 = -1);
 // Start of a deterministic sequence (seq.h, the `X` command): no bubbles, spring clocks at 0,
 // the fizz draws reseeded. false: this build draws from esp_random (AMOLED), the fizz is not reproducible.
@@ -101,6 +108,15 @@ bool render_seq_reset(uint32_t seed);
 const uint32_t *render_profile(int idx);
 const uint32_t *render_profile_cycles(int idx);   // CPU cycles of the last frame: plain runs, band runs, ramp columns
 #endif
+// The edge shade's factor rebuilds of tube idx (buildShade, at a strength / shape / cover / position change): the last
+// and the largest since boot (us; 0 off the board), their count, and the boot-time ray table (us).
+void render_shade_build(int idx, uint32_t &last, uint32_t &max, uint32_t &n, uint32_t &rays);
+// perf-cheap A': tube idx's palette builds since boot; the light its colours are keyed on (NAN: none yet), and setting it
+// (a replay of the `x` dump's LKEY line; NAN = none)
+uint32_t render_palette_builds(int idx);
+float render_light_key(int idx);
+int render_hi_top(int idx);   // the highlight row its last render took (INT_MIN: none), for the `x` dump's HITOP line
+void render_set_light_key(int idx, float key);
 #ifdef TUBE_PROF
 // -DTUBE_PROF: drawTube stage cycles of one tube accumulated since the last reset (TU_* order in render.cpp; 240 MHz).
 const uint32_t *render_tube_profile(int idx);

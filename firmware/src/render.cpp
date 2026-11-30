@@ -5,9 +5,23 @@
 #include "gen/sprites_gen.h"
 #include "layout.h"
 #include "tiles.h"
+#include "rod.h"
+#ifdef ROD_RAYS_GEN
+#include "rod_rays_gen.h"   // ROD_GEN / ROD_GEN_R / ROD_GEN_OF / ROD_GEN_PITCH: tools/gen_rod_rays.py (pre-build), const = flash
+static_assert(sizeof(ROD_GEN_OF) / sizeof(ROD_GEN_OF[0]) == TUBE_COUNT, "rod_rays_gen.h: generated for another tube count");
+#endif
+#if defined(BOARD_LCD316) && defined(__XTENSA__)
+#include "esp_cache.h"   // the edge shade's spare rows (drawTube): written back for the push's DMA
+#endif
 #ifdef DIGIT_PROF
 #include "esp_timer.h"
 #include "esp_cpu.h"
+#endif
+#ifdef __XTENSA__
+#include "esp_timer.h"   // the edge shade's factor rebuild time (render_shade_build)
+#define SHADE_NOW() esp_timer_get_time()
+#else
+#define SHADE_NOW() (int64_t)0
 #endif
 #ifdef DIGIT_VERIFY
 #include "esp_cpu.h"
@@ -127,10 +141,12 @@ struct ResidueTint {
   const uint16_t *phi;                   // FILM_PHI
   uint32_t K; int G;                     // row path weight (1/256, capped at 2^18), traceAmount (1/256)
   float kq;                              // K / 2^16, for interpolated A
-  uint16_t full;                         // C (rgb565)
+  uint16_t full;                         // C (rgb565; edge-shaded: its row's shaded body)
+  int shT = 0;                           // edge shade: the tint from the unshaded rows, then darkened by the row's factor
   uint16_t at(int T) const {             // 0 < T
     if (T >= 256) return full;
-    return rgb565(ex[lgB0 + ((dl0 * T + 128) >> 8)], ex[lgB1 + ((dl1 * T + 128) >> 8)], ex[lgB2 + ((dl2 * T + 128) >> 8)]);
+    const uint16_t c = rgb565(ex[lgB0 + ((dl0 * T + 128) >> 8)], ex[lgB1 + ((dl1 * T + 128) >> 8)], ex[lgB2 + ((dl2 * T + 128) >> 8)]);
+    return shT ? blend565T(c, 0, shT) : c;     // (the log mix would magnify the shaded endpoints' rounding)
   }
   int depthT(uint32_t A) const {         // stain depth 1/256 of a column's coat (sim: Math.floor(depth(A) + 0.5))
     const uint32_t i = (A * K + 32768u) >> 16;
@@ -169,6 +185,7 @@ bool tiles_init() { return true; }
 uint16_t *tile_slot(int idx, int slot) { return hostTile[idx & 1][slot & 1]; }
 void tile_begin(int, uint16_t *, int) {}
 void tile_put(int idx, int slot, uint16_t *dst, int rows) { memcpy(dst, hostTile[idx & 1][slot & 1], (size_t)rows * PANEL_W * 2); }
+void tile_put_rows(int idx, int slot, uint16_t *dst, int rows) { tile_put(idx, slot, dst, rows); }
 void tile_end(int) {}
 const uint32_t *tile_prof(int) { static const uint32_t z[5] = {}; return z; }
 #endif
@@ -263,7 +280,26 @@ TUBE_IRAM static void __attribute__((noinline)) traceFillLutI(uint16_t *row, con
     }
   }
 }
+// traceFillRow's colour lookups, out of line in flash (where the compiler had placed them; the desk-view lid's code
+// tipped its inliner into copying them into the IRAM kernel: +382 B internal, the BLE window's).
+static uint16_t __attribute__((noinline)) residueAt(const ResidueTint &t, int T) { return t.at(T); }
 // iZ0: the first phi index of a visible depth (T > 0) at this traceAmount (drawTube, per frame); blkMax: TraceMemo's.
+// The tube back of one strip row (drawTube's band loop): colour c over [0, sa) and [sb, L) (0 <= sa <= sb <= L <= PANEL_W),
+// the stores hspan makes. Out of line: one copy in IRAM for both pieces.
+TUBE_IRAM static void __attribute__((noinline)) backRow(uint16_t *row, int sa, int sb, int L, uint16_t c) {
+  const uint16_t s = __builtin_bswap16(c);
+  const uint32_t ss = (uint32_t)s | ((uint32_t)s << 16);
+  for (int k = 0; k < 2; k++) {
+    uint16_t *p = row + (k ? sb : 0);
+    int n = k ? L - sb : sa;
+    if (n <= 0) continue;
+    TCLIP(p, n);
+    if (((uintptr_t)p & 2) && n) { *p++ = s; n--; }
+    uint32_t *p32 = (uint32_t *)p;
+    for (; n >= 2; n -= 2) *p32++ = ss;
+    if (n) *(uint16_t *)p32 = s;
+  }
+}
 TUBE_IRAM static void __attribute__((noinline)) traceFillRow(uint16_t *row, const uint16_t *traceA, int x0, int x1, int x2, int x3,
                                                     const ResidueTint &tint, int aLo, int aHi, int iZ0, const uint16_t *blkMax,
                                                     uint16_t *lut) {   // lut: 2 x TRACE_LUT entries, the tube's own
@@ -282,7 +318,7 @@ TUBE_IRAM static void __attribute__((noinline)) traceFillRow(uint16_t *row, cons
       uint16_t *const lutI = lut + TRACE_LUT;
       // T(i) runs through [T(iZ), Thi] non-decreasing: one colour per depth reached, as lut[T - Tlo] held it
       uint16_t c = 0;
-      for (int i = iZ, Tp = -1; i <= i1; i++) { const int T = Ti(i); if (T != Tp) { Tp = T; c = __builtin_bswap16(t.at(T)); } lutI[i - iZ] = c; }
+      for (int i = iZ, Tp = -1; i <= i1; i++) { const int T = Ti(i); if (T != Tp) { Tp = T; c = __builtin_bswap16(residueAt(t, T)); } lutI[i - iZ] = c; }
       const uint32_t aMin = ((uint32_t)iZ * 65536u - 32768u + t.K - 1) / t.K;
       traceFillLutI(row, traceA, x0, x1, t.K, iZ, aMin, blkMax, lutI);
       traceFillLutI(row, traceA, x2, x3, t.K, iZ, aMin, blkMax, lutI);
@@ -290,7 +326,7 @@ TUBE_IRAM static void __attribute__((noinline)) traceFillRow(uint16_t *row, cons
     }
   }
   if (n > Thi - Tlo + 1) {
-    for (int T = Tlo; T <= Thi; T++) lut[T - Tlo] = T ? __builtin_bswap16(t.at(T)) : 0;
+    for (int T = Tlo; T <= Thi; T++) lut[T - Tlo] = T ? __builtin_bswap16(residueAt(t, T)) : 0;
     traceFillLut(row, traceA, x0, x1, t, Tlo, lut);
     traceFillLut(row, traceA, x2, x3, t, Tlo, lut);
     return;
@@ -298,7 +334,7 @@ TUBE_IRAM static void __attribute__((noinline)) traceFillRow(uint16_t *row, cons
   for (int k = 0; k < 2; k++) for (int x = k ? x2 : x0, xe = k ? x3 : x1; x < xe; x++) {
     if (!traceA[x]) continue;
     const int T = t.depthT(traceA[x]);
-    if (T) row[x] = __builtin_bswap16(t.at(T));
+    if (T) row[x] = __builtin_bswap16(residueAt(t, T));
   }
 }
 static inline int alphaT(float t) { return (int)(t * 256 + 0.5f); }
@@ -410,7 +446,8 @@ TUBE_IRAM static void __attribute__((noinline)) rampRowL(uint16_t *row, int xSta
 }
 // sqrtf is two out-of-line calls here (see sqrtExact). Reciprocal-sqrt seed + 3 Newton steps: relative error <= 2.1e-7
 // against sqrtf for 1e-30 <= x < 1200 (below that it returns < 1e-10); as an 8-bit coverage it moved 1 step in
-// 2.5e-7 of the samples. Not for values that must match the sim bit for bit.
+// 2.5e-7 of the samples. The vertical fizz's clamps take rsqrtApprox inside its contraction pin: the sim's rsqrt32 is the
+// same float32 sequence (bit casts, three Newton steps), so those match bit for bit; elsewhere it is not matched.
 // The bits move with __builtin_bit_cast: the build has -fno-builtin-memcpy, so a memcpy here was two out-of-line calls
 // (and window spills) per root — most of the fizz kernel's time (step 5, 2026-10-29).
 static inline float rsqrtApprox(float x) {   // 1/sqrt(x), same seed and Newton steps as sqrtApprox
@@ -445,12 +482,46 @@ static inline float sqrtExact(float x) {
   return sqrtf(x);
 #endif
 }
+#define FIZZ_SQRT sqrtExact   // fizzPhys's per-bubble kernel (fizzLit): the exact root, inline
+#include "fizz_light.h"
+#include "lid_law.h"      // the desk-view lid's liquid (lidRow, Mark::bandMark's lid branch)
 // Step 5 fizz: one row of an AA bubble disc (see drawTube). Coverage and core are decided from squared distances
 // with a 1e-4 relative margin that float rounding cannot cross; a root is taken only in the anti-aliased ring
 // (approximate, see sqrtApprox) and in the core's margin (exact).
+// The surface band over one bubble row (the foam veil): a bubble past the profile is seen through the band's layers.
+// The fill veils it by its front-glass wedge (veilA, thickest at the profile, gone at the outer rim); the blick and the
+// rim by their drawn opacity over the pixel's footprint (bandRow's expressions), so a parked bubble no longer cuts a
+// hole into the highlight. popA < 1 (a vertical bubble popping, its fade a): the band's footprint coverage C_B fades it
+// further toward the composed band, x [1 - C_B (1 - a)]. kV: the endpoint coefficient's front exemption from the veil
+// (tilted-fizz point 7: every vertical bubble, veil opacity x (1 - k); k a while popping; fizzVeilK). See sim step 5.
+#define LID_BACK_W 0.5f   // px: the lid's back contour, thinner than the front rim's 1 px (sim LID_BACK_W)
+#define LID_UNDER 0.35f   // the meniscus seen from below: its light relative to the stroke (sim LID_UNDER, lidUnder)
+// The desk-view lid's liquid per tube (sim lidLaws / lidLawKey / lidQs): the law, what it was built for (lidTau, lidDelta,
+// contactAngle, liquidTransparency; the angles as their steps, lidKey; NaN before the first build) and per row the
+// chord share q = (Z_F - Z_B) / 2r (lidRowsBuild). PSRAM, one per tube
+// (render_init): not in the Tube (internal RAM on the LCD), never file-static (the two tubes render at once).
+// pb: this frame's lidPb, rimW its back contact band's width px (lidRimW), gloss the light's colour (white through the
+// panel dimmer, sim lidGlossN), dens the lid's depth (sim lidDens): lidDraw and the foam veil (bandVeil) read them here (no capture).
+// The rows through the thick glass (lid_law.h lidRowsBuild, sim lidRowsT): sF / sB / q per row and rk, for the law's pose
+// key; key[4..6] the bore, the outer radius and the rows they were built for. New fields last: the others' offsets kept.
+struct LidLawState { LidLaw law; float key[4]; float pb; float q[TUBE_HEIGHT_MAX]; float rimW; uint16_t gloss; float dens;
+                     float sF[TUBE_HEIGHT_MAX], sB[TUBE_HEIGHT_MAX]; LidRowsK rk; float keyG[3];
+                     float glR[TUBE_HEIGHT_MAX * LID_GLR_N1];   // glR: the rows' light (lidRowsSamples), LID_GLR_N1 a row
+                     // the rear marks' along-tube offset through the surface per panel column (1/16 px), its largest whole px,
+                     // and the lid rows' run (buildWetShare; sim lidOff16 / lidOffMax / wetRunL)
+                     int16_t off[PANEL_W]; int16_t runL[PANEL_W + 1]; int offMax;
+                     float cov[PANEL_W];   // cov: the lid rows' fractional overlap per column (sim lidCov)
+                     float uS[TUBE_HEIGHT_MAX]; };   // the meniscus seen from below: its band's height per row (sim lidRows uS)
+struct BandVeil {
+  float sR, sL, bR, bL, veilA, pullR, pullL;   // surface fronts, band widths, FOAM_VEIL x stroke opacity, pulls
+  float pR, pL, hw, bkR, bkL, rmR, rmL, ivR, ivL;   // the band's profiles in the bubble's columns, its overlap into the body, blick / rim weights, 1 / (width + hw)
+  float popA, kV;
+  const LidLawState *lidR; int iyR; float lbR;   // desk view: the time edge's band is the lid (lidRow's layers; null: none), the bubble row (its q, its light), its back contour weight
+};
 struct DiscRow {
   float fx, dy, r, in2, out2, offX, offY, kc, core2Lo, core2Hi, wallT;
-  float sR, sL, bR, bL, veilA, pullR, pullL;   // surface fronts, band widths, FOAM_VEIL x stroke opacity, pulls
+  float sq, sx;                                 // the surface image's squash along the tube and 1 / it (1: a round disc; docs/fizz-meniscus/model.md)
+  BandVeil v;
   int veilLo, veilHi;                           // first ix the time-edge band can veil / last ix + 1 the home-edge band can (INT_MAX / INT_MIN when no band)
   float blickK, bX, bY, rbOut, bIn2, bOut2;    // pinpoint: fizzBlick, centre offset, rb + 0.5, (rb - 0.5)^2 and (rb + 0.5)^2 with margins
   float tintA;                                  // bubbleDark x depthK: opacity of the dark tint over the see-through interior
@@ -461,16 +532,45 @@ struct DiscRow {
 };
 #define FIZZ_SIZES 12   // size classes, depth levels: see fizzV / fizzZ
 #define FIZZ_DEPTHS 4
+#define FIZZ_RIM_LEVELS (FIZZ_DEPTHS > FIZZ_LIGHTS ? FIZZ_DEPTHS : FIZZ_LIGHTS)   // FizzLook cRim: depth levels or fizzPhys's light levels
 #define FIZZ_MQ 4       // the masks' |dx| steps a px (4: maskRows shifts by 2), |dy| steps a px: see FizzClass
 #define FIZZ_MDY 8
-// Veil of one disc pixel by the pixel's footprint over each surface band [profile, profile +- width]: continuous
-// as the edge moves. Out of the pixel loop (noinline) so its nine floats are not live there; a division per
-// veiled pixel only (bubbles touching a band). Multiplies cov in the sim's order, so the result is bit-identical.
-static float __attribute__((noinline)) discVeil(int ix, const DiscRow &d, float cov) {   // returns the veiled cov, sim order
-  if (ix + 1 > d.sR && d.bR > 0) { const float a1 = fmn(ix + 1, d.sR + d.bR), a0 = fmx(ix, d.sR);
-    if (a1 > a0) { const float q = ((a0 + a1) / 2 - d.sR) / d.bR; cov *= 1 - d.veilA * (a1 - a0) * (1 - q) * (1 - d.pullR * q); } }
-  if (ix < d.sL && d.bL > 0) { const float a1 = fmn(ix + 1, d.sL), a0 = fmx(ix, d.sL - d.bL);
-    if (a1 > a0) { const float q = (d.sL - (a0 + a1) / 2) / d.bL; cov *= 1 - d.veilA * (a1 - a0) * (1 - q) * (1 - d.pullL * q); } }
+// Veil of one disc pixel by the pixel's footprint over each surface band (BandVeil): continuous as the edge moves.
+// Out of the pixel loops (noinline) so its floats are not live there; a division per veiled pixel only (bubbles
+// touching a band). Multiplies cov in the sim's order, so the fill's veil alone is bit-identical to before.
+static float __attribute__((noinline)) bandVeil(int ix, const BandVeil &v, float cov) {   // returns the veiled cov, sim order
+  float fR = 1, fL = 1;   // the fill's wedge, per edge
+  if (ix + 1 > v.sR && v.bR > 0 && !v.lidR) { const float a1 = fmn(ix + 1, v.sR + v.bR), a0 = fmx(ix, v.sR);
+    if (a1 > a0) { const float q = ((a0 + a1) / 2 - v.sR) / v.bR; fR = 1 - v.veilA * (a1 - a0) * (1 - q) * (1 - v.pullR * q); } }
+  if (ix < v.sL && v.bL > 0) { const float a1 = fmn(ix + 1, v.sL), a0 = fmx(ix, v.sL - v.bL);
+    if (a1 > a0) { const float q = (v.sL - (a0 + a1) / 2) / v.bL; fL = 1 - v.veilA * (a1 - a0) * (1 - q) * (1 - v.pullL * q); } }
+  // blick and rim over the band's footprint [-hw, width] (t outward from the profile), and that footprint's coverage
+  float keep = 1, cB = 0;
+  auto layers = [&](float t, float w, float bk, float rm, float iv, const LidLawState *lid) __attribute__((always_inline)) {
+    const float lo = fmx(t - 0.5f, -v.hw), hi = fmn(t + 0.5f, w), c = hi - lo;
+    if (!(c > 0)) return;
+    cB += c;
+    if (lid) {   // the lid as lidRow draws it: the liquid's fill (its law at the law's own coordinate up), the light up to the
+      // back contact band (lidGlossRow: the row's light), the front rim on the front line, the back contact band (rw at most w / 3). up: a
+      // division per veiled lid pixel (the side view's fill wedge above pays one too; veilRow is inlined into IRAM kernels)
+      const LidLawState &ls = *v.lidR;
+      const float u = clampf(((lo + hi) * 0.5f + v.hw) * iv, 0, 1), us = u * u * (3 - 2 * u), up = (lo + hi) / (2 * w);
+      const float rw = fmn(ls.rimW, w * (1.0f / 3));
+      const float af = fmn(1, ls.pb * fmn(1, w) * lidOpacity(ls.law, ls.q[v.iyR] * ls.dens, up) * c * (1 - v.pullR * us));
+      const float ab = fmn(1, bk * lidGlossRow(ls.glR + v.iyR * LID_GLR_N1, up) * fmx(0, fmn(hi, w - rw) - lo));
+      const float arF = fmn(1, rm * fmx(0, fmn(hi, 0.5f) - fmx(lo, -0.5f))), arB = fmn(1, v.lbR * fmx(0, hi - fmx(lo, w - rw)));
+      keep *= (1 - af) * (1 - ab) * (1 - arF) * (1 - arB);
+    } else if (bk > 0 || rm > 0) {
+      const float u = clampf(((lo + hi) * 0.5f + v.hw) * iv, 0, 1);
+      const float ab = fmn(1, bk * c * 4 * u * (1 - u)), ar = fmn(1, rm * fmx(0, hi - fmx(lo, fmx(0, w - 1))));
+      keep *= (1 - ab) * (1 - ar);
+    }
+  };
+  if (v.bR > 0) layers(ix + 0.5f - v.pR, v.bR, v.bkR, v.rmR, v.ivR, v.lidR);
+  if (v.bL > 0) layers(v.pL - (ix + 0.5f), v.bL, v.bkL, v.rmL, v.ivL, nullptr);
+  if (v.kV > 0) cov *= 1 - (1 - v.kV) * (1 - fR * fL * keep);   // the front exemption (tilted-fizz points 5, 7)
+  else { cov *= fR; cov *= fL; cov *= keep; }
+  if (v.popA < 1) cov *= 1 - fmn(1, cB) * (1 - v.popA);   // a vertical pop fades toward the composed band
   return cov;
 }
 // blend565T(a, b, T) with b's lanes expanded once (a disc row blends every ring pixel toward the same rim colour).
@@ -499,10 +599,11 @@ static inline uint16_t blend565L(uint16_t a, const RimLanes &B, int T) {   // ==
 template <bool BLICK>
 static void __attribute__((noinline)) discRowT(uint16_t *row, int ixa, int ixb, const DiscRow &d) {
   const float fx = d.fx, dy = d.dy, dy2 = dy * dy, r = d.r, in2 = d.in2, out2 = d.out2, offX = d.offX, offY = d.offY, wallT = d.wallT;
+  const float sq = d.sq, sx = d.sx;   // dx in the bubble's frame: (ix + 0.5 - fx) sx; its spans on the panel x sq
   if (dy2 >= out2) return;   // every d2 = dx² + dy2 >= dy2 >= out2: nothing on this row
   const float bdy = BLICK ? dy - d.bY : 0, bRem = BLICK ? d.bOut2 - bdy * bdy : 0;   // pinpoint reach left for dx² on this row
   if (BLICK && !(bRem > 0)) { discRowT<false>(row, ixa, ixb, d); return; }   // out of the pinpoint's reach: the plain disc
-  { const float w = sqrtApprox(out2 - dy2) + 0.01f;   // the chord's half-width, plus margin
+  { const float w = sqrtApprox(out2 - dy2) * sq + 0.01f;   // the chord's half-width, plus margin
     const int lo = (int)fceil(fx - 0.5f - w), hi = (int)ffloor(fx - 0.5f + w);
     if (lo > ixa) ixa = lo; if (hi < ixb) ixb = hi; }
   const int x0 = d.mirror ? d.L - 1 - d.xsI : d.xsI, step = d.mirror ? -1 : 1;   // panel x = x0 + step * ix
@@ -514,11 +615,11 @@ static void __attribute__((noinline)) discRowT(uint16_t *row, int ixa, int ixb, 
   int cut[4], nc = 0;
   if (d.core && d.tintA <= 0) {
     const float cy = dy - offY, rem = d.core2Lo * (1 - 1e-4f) - cy * cy;
-    if (rem > 0) { const float hw = sqrtApprox(rem) - 0.01f; if (hw > 0) {
-      const int a = (int)fceil(fx + offX - hw - 0.5f), b = (int)ffloor(fx + offX + hw - 0.5f);
+    if (rem > 0) { const float hw = sqrtApprox(rem) * sq - 0.01f; if (hw > 0) {
+      const int a = (int)fceil(fx + offX * sq - hw - 0.5f), b = (int)ffloor(fx + offX * sq + hw - 0.5f);
       if (BLICK) {
-        const float bw = sqrtApprox(bRem) + 0.01f;
-        const int pa = (int)ffloor(fx + d.bX - bw - 0.5f), pb = (int)fceil(fx + d.bX + bw - 0.5f);
+        const float bw = sqrtApprox(bRem) * sq + 0.01f;
+        const int pa = (int)ffloor(fx + d.bX * sq - bw - 0.5f), pb = (int)fceil(fx + d.bX * sq + bw - 0.5f);
         const int b0 = b < pa - 1 ? b : pa - 1, a1 = a > pb + 1 ? a : pb + 1;
         if (a <= b0) { cut[nc++] = a; cut[nc++] = b0; }
         if (a1 <= b) { cut[nc++] = a1; cut[nc++] = b; }
@@ -541,7 +642,7 @@ static void __attribute__((noinline)) discRowT(uint16_t *row, int ixa, int ixb, 
   for (int k = 0; k < ns; k++)
   for (int ix = spanA[k]; ix <= spanB[k]; ix++) {
     FZC(FZ_PX_VISIT);
-    const float dx = ix + 0.5f - fx;
+    const float dx = (ix + 0.5f - fx) * sx;
     const float d2 = dx * dx + dy2;
     if (d2 >= out2) { FZC(FZ_PX_OUT); continue; }   // d > r + 0.5: no coverage
     float cov = (d2 <= in2 ? 1.0f : fmn(1, r + 0.5f - sqrtApprox(d2))) * wallT;
@@ -549,7 +650,7 @@ static void __attribute__((noinline)) discRowT(uint16_t *row, int ixa, int ixb, 
 #if defined(FIZZ_PROF) && FIZZ_PROF >= 2
     if (d2 > in2) FZC(FZ_PX_AA);
 #endif
-    if (ix >= veilLo || ix < veilHi) { FZC(FZ_PX_VEIL); cov = discVeil(ix, d, cov); }   // only bubbles at a surface band pay for the veil
+    if (ix >= veilLo || ix < veilHi) { FZC(FZ_PX_VEIL); cov = bandVeil(ix, d.v, cov); }   // only bubbles at a surface band pay for the veil
     const float cx = dx - offX, cy = dy - offY, dc2 = cx * cx + cy * cy;
 #if defined(FIZZ_PROF) && FIZZ_PROF >= 2
     if (d.core && dc2 >= d.core2Lo && dc2 <= d.core2Hi) FZC(FZ_PX_SQRT);
@@ -620,7 +721,7 @@ FIZZ_IRAM static void __attribute__((noinline)) maskRow(uint16_t *row, int a, in
 // pinpoint and one write.
 struct MaskPxK {
   float fx, bX, bdy2, bRem, bIn2, rbOut, blickK, tintA;   // pinpoint (bRem <= 0: out of reach)
-  float sR, sL, bR, bL, veilA, pullR, pullL; int veilLo, veilHi;   // the veil (discVeil)
+  const BandVeil *v; int veilLo, veilHi;   // the veil (bandVeil)
   uint16_t cRim, cBlick;
 };
 FIZZ_IRAM static void __attribute__((noinline)) maskPx(uint16_t *row, int a, int b, const MaskRowK &k, const MaskPxK &q) {
@@ -630,11 +731,8 @@ FIZZ_IRAM static void __attribute__((noinline)) maskPx(uint16_t *row, int a, int
     const int T0 = maskT(t8, k.W256);
     if (T0 <= 0) continue;
     float cov = T0 * (1.0f / 256);
-    if (ix >= q.veilLo || ix < q.veilHi) {   // discVeil: the pixel's footprint over each surface band
-      if (ix + 1 > q.sR && q.bR > 0) { const float a1 = fmn(ix + 1, q.sR + q.bR), a0 = fmx(ix, q.sR);
-        if (a1 > a0) { const float u = ((a0 + a1) / 2 - q.sR) / q.bR; cov *= 1 - q.veilA * (a1 - a0) * (1 - u) * (1 - q.pullR * u); } }
-      if (ix < q.sL && q.bL > 0) { const float a1 = fmn(ix + 1, q.sL), a0 = fmx(ix, q.sL - q.bL);
-        if (a1 > a0) { const float u = (q.sL - (a0 + a1) / 2) / q.bL; cov *= 1 - q.veilA * (a1 - a0) * (1 - u) * (1 - q.pullL * u); } }
+    if (ix >= q.veilLo || ix < q.veilHi) {   // bandVeil: the pixel's footprint over each surface band
+      cov = bandVeil(ix, *q.v, cov);
       if (cov <= 0) continue;
     }
     float g = 0;
@@ -654,9 +752,9 @@ FIZZ_IRAM static void __attribute__((noinline)) maskPx(uint16_t *row, int a, int
 }
 // Step 3e concave surface band over [xa, xb): pixel-footprint stroke from the inner shoulder to the outer
 // colour at interior opacity `fill` (surfaceFill), thinned by the receding pull, the blick (`blickK`: this
-// row's specular weight, peaking mid-dish) and the lit rim. See sim.
+// row's specular weight, peaking mid-dish; `blickC`: the neutral room light) and the lit rim. See sim.
 TUBE_IRAM static void __attribute__((noinline)) bandRow(uint16_t *row, int xa, int xb, float xm, int dir, float hw, float wEff, float invWidth,
-                                              float a, float fill, float blickK, float pull, float rimK, uint16_t inner, uint16_t outer, uint16_t liquid, uint16_t hiC, uint16_t rimC) {
+                                              float a, float fill, float blickK, float pull, float rimK, uint16_t inner, uint16_t outer, uint16_t liquid, uint16_t blickC, uint16_t rimC) {
   if (xa < 0) xa = 0; if (xb > PANEL_W) xb = PANEL_W;
   const float rimLo = fmx(0, wEff - 1);
   for (int x = xa; x < xb; x++) {
@@ -681,9 +779,59 @@ TUBE_IRAM static void __attribute__((noinline)) bandRow(uint16_t *row, int xa, i
       P.r = P.r * k + C.r * al; P.g = P.g * k + C.g * al; P.b = P.b * k + C.b * al;
       A = A * k + al; nL++; cLast = col;
     };
-    layer(pull > 0 ? blend565(c, liquid, pull) : c, af); layer(hiC, fmn(1, ab)); layer(rimC, fmn(1, ar));
+    layer(pull > 0 ? blend565(c, liquid, pull) : c, af); layer(blickC, fmn(1, ab)); layer(rimC, fmn(1, ar));
     if (nL == 1) rowPxa(row, x, cLast, A);
     else if (nL > 1) { const float inv = 1 / A; rowPxa(row, x, q({P.r * inv, P.g * inv, P.b * inv}), A); }
+  }
+}
+// a + (b - a) num / den per 888 channel, rounded half up, as RGB565: the sim's blend565(a, b, num / den) (a double mix and
+// Math.round) for a constant share, exactly (a tie of the double product rounds onto the tie; the integers hit it too).
+static inline uint16_t mix565Q(uint16_t a, uint16_t b, int num, int den) {
+  int ar, ag, ab, br, bg, bb; expand565(a, ar, ag, ab); expand565(b, br, bg, bb);
+  auto ch = [&](int x, int y) { return (2 * (x * den + (y - x) * num) + den) / (2 * den); };   // >= 0: division is floor
+  return rgb565(ch(ar, br), ch(ag, bg), ch(ab, bb));
+}
+// Desk view: the lid over [xa, xb) from its front contact line xm, w px tall (sim drawTube lid()): the band's colours,
+// the fill: the liquid's opacity along its refracted path (lid_law.h: law, lq the row's chord share x the lid's depth
+// lidDens, lidPb surfaceBand's share of it, read at the law's own coordinate (lo + hi) / 2w: 0 at the front line itself),
+// today's rim on the front line (rimK, 1 px centred on it), a liquid-tinted back contact band on the back line (rimBK,
+// rimW px: lid_law.h lidRimW, by the meniscus rise) and the key light up to it, weighted by the dish's slope toward the
+// viewer, all round (blickK x lidGlossRow on glRow, the row's light, blickC: the light's colour). One write per pixel: a single layer as
+// bandRow, several bg (1 - A) + P (premultiplied, no division). In flash: drawn only with params viewElevation on.
+static void __attribute__((noinline)) lidRow(uint16_t *row, int xa, int xb, float xm, float hw, float w, float invWidth, float a,
+                                             float blickK, float pull, float rimK, float rimBK, uint16_t inner,
+                                             uint16_t outer, uint16_t liquid, uint16_t blickC, uint16_t rimC, uint16_t rimBC,
+                                             const LidLaw &law, float lq, float lidPb, float rimW, const float *glRow) {
+  if (xa < 0) xa = 0; if (xb > PANEL_W) xb = PANEL_W;
+  // (the band at most a third of the lid's height on this row: sim lid())
+  const float rw = fmn(rimW, w * (1.0f / 3)), bLo = w - rw, pw = lidPb * fmn(1, w), invW2 = 0.5f / w;   // a division per row, none per pixel
+  for (int x = xa; x < xb; x++) {
+    const float t = x + 0.5f - xm;
+    const float lo = fmx(t - 0.5f, -hw), hi = fmn(t + 0.5f, w);
+    const float coverage = fmx(0, hi - lo);
+    if (coverage <= 0) continue;
+    const float u = clampf(((lo + hi) * 0.5f + hw) * invWidth, 0, 1);
+    const float us = u * u * (3 - 2 * u);
+    const uint16_t c = blend565(inner, outer, us);
+    const float up = (lo + hi) * invW2;
+    const float af = pw * lidOpacity(law, lq, up) * coverage * (1 - pull * us);
+    const float ab = a * blickK * lidGlossRow(glRow, up) * fmx(0, fmn(hi, bLo) - lo);   // the light, the row's (sim lid())
+    const float arF = a * rimK * fmx(0, fmn(hi, 0.5f) - fmx(lo, -0.5f));
+    const float arB = a * rimBK * fmx(0, hi - fmx(lo, bLo));
+    RGB P{0, 0, 0}; float A = 0; int nL = 0; uint16_t cLast = 0;
+    auto layer = [&](uint16_t col, float al) __attribute__((always_inline)) {
+      if (al < 1 / 255.0f) return;
+      const RGB C = to888(col); const float k = 1 - al;
+      P.r = P.r * k + C.r * al; P.g = P.g * k + C.g * al; P.b = P.b * k + C.b * al;
+      A = A * k + al; nL++; cLast = col;
+    };
+    layer(pull > 0 ? blend565(c, liquid, pull) : c, af); layer(blickC, fmn(1, ab));
+    layer(rimC, fmn(1, arF)); layer(rimBC, fmn(1, arB));
+    if (nL == 1) rowPxa(row, x, cLast, A);
+    else if (nL > 1) {
+      const RGB B = to888(__builtin_bswap16(row[x])); const float k = 1 - A;
+      row[x] = __builtin_bswap16(q({B.r * k + P.r, B.g * k + P.g, B.b * k + P.b}));
+    }
   }
 }
 static inline float luma(RGB c) { return 0.299f * c.r + 0.587f * c.g + 0.114f * c.b; }
@@ -866,6 +1014,29 @@ static inline uint16_t blendLanesSw(uint32_t a, uint32_t b, uint32_t T) {
 }
 static inline uint16_t embossHi(uint16_t c) { int r, g, b; expand565(c, r, g, b); return rgb565(LUT_embHi[r], LUT_embHi[g], LUT_embHi[b]); }
 static inline uint16_t embossLo(uint16_t c) { int r, g, b; expand565(c, r, g, b); return rgb565(LUT_embLo[r], LUT_embLo[g], LUT_embLo[b]); }
+// Edge shade, folded into the producers (STATUS "Edge shade"): a colour of a row darkened toward black by the row's
+// factor T (1/256) is blend565T(c, 0, T), the integers of the old post-pass; m = 256 - T. Every stage takes its colours
+// darkened this way (palette rows, mark colours) and the constants it mixes in (white, the contrast floor) by m.
+static inline uint16_t shade565(uint16_t c, int T) { return blend565T(c, 0, T); }
+// The emboss highlight of a darkened mark: toward the row's white W = (255 m + 128) >> 8 by 179/256 (embossHi's 0.7),
+// integers (sim embossOf). m = 256: embossHi itself.
+static inline uint16_t embossHiM(uint16_t c, int m) {
+  if (m >= 256) return embossHi(c);
+  int r, g, b; expand565(c, r, g, b); const int W = (255 * m + 128) >> 8;
+  return rgb565(r + (((W - r) * 179 + 128) >> 8), g + (((W - g) * 179 + 128) >> 8), b + (((W - b) * 179 + 128) >> 8));
+}
+// shade565 as channel tables for the per-pixel colours (sprite digit texels): SHADE_LUT + 128 T, [0, 32) red, [32, 96)
+// green, [96, 128) blue, each in its 565 place. 257 x 128 x 2 B = 64.3 KB, PSRAM, built once by render_init.
+static uint16_t *SHADE_LUT = nullptr;
+static inline const uint16_t *shadeLutOf(int T) { return T > 0 ? SHADE_LUT + 128 * (T < 256 ? T : 256) : nullptr; }
+static inline uint16_t shadeL(const uint16_t *l, uint16_t c) { return l[c >> 11] | l[32 + ((c >> 5) & 63)] | l[96 + (c & 31)]; }
+static void buildShadeLut() {
+  for (int T = 0; T <= 256; T++) {
+    uint16_t *l = SHADE_LUT + 128 * T;
+    for (int c = 0; c < 32; c++) { l[c] = shade565((uint16_t)(c << 11), T); l[96 + c] = shade565((uint16_t)c, T); }
+    for (int c = 0; c < 64; c++) l[32 + c] = shade565((uint16_t)(c << 5), T);
+  }
+}
 
 TubeLayout tubeLayout(const Params &p) {
   int H = (int)jround(p.tubeHeight); H = H < 4 ? 4 : H > TUBE_HEIGHT_MAX ? TUBE_HEIGHT_MAX : H;
@@ -883,13 +1054,29 @@ struct Tube;
 // ---------------------------------------------------------------------------------------------
 // palette
 // ---------------------------------------------------------------------------------------------
+// perf-cheap A': the palette's colour light in steps of LIGHT_KEY_Q (a held key moves a palette entry by <= 2 RGB565 LSB,
+// sampled max on a 1/64 deg grid:
+// docs/perf-cheap/tools/palstep.cpp), re-keyed when the exact light leaves the key by LIGHT_KEY_HYST (0.6 step). See sim.
+#define LIGHT_KEY_Q 0.125f
+#define LIGHT_KEY_HYST 0.075f
 struct Palette {
   uint16_t rows[TUBE_HEIGHT_MAX], bubbleIn[TUBE_HEIGHT_MAX], tubeBackRows[TUBE_HEIGHT_MAX];
   uint16_t bubbleRimRows[TUBE_HEIGHT_MAX];   // fizz ring colour per row, dimmed by the cylinder's light (scalar bubbleRim: spirit bubble, pinpoint)
   uint16_t body, tubeBack, bubbleRim;
   float rowK[TUBE_HEIGHT_MAX];   // luma weight per row for front brightening (sim step 3a)
   uint16_t dryT[TUBE_HEIGHT_MAX]; // 1/256: what an empty tube transmits of the back per row (0 inside the wall band); fades rear marks behind air
-  uint32_t gen = 0; int H = 0; float light = 0; bool valid = false;   // cache key (light is exact: hit while the tube is at rest)
+  // cache key: light = the light its colours were made for (renderTube's lightKey, perf-cheap A'), hiTop = the highlight
+  // band's row (from the exact light), gen, H
+  uint32_t gen = 0; int H = 0; float light = 0; int hiTop = 0; bool valid = false;
+  uint32_t ver = 0;   // counts the builds (ShadePal's key)
+};
+// The base stages' colours of an edge-shaded tube (the shade folded in, RowCache shadeF): per drawn row the palette's
+// rows and the constant colours the stages mix in, darkened by the row's factor (shade565). Rebuilt with the palette
+// (its band rows included) or the factors. PSRAM, one per tube (render_init).
+struct ShadePal {
+  uint32_t palVer = 0, shadeVer = 0; bool valid = false;
+  uint16_t rows[TUBE_HEIGHT_MAX], tubeBackRows[TUBE_HEIGHT_MAX], bubbleIn[TUBE_HEIGHT_MAX], bubbleRim[TUBE_HEIGHT_MAX];
+  uint16_t hiC[TUBE_HEIGHT_MAX], toneC[TUBE_HEIGHT_MAX], bandInner[TUBE_HEIGHT_MAX], bandRimC[TUBE_HEIGHT_MAX];
 };
 
 // buildPalette's light-independent library results per row, kept per (gen, H) (step 6: a moving light rebuilds the
@@ -992,13 +1179,70 @@ static uint16_t throughLiquid(uint16_t bg, uint16_t mark, int T, int C) {
   if (cr > 255) cr = 255; if (cg > 255) cg = 255; if (cb > 255) cb = 255;
   return rgb565(cr, cg, cb);
 }
+// The same on an edge-shaded row (m = 256 - the row's factor, < 256): bg and mark arrive darkened by m / 256, so every
+// constant of the floor is too (contrast, the near-black test, white): the result is the unshaded one darkened, up to
+// rounding (sim throughLiquidM, the same integers). u: the mark's own colour before the shade (low half) and its row's
+// unshaded body colour (high half). Over the body (the usual case: a mark over the liquid), the floor is the unshaded
+// one darkened, exactly: its direction is the original pixel's and ink's whatever the quantisation did. Elsewhere the
+// pixel behind before the shade is not kept anywhere: the floor runs on the darkened pair, and where the shade made them
+// one colour its direction comes from markU's luma against the pixel behind brought back up (lb 256 / m).
+static uint16_t __attribute__((noinline)) throughLiquidM(uint16_t bg, uint16_t mark, int T, int C, int m, uint32_t u) {
+  if (C <= 0) return blend565T(bg, mark, T);
+  {   // the pixel behind is the row's body and the mark its own colour, both darkened: the unshaded result, darkened
+    const uint16_t markU = (uint16_t)u, bodyU = (uint16_t)(u >> 16);
+    if (bg == blend565T(bodyU, 0, 256 - m) && mark == blend565T(markU, 0, 256 - m)) return blend565T(throughLiquid(bodyU, markU, T, C), 0, 256 - m);
+  }
+  int Br, Bg, Bb, Mr, Mg, Mb;
+  expand565(bg, Br, Bg, Bb); expand565(mark, Mr, Mg, Mb);
+  int cr = Br + (((Mr - Br) * T + 128) >> 8), cg = Bg + (((Mg - Bg) * T + 128) >> 8), cb = Bb + (((Mb - Bb) * T + 128) >> 8);
+  int lb = 299 * Br + 587 * Bg + 114 * Bb, lc = 299 * cr + 587 * cg + 114 * cb, d = lc - lb;
+  const int Cm = (C * m + 128) >> 8, W = (255 * m + 128) >> 8, top = 1000 * W, dark = (110000 * m + 128) >> 8, den0 = ((1000 * m + 128) >> 8) + 1;
+  if (abs(d) >= Cm) return rgb565(cr, cg, cb);
+  int dir = d != 0 ? (d > 0 ? 1 : -1) : (lb > dark ? -1 : 1);
+  if (d == 0 && T > 0) {
+    const uint16_t markU = (uint16_t)u, bodyU = (uint16_t)(u >> 16);
+    int Ur, Ug, Ub; expand565(markU, Ur, Ug, Ub);
+    if (bg == blend565T(bodyU, 0, 256 - m)) {   // the unshaded floor's own test on the body
+      int Pr, Pg, Pb; expand565(bodyU, Pr, Pg, Pb);
+      const int lr = Pr + (((Ur - Pr) * T + 128) >> 8), lg = Pg + (((Ug - Pg) * T + 128) >> 8), lbb = Pb + (((Ub - Pb) * T + 128) >> 8);
+      const int lU = 299 * Pr + 587 * Pg + 114 * Pb, dU = 299 * lr + 587 * lg + 114 * lbb - lU;
+      dir = dU != 0 ? (dU > 0 ? 1 : -1) : (lU > 110000 ? -1 : 1);
+    } else {
+      const int e = 299 * Ur + 587 * Ug + 114 * Ub - lb * 256 / m;
+      if (e != 0) dir = e > 0 ? 1 : -1;
+    }
+  }
+  int target = lb + dir * Cm; if (target < 0) target = 0; if (target > top) target = top;
+  if (dir < 0) {
+    int den = lc < den0 ? den0 : lc;   // scale toward black
+    cr = (cr * target + den / 2) / den; cg = (cg * target + den / 2) / den; cb = (cb * target + den / 2) / den;
+  } else {
+    int den = top - lc; if (den < den0) den = den0;   // mix toward the row's white
+    int K = (target - lc) * 256 / den; if (K > 256) K = 256; if (K < 0) K = 0;
+    cr += ((W - cr) * K + 128) >> 8; cg += ((W - cg) * K + 128) >> 8; cb += ((W - cb) * K + 128) >> 8;
+  }
+  if (cr > 255) cr = 255; if (cg > 255) cg = 255; if (cb > 255) cb = 255;
+  return rgb565(cr, cg, cb);
+}
+// m: 256 = an unshaded row (the plain integers); u: the mark's colour before the shade | its row's body << 16 (throughLiquidM).
+static inline uint16_t throughLiquid(uint16_t bg, uint16_t mark, int T, int C, int m, uint32_t u) {
+  return m < 256 ? throughLiquidM(bg, mark, T, C, m, u) : throughLiquid(bg, mark, T, C);
+}
 
 // rel = +1 / -1: emboss highlight / shadow of body colour c, derived after the liquid pass.
 // Liquid column bounds per tube row in panel coordinates: liquid where lo <= x < hi.
 // Concave surface band of one tube for the rear-mark compositor (render frame, before the `remaining`
 // mirror; 0 = time edge, dir +1, 1 = home edge, dir -1): per row the profile x, the outward stroke width
 // (0 = no band) and the fill / blick / rim weights, stroke opacity included. See sim BandInfo / markFn.
-struct BandInfo { const float *xm[2], *w[2], *fill[2], *blick[2], *rim[2]; float pull[2], hw; bool mirror; int L; };
+// lid (desk view, drawTube lidRow): the time edge's band is the lid, xm[0] its front contact line, w[0] its height,
+// fill[0] its opacity a (not x surfaceFill: the marks' liquid path), rimB its back contour's weight per a x min(1, w / 2),
+// law / lidQ its liquid (lid_law.h) and per row the chord share q (Tube::lidLaw; null without a lid), lidPb surfaceBand's
+// share of it (min(1, strokeA / LID_BAND_FULL); 0 without a lid), lidRimW its back contact band's width px (lidRimW;
+// the light runs up to it, lidGloss; LID_BACK_W without a lid), lidDens the lid's depth (1 + LID_DENS strokeA
+// surfaceFill; 1 without a lid). The new fields last:
+// the hot kernels' offsets of the others unchanged.
+struct BandInfo { const float *xm[2], *w[2], *fill[2], *blick[2], *rim[2]; float pull[2], hw; bool mirror; int L; bool lid; float rimB;
+                  const LidLaw *law; const float *lidQ; float lidPb; float lidRimW; float lidDens; const float *lidGlR; };   // lidGlR: the rows' light (LidLawState glR)
 // Liquid body bounds per tube row (panel frame) plus, when drawn, the surface band past them.
 struct Edges { const float *lo, *hi; const BandInfo *band = nullptr; };
 struct Mark {
@@ -1006,6 +1250,7 @@ struct Mark {
   int Cin;       // the floor inside the liquid: C, or 0 where it is baked into the plane (bakeFloor)
   bool bakedT;   // the mark's coverage already includes the liquid's transparency (sprite digits with a baked shadow, see bakeShadow)
   const uint16_t *wetT = nullptr;   // rear ticks: behind the contents the mark fades as they do (PalCache::wetT, sim markFn wetT)
+  const uint16_t *shade = nullptr;  // edge shade per tube row (Tube::shF, or rc.shadeT after a strip lens): the mark's colours darkened by it, null = none
   Mark(Tube &t_, int y0_, Edges e, const Params &p, bool onTop_, float contrast, bool bakedT_ = false, bool floorBaked = false) : t(t_), y0(y0_), edges(e), onTop(onTop_), bakedT(bakedT_) {
     T = (int)(p.liquidTransparency * 256 + 0.5f); if (T < 0) T = 0; if (T > 256) T = 256;
     C = (int)(contrast * 1000 + 0.5f); Cin = floorBaked ? 0 : C;
@@ -1018,21 +1263,22 @@ struct Mark {
 #endif
   // A rear mark within the concave surface band's footprint (see sim markFn); false when the pixel is outside
   // it, or inside the body where the band lets everything through — the plain paths then apply.
-  bool bandMark(int x, int y, int ry, uint16_t c, int covT, int rel, bool inside) const;
+  bool bandMark(int x, int y, int ry, uint16_t c, int covT, int rel, bool inside, int m, uint32_t cU) const;
   // Whether the mark at (x, tube row ry) is composited through the liquid — the same test operator() applies.
   inline bool inLiquid(int x, int ry) const { return !onTop && x >= edges.lo[ry] && x < edges.hi[ry]; }
   // A mark pixel over the liquid: its colour through the liquid (contrast floor included); covT is updated.
-  inline uint16_t wetColour(uint16_t bg, uint16_t c, int &covT) const { return wetColourT(bg, c, covT, T, Cin, bakedT); }
+  inline uint16_t wetColour(uint16_t bg, uint16_t c, int &covT, int m = 256, uint32_t cU = 0) const { return wetColourT(bg, c, covT, T, Cin, bakedT, 0, m, cU); }
   // bakedT: the texel as is without a floor; with one, the colour the glyph shows at full glyph coverage —
   // the texel over the liquid at a = max(T, cov) — is floored and blended by the rest, cov / a (sim markFn).
   // recipT (optional, from recipOf(T)): the division by T as a multiply.
-  static inline uint16_t wetColourT(uint16_t bg, uint16_t c, int &covT, int T, int C, bool bakedT, uint32_t recipT = 0) {
-    if (!bakedT) return throughLiquid(bg, c, T, C);
+  // m: the row's edge shade (throughLiquid), 256 = none.
+  static inline uint16_t wetColourT(uint16_t bg, uint16_t c, int &covT, int T, int C, bool bakedT, uint32_t recipT = 0, int m = 256, uint32_t cU = 0) {
+    if (!bakedT) return throughLiquid(bg, c, T, C, m, cU);
     if (C <= 0) return c;
-    if (covT >= T) { const int a = covT; covT = 256; return throughLiquid(bg, c, a, C); }   // (cov * 256 + cov / 2) / cov
+    if (covT >= T) { const int a = covT; covT = 256; return throughLiquid(bg, c, a, C, m, cU); }   // (cov * 256 + cov / 2) / cov
     const uint32_t n = (uint32_t)(covT * 256 + (T >> 1));
     covT = recipT ? (int)(((uint64_t)n * recipT) >> 32) : (int)(n / T);
-    return throughLiquid(bg, c, T, C);
+    return throughLiquid(bg, c, T, C, m, cU);
   }
   // ceil(2^32 / d) for 1 <= d <= 256: (n * recipOf(d)) >> 32 == n / d exactly for n < 2^24.
   static inline uint32_t recipOf(int d) { return d > 0 ? 0xFFFFFFFFu / (uint32_t)d + 1 : 0; }
@@ -1098,8 +1344,8 @@ static inline uint16_t mix565(uint32_t m00, uint32_t m10, uint32_t m01, uint32_t
   return (uint16_t)(r << 11 | g << 5 | b);
 }
 struct ShiftTap { int i, w1; };
-static inline ShiftTap shiftTap(int d16, int w16, int k) {
-  const int v = d16 * 256 + (w16 - d16) * k;
+static inline ShiftTap shiftTap(int d16, int w16, int k, int o16 = 0) {   // o16: the column's lid offset (Warp::offAt), 1/16 px
+  const int v = d16 * 256 + (w16 - d16) * k + o16 * 256;
   ShiftTap t; t.i = v >> 12; t.w1 = ((v & 4095) + 8) >> 4;
   if (t.w1 == 256) { t.i++; t.w1 = 0; }
   return t;
@@ -1155,26 +1401,70 @@ static void digitRowColors(const Params &p, int bh, uint16_t *out) {
 
 // Which column is behind liquid; edges null (digits on top) = all wet.
 // Wet share of each panel column in 1/256 (sim wetShare): how many tube rows are liquid there (lo <= x < hi,
-// Mark's own test) — 256 where every row is, 0 where none is, the meniscus in between. A rear mark takes that
+// Mark's own test; the desk view's lid rows too, [hi, hi + lid height): a rear mark under it is seen through the surface)
+// — 256 where every row is, 0 where none is, the meniscus in between. A rear mark takes that
 // share of the liquid's refraction (source rows blended from the behind-air warp toward the behind-liquid one,
 // parallax scaled), so the warp grows as the surface passes over it. Built by drawTube into its own Tube's
 // table (Tube::wetShare, PSRAM from render_init): the two tubes render at the same time, one per core.
-static void buildWetShare(const Edges &e, int H, uint16_t *share, int16_t *run) {
-  memset(run, 0, (PANEL_W + 1) * sizeof(int16_t));
+// The share is a function of H and the rows' column pairs (a, b) only: key[2 ry], key[2 ry + 1] hold the pairs it was
+// last built from (keyH: its H, -1 = none), so a frame whose pairs all repeat keeps it (perf-cheap B3).
+// The desk view's lid (ls: its state, r the bore px, k the rows' px scale; sim buildWetShare): its rows [hi, hi + lid height)
+// count LID_WARP_W26 / 256 of a row each, and a column under it takes the along-tube offset dS(u_c) r k c (1/16 px,
+// ls->off; u_c the column's place on the centre row's lid, c = min(1, lid rows / 2r)); no cache then (the offsets move
+// with the pose).
+static void buildWetShare(const Edges &e, int H, uint16_t *share, int16_t *run, int16_t *key, int &keyH, LidLawState *ls = nullptr,
+                          float r = 0, float k = 0) {
+  const float *lid = e.band && e.band->lid && ls ? e.band->w[0] : nullptr;   // the lid on the time edge (never mirrored)
+  bool same = keyH == H && !lid;   // false: the key holds no pairs for these rows (first use, another H, a lid): written, never read
   for (int ry = 0; ry < H; ry++) {
     const int a = (int)fceil(clampf(e.lo[ry], 0, PANEL_W)), b = (int)fceil(clampf(e.hi[ry], 0, PANEL_W));
-    if (b > a) { run[a]++; run[b]--; }
+    if (!same || key[2 * ry] != a || key[2 * ry + 1] != b) { same = false; key[2 * ry] = (int16_t)a; key[2 * ry + 1] = (int16_t)b; }
   }
-  for (int x = 0, n = 0; x < PANEL_W; x++) { n += run[x]; share[x] = (uint16_t)((n * 256 + (H >> 1)) / H); }
+  if (same) return;
+  keyH = lid ? -1 : H;   // (a lid's frame is never a cache: the next frame rebuilds)
+  memset(run, 0, (PANEL_W + 1) * sizeof(int16_t));
+  for (int ry = 0; ry < H; ry++) { const int a = key[2 * ry], b = key[2 * ry + 1]; if (b > a) { run[a]++; run[b]--; } }
+  if (!lid) {
+    for (int x = 0, n = 0; x < PANEL_W; x++) { n += run[x]; share[x] = (uint16_t)((n * 256 + (H >> 1)) / H); }
+    return;
+  }
+  int16_t *runL = ls->runL, *off = ls->off; float *cov = ls->cov;
+  memset(runL, 0, (PANEL_W + 1) * sizeof(int16_t)); memset(off, 0, PANEL_W * sizeof(int16_t)); ls->offMax = 0;
+  for (int x = 0; x < PANEL_W; x++) cov[x] = 0;
+  for (int ry = 0; ry < H; ry++) {   // its rows, up to the back contact line (sim: the same float sum)
+    const float hiW = e.hi[ry] + lid[ry];
+    const int a = key[2 * ry], b = key[2 * ry + 1], b0 = a > b ? a : b, c = (int)fceil(clampf(hiW, 0, PANEL_W));
+    if (c > b0) { runL[b0]++; runL[c]--; }
+    if (hiW > e.hi[ry]) {   // the row's fractional overlap of each column it covers, [hi, hi + lid) (sim lidCov)
+      const float s0 = e.hi[ry];
+      const int xa = (int)ffloor(s0), xb = (int)fceil(hiW);
+      for (int x = xa < 0 ? 0 : xa, x1 = xb > PANEL_W ? PANEL_W : xb; x < x1; x++) cov[x] += fmn(hiW, (float)(x + 1)) - fmx(s0, (float)x);
+    }
+  }
+  const int ryc = (H - 1) >> 1; const float xmC = e.hi[ryc], wC = lid[ryc], twoR = 2 * r;
+  for (int x = 0, n = 0, nL = 0; x < PANEL_W; x++) {
+    n += run[x]; nL += runL[x];
+    int kS = (n * 256 + nL * LID_WARP_W26 + (H >> 1)) / H;
+    if (cov[x] > 0) {
+      const float c = fmn(1, cov[x] / twoR), uc = wC > 0 ? clampf(((x + 0.5f) - xmC) / wC, 0, 1) : 0.0f;
+      const int o16 = (int)ffloor((((lidAt(ls->law.dS, uc) * r) * k) * c) * 16 + 0.5f);
+      off[x] = (int16_t)o16; const int m = ((o16 < 0 ? -o16 : o16) + 15) >> 4; if (m > ls->offMax) ls->offMax = m;
+      if (o16 != 0) kS = kS < 1 ? 1 : kS > 255 ? 255 : kS;   // the ramp path, which takes the offset (sim)
+    }
+    share[x] = (uint16_t)kS;
+  }
 }
 // Source row for wet share k (1/256): the behind-air row moved toward the behind-liquid one.
 static inline int blendRow(int dry, int wet, int k) { return dry + (((wet - dry) * k + 128) >> 8); }
 // A column's wet share from its tube's table; null = 256 everywhere (digits on top).
+// With the desk view's lid: off the columns' along-tube offset (1/16 px, LidLawState off), offMax its largest whole px.
 struct Warp {
-  const uint16_t *share;
-  explicit Warp(const uint16_t *share_) : share(share_) {}
+  const uint16_t *share; const int16_t *off; int offMax;
+  explicit Warp(const uint16_t *share_, const int16_t *off_ = nullptr, int offMax_ = 0) : share(share_), off(off_), offMax(offMax_) {}
   bool all() const { return !share; }
   int operator()(int x) const { return !share ? 256 : x < 0 || x >= PANEL_W ? 0 : share[x]; }
+  // a column's lid offset for share k: only strictly inside 0..256 (sim lidOffAt)
+  int offAt(int x, int k) const { return off && k > 0 && k < 256 && x >= 0 && x < PANEL_W ? off[x] : 0; }
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -1183,16 +1473,45 @@ struct Warp {
 // Bubbles per tube: FIZZ_POOL (layout.h). A count pushed past the sliders over serial (or a spring needing more) is
 // capped and reported (fizzOverflow), not silently dropped.
 static std::atomic<int> fizzOverflowPeak{0};   // largest count requested past FIZZ_POOL (0 = everything fitted), see fizzOverflow(); both cores step
+static std::atomic<int> tickRunOverflowN{0};   // rear ticks under the lid whose mapping had more runs than TICK_RUNS_MAX (planTicks), see tickRunOverflow()
 static inline void atomicMax(std::atomic<int> &a, int v) { int c = a.load(std::memory_order_relaxed); while (v > c && !a.compare_exchange_weak(c, v, std::memory_order_relaxed)) {} }
 // px in the liquid frame; v = size/speed factor, 0 = an idle slot (a spring's pool: not drawn, not moved);
 // life != 0 = parked under a surface, |life| s left before it pops: > 0 under the time edge, < 0 under the home
 // edge of a free slug.
 struct Fizz { float x, y, v, life, z; };   // z: depth in the bore (0 front wall, 1 back), drawn at spawn and every recycle
+// Vertical watch (tilted fizz, docs/tilted-fizz-plan.md): a bubble's physical place in the bore's cross-section, slot for
+// slot beside its Fizz (Tube::body). y across the tube, z toward the viewer, tube px from the bore centre: a whole
+// sphere of radius r keeps its centre in y^2 + z^2 <= (R - r)^2, R = boreR (its (H - 1) / 2 row-centre geometry). The
+// Fizz row and tint level are derived from it (stepFizzVertical). contact: FIZZ_C_WALL on the bore wall (centre on the
+// circle of radius R - r), FIZZ_C_END against a closed glass end (the disc whole inside it), 0 free; FIZZ_C_HELD: a free
+// bubble pressed into the foam this step (stepFizzVertical's held contact; settleFoam moves the resident aside);
+// FIZZ_C_BURST: a foam bubble that burst (fizzBurst: stranded by the liquid, or past the monolayer): popping, out of the
+// packing and the contacts.
+#define FIZZ_C_WALL 1
+#define FIZZ_C_END 2
+#define FIZZ_C_HELD 4
+#define FIZZ_C_BURST 8
+struct FizzBody { float y, z; uint8_t contact, rsv[3]; };
+static_assert(sizeof(FizzBody) == 12, "FizzBody: 12 B a slot");
+// Desk view (docs/tilted-fizz-deskview.md "Fizz"): the time edge's endpoint rule under the lid, derived from the frame's
+// T, tau, delta (fizzLidOf; drawTube publishes them with fizzSurf / strokeR). on: the lid is drawn (T > 0, vertical,
+// viewElevation > 0, not mirrored); R the un-eroded bore radius; pf (signed; lid_law.h lidFoamPf: the bubble seen through
+// the flat surface, the round disc halfway between its image's centre and top), the rim's protrusion P = r pf over the
+// level line at the bubble centre's depth (delta <= LID_DELTA_MAX); tanT = tan tau, the level plane's slope (the drift's
+// sigma_z = -tanT). Off: the band rule.
+struct FizzLid { bool on; float R, pf, tanT; const float *pfK; };   // pfK: per size class pf(b_k) (fizzFloat; FizzLook flPfK), null: pf for all
 // Foam constants (mirror sim/src/render.ts): pop swell + fade time, slide speed along the surface as a
 // fraction of fizzSpeed per px/row of meniscus slope, lag rate behind an advancing surface (also how a caught
 // bubble glides onto the surface), how far short of the profile a free bubble's rim is caught (or recycled, at
 // a surface foam can't form on), how much a concave surface band veils the foam behind it at the profile.
 #define FOAM_POP_T 0.3f
+// Tilted-fizz points 5 and 7: a vertical bubble's exemption from the band's veil (veil opacity x (1 - k)), its endpoint
+// coefficient k (1 on the front glass, 0 from mid-bore back): the k of the surface it is foam at (kR time edge, kL home
+// edge: planBubble's, from its body and this frame's bands, fizzEndK), a free bubble's the nearer surface's at its centre
+// row (sR, sL: fizzSurf / fizzSurfL there; a bubble sits under one band at a time). A vertical pop takes k a (bandVeil).
+static inline float fizzVeilK(const Fizz &f, float kR, float kL, float fx, float sR, float sL) {
+  return f.life > 0 ? kR : f.life < 0 ? kL : fx + fx >= sR + sL ? kR : kL;
+}
 #define FOAM_SLIDE 0.5f
 #define FOAM_FOLLOW 6.0f
 #define FOAM_CATCH (2.0f * PX_SCALE_FIZZ)   // the liquid's px
@@ -1219,11 +1538,20 @@ struct RowCache {
   int16_t tickWet[TUBE_HEIGHT_MAX], tickDry[TUBE_HEIGHT_MAX];   // tick source-row warps
   bool tickFollow; float tickEdge[2][2];                         // sim TickFollow: on, and edge(h) per [minutes][major]
   int16_t lensSrc[TUBE_HEIGHT_MAX]; bool lensOn; bool lensPos;   // applyLens row map
+  // Edge shade (buildShade): shadeT per shown row (after the lens) the blend toward black in 1/256 (0: row untouched).
+  // Folded into the producers per drawn row: shadeF, the factor of the shown rows the lens maps onto the row, the
+  // lightest of them where they differ (shadeConf). A darker shown row of such a row is darkened on the rest of the way
+  // afterwards, postT (0 elsewhere): on the strip after a strip lens, or (the push applies the lens) as one of spareN
+  // copies the render writes at strip rows spareS0 .. (spareOk: room in the strip), the push's row map lensMap pointing
+  // those shown rows there. shadeVer counts the builds.
+  uint16_t shadeT[TUBE_HEIGHT_MAX], shadeF[TUBE_HEIGHT_MAX], postT[TUBE_HEIGHT_MAX]; int16_t lensMap[TUBE_HEIGHT_MAX];
+  bool shadeOn, shadeConf, spareOk; int shadeY0, spareS0, spareN; uint32_t shadeVer;   // shadeY0: the tube's top row they were built for
   float mag[TUBE_HEIGHT_MAX];                                    // lensMagRows (fizz squash)
   int16_t capX0[TUBE_HEIGHT_MAX];                                // rounded-corner mask
   // edge profile terms (sim edgeCap): d = boreRow(row), u2 = d^2; boreR = bore radius (sim boreR)
   float rowD[TUBE_HEIGHT_MAX], rowU2[TUBE_HEIGHT_MAX], boreR;
   uint16_t hiC;                                                  // front-bright colour
+  uint16_t blickN;                                               // surface blick: neutral grey at hiC's luma (sim blickN)
   uint16_t lensC;                                                // concave surface stroke colour (sim lensC)
   uint16_t darkC;                                                // deep liquid colour (sim darkC): dark tone target, unlit stroke shade
   uint16_t toneC; int toneT;                                     // surfaceTone target colour and blend 1/256 (sim toneC/toneK)
@@ -1234,7 +1562,7 @@ struct CapShape { float cosT, h, asym, cap, k; };
 // Edge-effect blend tables: (row, k) -> 565, a function of the palette and lightK only. Rebuilt when
 // lightK moves (exact compare: at rest it is constant, in motion it changes every frame anyway).
 #define EFFECT_MAX 16
-struct EffectTable { uint32_t gen = 0; int H = 0; float lightK = -1; bool valid = false; uint16_t c[TUBE_HEIGHT_MAX * EFFECT_MAX]; };
+struct EffectTable { uint32_t gen = 0, sv = 0, pv = 0; int H = 0; float lightK = -1; bool valid = false; uint16_t c[TUBE_HEIGHT_MAX * EFFECT_MAX]; };
 
 // Per-row facts of the rear-mark compositors, the same for every glyph / tick of the layer (markRowFacts): the row's
 // liquid interval [Li, Hi) (empty when Hi <= Li) and where the surface band may touch it, nb footprints [b0, b1),
@@ -1297,6 +1625,27 @@ struct FizzFrame {
   int xsI, L; uint16_t blickC; bool mir;
 };
 struct MarkPlan;   // step 9, after the mark kernels
+// The edge shade's perceptual profile (buildShade, sim render.ts edgeShadeRows): the rays of the tube's rod (rod.h
+// RodRays: generated into flash by tools/gen_rod_rays.py, -DROD_RAYS_GEN; else built at init, one per distinct rod in
+// PSRAM; immutable either way, shared by the tubes of one rod). Per strength / shape / fold cover / tube position the rays are summed per row group in
+// single precision (rodSums, the FPU) and each group's code factor solved (RodCache F, rows from `plateau` on one pooled
+// group). Sized for the largest tube: a canvas row covers at most two panel rows (RENDER_H >= 240), so a group
+// per panel row of half the tube is at most TUBE_HEIGHT_MAX + 1.
+#define ROD_GROUPS (TUBE_HEIGHT_MAX + 2)
+struct RodCache {
+  int y0 = -1, H = 0; float k = -1, fold = -1; int q2 = 0;   // the key: position, rows, strength, fold cover, shape x 2,
+  float end = -1, endW = -1;                                  // edge end, its width
+  int plateau = 0;                                            // groups [0, plateau] solved, rows from `plateau` on pooled
+  float num[ROD_GROUPS], den[ROD_GROUPS];                     // per group: sum tau Y_t, sum tau^2 (rodSums)
+  double F[ROD_GROUPS];                                       // per group: the code factor
+  double G[ROD_GROUPS];                                       // per panel row j < groups: F with the edge end
+  float cutFold = -1; double dP = 0, sE = 0;                  // the fold cover's row and its inner ray, for cutFold
+};
+// The last factor rebuild per tube (us, board only), the largest since boot, rebuilds since boot; the rays at boot (us).
+static uint32_t shadeBuildUs[3], shadeBuildMaxUs[3], shadeBuilds[3], shadeRaysUs[3];
+#ifdef BOARD_LCD316
+static_assert(LCD_PANEL_H <= 2 * PANEL_H, "RodCache: a canvas row covers at most two panel rows");
+#endif
 // All mutable state of one tube's renderer (hours = tubes[0], minutes = tubes[1], seconds = *tubeS: tubeAt). Two of
 // these are static (fixed footprint, ~9 KB each), the seconds tube's in PSRAM (render_init); the strip pointer / geometry
 // are set per call by renderTube. Nothing here is shared between the tubes, so they can render concurrently on both
@@ -1313,13 +1662,15 @@ struct Tube {
   const int16_t **lensRowsOut = nullptr;   // set by renderTube: hand the lens row map to the caller instead of applying it
   Palette pal; RowCache rc; Labels labels; ScaledSet set;
   PalCache *palCache = nullptr;   // PSRAM, render_init
+  ShadePal *palS = nullptr;       // PSRAM, render_init: the base colours with the edge shade folded in (rc.shadeOn)
+  const uint16_t *shF = nullptr;  // drawTube: the drawn rows' shade factors (rc.shadeF) while the shade is on, else null
   TraceMemo *traceMemo = nullptr; // PSRAM, render_init
   float *traceStreakTab = nullptr; // traceStreak(x + idx 6151) per column, TUBE_LENGTH_PX, PSRAM, render_init
 #ifdef TUBE_VERIFY
   uint16_t *verifyRow = nullptr;  // PANEL_W, PSRAM, render_init
   Palette *verifyPal = nullptr;   // PSRAM, render_init
   float glassWRef(const Params &p, int y, int hiTop, float lam) const;
-  void buildPaletteRef(const Params &p, float lightDeg, Palette &pal) const;
+  void buildPaletteRef(const Params &p, float lightDeg, int hiTop, Palette &pal) const;
 #endif
 #ifdef TICK_PROF
   mutable uint32_t tickProf[TP_N] = {};   // -DTICK_PROF: accumulated until render_tick_profile_reset
@@ -1349,16 +1700,25 @@ struct Tube {
   // rear-mark wet share per panel column (buildWetShare) + its scratch: PANEL_W / PANEL_W + 1 entries, PSRAM,
   // allocated once by render_init (internal RAM is ~2.7 KB from full once BLE is up; 4.3 KB here hung its init)
   uint16_t *wetShare = nullptr; int16_t *wetRun = nullptr;
+  int16_t *wetKey = nullptr; int wetKeyH = -1;   // buildWetShare's key: the rows' column pairs, 2 x TUBE_HEIGHT_MAX, PSRAM
   // digit source offset from the axis per row behind air, then behind liquid (sim TickFollow dry / wet):
   // 2 x TUBE_HEIGHT_MAX, PSRAM, allocated once by render_init
   float *digitOff = nullptr;
   DigitRow *digitRows = nullptr;   // TUBE_HEIGHT_MAX, PSRAM, allocated once by render_init (spriteRowFacts, tickBand)
   float boundLo[TUBE_HEIGHT_MAX], boundHi[TUBE_HEIGHT_MAX];   // panel-frame bounds for the mark compositor (edges + surface stroke)
   float strokeR[TUBE_HEIGHT_MAX], strokeL[TUBE_HEIGHT_MAX];   // outward extent of the concave surface stroke per edge (sim strokeR/L)
+  int16_t solidLoB[TUBE_BAND], solidHiB[TUBE_BAND];   // drawTube's band loop: the band's solid spans, clipped to [0, PANEL_W] (as hspan)
+  float fizzLidT = 0, fizzLidTau = 0, fizzLidDelta = 0;      // desk view: the frame's lid slope T (0 = off), tau, delta (drawTube, with strokeR; sim fizzLidT / Tau / Delta)
+  FizzLid lid = {false, 0, 0, 0};                             // the time edge's endpoint rule they give (fizzLidOf): stepFizzVertical, settleFoam, fizzEndClampX
   float bandFill[2][TUBE_HEIGHT_MAX], bandBlick[2][TUBE_HEIGHT_MAX], bandRim[2][TUBE_HEIGHT_MAX];   // its layer weights per row, 0 = time edge, 1 = home: rear-mark compositor (sim BandInfo)
   uint16_t backR[TUBE_HEIGHT_MAX], backL[TUBE_HEIGHT_MAX];    // local backing past each edge before body/glow: convex nose (sim backR/L)
   Fizz *fizz = nullptr; int fizzN = 0; float fizzLen = 0;     // fizz: FIZZ_POOL slots, PSRAM, render_init; fizzLen: liquid length px, set by drawTube
+  FizzBody *body = nullptr;                                   // the vertical watch's physical state per fizz slot: FIZZ_POOL, PSRAM, render_init
+  int bodyH = 0;                                              // tube rows the bodies describe (0: none; the landscape step drops them)
+  uint32_t fizzBlocked = 0;                                   // vertical births postponed since boot: no bubble of the drawn size fits the bore, or no span of the column (also bodies retired by a geometry change)
+  float bodyR = 0, bodySize = 0, bodyVar = 0;                 // with bodyH: the containment inputs the bodies were constrained for (boreR, fizzSize, fizzSizeVar)
   float fizzSurf[TUBE_HEIGHT_MAX], fizzSurfL[TUBE_HEIGHT_MAX]; // liquid-frame surface front per row (profile = edges - xs, the inner rim of a surface band), time / home edge, set by drawTube: where foam parks
+  int surfH = 0;                                              // the rows fizzSurf / fizzSurfL / strokeR / strokeL describe (0: none drawn yet)
   uint8_t fizzExposed = 0;                                    // bit 1 = time edge short of the far end, bit 2 = home edge of a free slug off the near end
   float fizzShift = 0;                                        // px the liquid frame sits off its home (a free slug that slid away; 0 pinned), set by drawTube
   float springScatter = 0;                                    // share of spring births born scattered instead (0 = all at the spring), advanced by stepFizz
@@ -1375,7 +1735,9 @@ struct Tube {
   DigitScratch *scratch = nullptr;                            // the digit kernels' lanes and rows (16-B aligned), render_init: internal (LCD fast mode) / PSRAM
   // The fizz's per-frame constants (planFizz, read per bubble row): surface band veil opacity, receding pulls,
   // fizzBlick, the mirrored liquid frame's x map; per row the veil bounds (DiscRow veilLo / veilHi).
-  float fzVeilA = 0, fzPullR = 0, fzPullL = 0, fzBlickK = 0; int fzXsI = 0, fzL = 0; bool fzMir = false;   // per row: FizzLook veilLo / veilHi
+  float fzVeilA = 0, fzPullR = 0, fzPullL = 0; int fzXsI = 0, fzL = 0; bool fzMir = false;
+  bool fzLid = false; float fzLidUnused = 0, fzLidRimB = 0;   // desk view: the time edge's band is the lid (bandVeil), (no longer read: kept, the Tube's layout and with it the IRAM kernels' code), the back contour's weight per a x min(1, w / 2)   // per row: FizzLook veilLo / veilHi
+  float fzBandDx = 0, fzBandHw = 0;   // the band's profile in the bubbles' columns: fizzSurf + fzBandDx (xs - xsI); its overlap into the body (edgeSoft / 2)
   // Panel rows [rowLo, rowHi) the pixel helpers may touch (inStrip, hspan): the strip, or the band being drawn (step 9:
   // the marks run band by band, each stage clipped to the band's rows; on the tiled LCD the band is a tile slot).
   int rowLo = 0, rowHi = 0;
@@ -1387,7 +1749,7 @@ struct Tube {
   // Change records (tiles.h TileDirty): per tile and column pair the hash of the last render that hashed its tiles
   // (TILE_MAX x TILE_PAIRS, PSRAM), the rows that render had (-1: no valid table); one record per strip buffer (PSRAM).
   // All allocated by render_init. renderSeq counts every render of the tube.
-  uint32_t *tileHash = nullptr; int hashH = -1; uint32_t renderSeq = 0;
+  uint32_t *tileHash = nullptr; int hashH = -1; uint32_t renderSeq = 0, hashShadeVer = 0;   // hashShadeVer: rc.shadeVer of that render
   TileDirty *dirty[2] = {nullptr, nullptr};
   TileDirty *dirtyFor(const uint16_t *strip) {   // strip's record; a strip without one takes a free entry, else the first
     const int e = dirty[0]->strip == strip ? 0 : dirty[1]->strip == strip ? 1 : !dirty[0]->strip || dirty[1]->strip ? 0 : 1;
@@ -1425,9 +1787,12 @@ struct Tube {
 
   float glassW(const Params &p, int y, int hiTop, float lam, const PalCache &pc) const;
   int highlightTop(const Params &p, float lightDeg) const;
+  // perf-cheap A': the light the palette's colours are made for, lightKey = the exact light in LIGHT_KEY_Q steps, re-keyed only
+  // when the light leaves it by LIGHT_KEY_HYST (renderTube); lightKeyOk false: none yet
+  float lightKey = 0; bool lightKeyOk = false;
   void buildPalCache(const Params &p, uint32_t gen, PalCache &pc) const;
   void buildBandRows(PalCache &pc) const;
-  void buildPalette(const Params &p, float lightDeg, Palette &pal, const PalCache &pc) const;
+  void buildPalette(const Params &p, float lightDeg, int hiTop, Palette &pal, const PalCache &pc) const;
   ScaledGlyph *scaledGlyphs(int sheetIdx, int bw, int bh, float brightness, uint32_t tintHex, float tintAmt, float tone, int shadow, float shadowA, int shadowOff, float transK, bool rot, float floorC, uint16_t floorR);
   bool layoutLabels(int y0, const Params &p, uint32_t gen, int ticksN, const TubeState &st, float fill, Labels &lb);
   void spriteRowFacts(int y0, const Labels &lb, const Mark &mark, int r0, int r1) const;
@@ -1440,13 +1805,16 @@ struct Tube {
   void tickBand(int y0, const Mark &mark, int r0, int r1) const;
   void planLabels(const Labels &lb, const Warp &warp, int y0) const;
   void labelBand(int y0, const Labels &lb, const Warp &warp, const Mark &mark, bool rowFacts, int r0, int r1) const;
-  void planFizz(const Params &p, const FizzFrame &ff);
+  void planFizz(const Params &p, const FizzFrame &ff, float light);
   void fizzBand(int r0, int r1);
-  void planBubble(const Fizz &f, const Params &p, const FizzFrame &ff, struct BubblePlan &b);
+  float planBubble(const Fizz &f, const Params &p, const FizzFrame &ff, struct BubblePlan &b, const FizzBody *bd);
+  void planBubbleLit(const Fizz &f, const Params &p, const FizzFrame &ff, struct BubblePlan &b, const FizzBody *bd, float fx, int slot);
   void bubbleRows(const struct BubblePlan &b, int r0, int r1);
   void discOf(const struct BubblePlan &b, DiscRow &d) const;
   inline void discRowOf(const struct BubblePlan &b, DiscRow &d, int iy, float wallT, float dy);
+  inline void veilRow(BandVeil &v, int iy) const;
   void maskRows(const struct BubblePlan &b, int iy0, int iy1);
+  void domeRows(const struct BubblePlan &b, int r0, int r1);
   void ensureFizz(const Params &p, float len, float agitation);
   inline float fizzSquashRow(const Params &p, int y) const;
   void lensMagRows(const Params &p, float *rows) const;
@@ -1458,12 +1826,23 @@ struct Tube {
   inline float edgeX(int ry, float xe, float tanA, const CapShape &c) const;
   inline float edgeXL(int ry, float xs, float tanA, const CapShape &c) const;
   void buildRowCache(const Params &p, uint32_t gen);
+  void buildShade(const Params &p);
+  double rodR = 0, rodSF = 0, rodST = 0;   // the edge shade's rod: radius mm (TUBE_ROD_MM / 2), its fold and TIR onset (rodFold), render_init
+  struct RodCache *rod = nullptr;          // its row factors (buildShade), PSRAM, render_init
+  const RodRays *rays = nullptr;           // its rod's rays (rod.h): generated into flash, or shared PSRAM (render_init)
+  void buildShadePal();
   void applyLens(const Params &p);
-  const uint16_t *effectTable(EffectTable &T, const Params &p, const Palette &pal, uint32_t gen, float lightK, bool glow) const;
+  void shadeRowTo(uint16_t *d, const uint16_t *s, int t);
+  void postShade();
+  void spareRows(uint16_t *strip, const uint16_t *rows, int r0, int r1);
+  uint16_t shadeLutS[128]; int shadeLutT = -1;                // shadeRowTo's channel tables for factor shadeLutT (32 R, 64 G, 32 B), strip byte order
+  const uint16_t *effectTable(EffectTable &T, const Params &p, const uint16_t *back, const uint16_t *rows, uint32_t gen, float lightK, bool glow) const;
   void drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, int ticksN);
   void traceBlur(const uint16_t *trace, bool mir, int a0, int a1, int c0, int c1, float filmV, int &aLo, int &aHi);
+  LidLawState *lidLaw = nullptr;   // the desk-view lid's liquid (drawTube, Mark::bandMark), PSRAM, render_init; last: no other member moves
 };
 static Tube tubes[2];
+static bool renderOk = false;   // render_init succeeded: every tube exists (the profile resets visit them all)
 #if TUBE_COUNT == 3
 static Tube *tubeS = nullptr;   // the seconds tube (~16 KB at 10-8-6): internal in fast mode, else PSRAM (render_init)
 static inline Tube &tubeAt(int idx) { return idx == 2 ? *tubeS : tubes[idx & 1]; }
@@ -1478,14 +1857,16 @@ inline void Mark::operator()(int x, int y, uint16_t c, int covT, int rel) const 
 #endif
   if (!t.inStrip(x, y)) return;
   int ry = y - y0;
+  int m = 256; const uint32_t cU = c | (uint32_t)t.pal.rows[ry] << 16;   // edge shade: the colour darkened as the pixel behind it, the floor's constants by m (sim markFn)
+  if (shade) { const int sT = shade[ry]; if (sT) { c = shade565(c, sT); m = 256 - sT; } }
   const bool inside = !onTop && x >= edges.lo[ry] && x < edges.hi[ry];
-  if (!onTop && edges.band && bandMark(x, y, ry, c, covT, rel, inside)) return;
+  if (!onTop && edges.band && bandMark(x, y, ry, c, covT, rel, inside, m, cU)) return;
   if (inside) {
-    c = wetColour(t.rd(x, y), c, covT);
+    c = wetColour(t.rd(x, y), c, covT, m, cU);
     if (rel) { covT = covT * T >> 8; if (covT <= 0) return; }   // rear relief fades with the liquid's opacity (sim markFn)
     if (wetT) { covT = covT * wetT[ry] >> 8; if (covT <= 0) return; }   // past the contents' edge the row is the empty tube's wall
   } else if (!onTop) { covT = covT * t.pal.dryT[ry] >> 8; if (covT <= 0) return; }   // rear marks vanish behind the wall band
-  if (rel > 0) c = embossHi(c);
+  if (rel > 0) c = embossHiM(c, m);
   else if (rel < 0) c = embossLo(c);
   t.wr(x, y, covT >= 256 ? c : blend565T(t.rd(x, y), c, covT));
 }
@@ -1498,6 +1879,14 @@ void __attribute__((noinline)) Mark::profPixel(int x, int y, uint16_t c, int cov
   prof[TP_CYC_GEN] += esp_cpu_get_cycle_count() - c0; prof[TP_PX_GEN]++;
 }
 #endif
+// The wet share of a rear mark past the body under the lid (sim markFn): the lid's absorption path at its depth
+// (lidWet on q x lidDens, x surfaceBand's share lidPb, at the law's own coordinate (lo + hi) / 2 wEff: 0 at the front line itself).
+// Its own noinline flash call, taken on lid pixels only (and its division): bandMark stays as it was.
+static float __attribute__((noinline, optimize("fp-contract=off"))) lidMarkWet(const BandInfo &b, int ry, float u, float us, float wEff, float coverage,
+                                                                              float lo, float hi) {
+  const float lw = b.law ? b.lidPb * fmn(1, wEff) * lidWet(*b.law, b.lidQ[ry] * b.lidDens, (lo + hi) / (2 * wEff)) : 0.0f;
+  return fmn(1, lw * coverage * (1 - b.pull[0] * us));
+}
 // The concave surface band's footprint at a rear-mark pixel — it overlaps the body by hw inside the profile:
 // its rim and blick stay on top of the mark (the write is scaled by what they let through; approximation as
 // in the sim: the layers' own colour also yields by that share). Past the body the rear wall is seen through
@@ -1506,7 +1895,7 @@ void __attribute__((noinline)) Mark::profPixel(int x, int y, uint16_t c, int cov
 // transparency baked in and the wet part applies it itself. The wet/dry colour mix and the blend over the
 // pixel are taken in 888 and rounded ONCE (parity with the sim). Out of the hot operator (noinline): the
 // divisions run only on the few mark pixels under a band.
-bool __attribute__((noinline)) Mark::bandMark(int x, int y, int ry, uint16_t c, int covT, int rel, bool inside) const {
+bool __attribute__((noinline)) Mark::bandMark(int x, int y, int ry, uint16_t c, int covT, int rel, bool inside, int m, uint32_t cU) const {
   const BandInfo &b = *edges.band;
   const int xr = b.mirror ? b.L - 1 - x : x;
   const float hw = b.hw;
@@ -1518,20 +1907,32 @@ bool __attribute__((noinline)) Mark::bandMark(int x, int y, int ry, uint16_t c, 
   const float lo = fmx(tt - 0.5f, -hw), hi = fmn(tt + 0.5f, wEff), coverage = hi - lo;
   if (coverage <= 0) return false;
   const float u = clampf(((lo + hi) * 0.5f + hw) / (wEff + hw), 0, 1), us = u * u * (3 - 2 * u);
-  const float ab = fmn(1, b.blick[side][ry] * coverage * 4 * u * (1 - u));
-  const float ar = fmn(1, b.rim[side][ry] * fmx(0, hi - fmx(lo, fmx(0, wEff - 1))));
-  const float through = (1 - ab) * (1 - ar);
+  const bool lid = b.lid && side == 0;   // the lid: front rim, back contact band, the liquid path thinning to the back line (sim)
+  float through;
+  if (lid) {
+    // the lid's light runs up to its back contact band, weighted by the dish's slope toward the viewer (lidRow,
+    // the row's light all round, lidGlossRow at the law's own coordinate), not the band's mid-dish patch
+    const float rw = fmn(b.lidRimW, wEff * (1.0f / 3));   // (at most a third of the lid's height there, as lidRow)
+    const float ab = fmn(1, b.blick[0][ry] * lidGlossRow(b.lidGlR + ry * LID_GLR_N1, (lo + hi) / (2 * wEff)) * fmx(0, fmn(hi, wEff - rw) - lo));
+    const float arF = fmn(1, b.rim[0][ry] * fmx(0, fmn(hi, 0.5f) - fmx(lo, -0.5f)));
+    const float arB = fmn(1, b.fill[0][ry] * fmn(1, wEff / 2) * b.rimB * fmx(0, hi - fmx(lo, wEff - rw)));
+    through = (1 - ab) * (1 - arF) * (1 - arB);
+  } else {
+    const float ab = fmn(1, b.blick[side][ry] * coverage * 4 * u * (1 - u));
+    const float ar = fmn(1, b.rim[side][ry] * fmx(0, hi - fmx(lo, fmx(0, wEff - 1))));
+    through = (1 - ab) * (1 - ar);
+  }
   const float wallK = wetT ? wetT[ry] * (1 / 256.0f) : 1;   // sim wallQ / 256
   if (inside) {
     if (through >= 1) return false;   // nothing on top here: the plain body path, byte-identical
-    c = wetColour(t.rd(x, y), c, covT);
+    c = wetColour(t.rd(x, y), c, covT, m, cU);
     if (rel) covT = covT * T >> 8;
     covT = (int)(covT * through * wallK + 0.5f); if (covT <= 0) return true;
-    if (rel > 0) c = embossHi(c); else if (rel < 0) c = embossLo(c);
+    if (rel > 0) c = embossHiM(c, m); else if (rel < 0) c = embossLo(c);
     t.wr(x, y, covT >= 256 ? c : blend565T(t.rd(x, y), c, covT));
     return true;
   }
-  const float wet = fmn(1, b.fill[side][ry] * coverage * (1 - b.pull[side] * us));
+  const float wet = lid ? lidMarkWet(b, ry, u, us, wEff, coverage, lo, hi) : fmn(1, b.fill[side][ry] * coverage * (1 - b.pull[side] * us));
   const float cov = covT * (1 / 256.0f);
   const float aw = cov * wet * (rel ? T * (1 / 256.0f) : 1) * wallK, ad = cov * (1 - wet) * (t.pal.dryT[ry] * (1 / 256.0f));
   const float al = (aw + ad) * through;
@@ -1539,10 +1940,10 @@ bool __attribute__((noinline)) Mark::bandMark(int x, int y, int ry, uint16_t c, 
   const uint16_t bg = t.rd(x, y);
   RGB M = to888(c);
   if (aw > 0) {
-    const RGB CT = to888(throughLiquid(bg, c, T, C));
+    const RGB CT = to888(throughLiquid(bg, c, T, C, m, cU));
     M = ad > 0 ? mix(M, CT, aw / (aw + ad)) : CT;
   }
-  if (rel > 0) M = to888(embossHi(q(M))); else if (rel < 0) M = to888(embossLo(q(M)));
+  if (rel > 0) M = to888(embossHiM(q(M), m)); else if (rel < 0) M = to888(embossLo(q(M)));
   t.wr(x, y, al >= 1 ? q(M) : q(mix(to888(bg), M, al)));
   return true;
 }
@@ -1637,7 +2038,7 @@ float Tube::glassWRef(const Params &p, int y, int hiTop, float lam) const {
   w += p.glassReflect * expf(-d * d);
   return fmn(1, w);
 }
-void Tube::buildPaletteRef(const Params &p, float lightDeg, Palette &pal) const {
+void Tube::buildPaletteRef(const Params &p, float lightDeg, int hiTop, Palette &pal) const {
   RGB body = hexToRgb(p.liquid), hi = hexToRgb(p.liquidHi), lo = hexToRgb(p.liquidLo);
   RGB tubeBack = hexToRgb(p.tubeBack), tubeBack2 = hexToRgb(p.tubeBack2), ghi = hexToRgb(p.glassHi);
   float br = p.brightness * p.liquidBright;
@@ -1645,7 +2046,6 @@ void Tube::buildPaletteRef(const Params &p, float lightDeg, Palette &pal) const 
   const RGB rimTint = scale(hexToRgb(p.rimTint), p.brightness);
   float bodyL = ambientBodyL(p), ambAmt = ambientAmt(p);
   float yc = (H - 1) / 2.0f, lightRad = 2 * lightDeg * (float)M_PI / 180;
-  int hiTop = highlightTop(p, lightDeg);
   const RGB rimC = hexToRgb(p.bubbleRim);
   const RGB rimLit = { fmn(255, rimC.r * br), fmn(255, rimC.g * br), fmn(255, rimC.b * br) };   // clipped lit rim (sim rimLit)
   float rowL[TUBE_HEIGHT_MAX];   // per-row body-shading luma (fixed-size local, sim rowL)
@@ -1721,8 +2121,11 @@ void Tube::buildPaletteRef(const Params &p, float lightDeg, Palette &pal) const 
   for (int y = 0; y < H; y++) pal.rowK[y] /= lmax;
 }
 #endif
-// Style top light blended (lightPhys) with a Lambert cylinder lit from 2*light (sim buildPalette).
-void Tube::buildPalette(const Params &p, float lightDeg, Palette &pal, const PalCache &pc) const {
+// Style top light blended (lightPhys) with a Lambert cylinder lit from 2*light (sim buildPalette). lightDeg: the light the
+// colours are made for (renderTube's lightKey); hiTop: the highlight band's row, from the exact light (highlightTop). The
+// light's only other consumers here are colours: the Lambert weight lam (body shading, glassW's glass weight) and what
+// follows from it (rowL -> bubbleRimRows, rowK); the band's rows and its tent take hiTop.
+void Tube::buildPalette(const Params &p, float lightDeg, int hiTop, Palette &pal, const PalCache &pc) const {
   RGB body = hexToRgb(p.liquid), hi = hexToRgb(p.liquidHi), lo = hexToRgb(p.liquidLo);
   RGB tubeBack = hexToRgb(p.tubeBack), tubeBack2 = hexToRgb(p.tubeBack2), ghi = hexToRgb(p.glassHi);
   float br = p.brightness * p.liquidBright;
@@ -1730,7 +2133,6 @@ void Tube::buildPalette(const Params &p, float lightDeg, Palette &pal, const Pal
   const RGB rimTint = scale(hexToRgb(p.rimTint), p.brightness);
   float bodyL = ambientBodyL(p), ambAmt = ambientAmt(p);
   float yc = (H - 1) / 2.0f, lightRad = 2 * lightDeg * (float)M_PI / 180;
-  int hiTop = highlightTop(p, lightDeg);
   const RGB rimC = hexToRgb(p.bubbleRim);
   const RGB rimLit = { fmn(255, rimC.r * br), fmn(255, rimC.g * br), fmn(255, rimC.b * br) };   // clipped lit rim (sim rimLit)
   float rowL[TUBE_HEIGHT_MAX];   // per-row body-shading luma (fixed-size local, sim rowL)
@@ -2048,8 +2450,8 @@ struct SpriteSampler {
 // Tube rows [r0, r1) only (step 9: band by band; 0, lb.H = every row).
 template <class S>
 static void __attribute__((noinline)) drawRampColumn(const S &s, int xg, int xd, int k, int y0, int yTop, const Labels &lb, const Mark &mark, bool shadowPass,
-                                                     int r0, int r1) {
-  const ShiftTap tx = shiftTap(lb.sx16d, lb.sx16w, k), ty = shiftTap(lb.sy16d, lb.sy16w, k);
+                                                     int r0, int r1, int o16) {   // o16: the column's lid offset (Warp::offAt)
+  const ShiftTap tx = shiftTap(lb.sx16d, lb.sx16w, k, o16), ty = shiftTap(lb.sy16d, lb.sy16w, k);
   const int cx = xd - xg - tx.i; if (cx < 0 || cx > s.w) return;
   const int sourceTop = yTop - y0 + (shadowPass ? lb.shadowOff : 0) + ty.i;
   auto covOf = [&](int a) { return shadowPass ? LUT_alphaT16[a] * lb.shadowT >> 8 : LUT_alphaT16[a]; };
@@ -2079,8 +2481,8 @@ static void __attribute__((noinline)) drawRampColumn(const S &s, int xg, int xd,
 }
 // The rows drawRampColumn can draw for this column (its row test alone), widened into [lo, hi].
 static void __attribute__((noinline)) rampColumnRows(int sw, int sh, int xg, int xd, int k, int y0, int yTop, const Labels &lb, bool shadowPass,
-                                                     int16_t &lo, int16_t &hi) {
-  const ShiftTap tx = shiftTap(lb.sx16d, lb.sx16w, k), ty = shiftTap(lb.sy16d, lb.sy16w, k);
+                                                     int16_t &lo, int16_t &hi, int o16) {
+  const ShiftTap tx = shiftTap(lb.sx16d, lb.sx16w, k, o16), ty = shiftTap(lb.sy16d, lb.sy16w, k);
   const int cx = xd - xg - tx.i; if (cx < 0 || cx > sw || (cx == sw && !tx.w1)) return;
   const int sourceTop = yTop - y0 + (shadowPass ? lb.shadowOff : 0) + ty.i;
   for (int ry = 0; ry < lb.H; ry++) {
@@ -2132,13 +2534,13 @@ static void planGlyph(const S &s, int x, int y0, int yTop, const Labels &lb, con
   gp.anyDry = anyDry; gp.anyWet = anyWet;
   gp.rampLo = 1; gp.rampHi = 0; gp.rampR0 = (int16_t)lb.H; gp.rampR1 = -1;
   if (warp.all()) return;
-  const int xr1 = xg + gw + (gp.ixD > gp.ixW ? gp.ixD : gp.ixW);
-  for (int xd = xg + (gp.ixD < gp.ixW ? gp.ixD : gp.ixW); xd <= xr1; xd++) {
+  const int xr1 = xg + gw + (gp.ixD > gp.ixW ? gp.ixD : gp.ixW) + warp.offMax;   // (widened by the lid's offsets)
+  for (int xd = xg + (gp.ixD < gp.ixW ? gp.ixD : gp.ixW) - warp.offMax; xd <= xr1; xd++) {
     const int k = warp(xd);
     if (!(k > 0 && k < 256)) continue;
     if (gp.rampLo > gp.rampHi) gp.rampLo = (int16_t)xd;
     gp.rampHi = (int16_t)xd;
-    rampColumnRows(s.w, s.h, xg, xd, k, y0, yTop, lb, shadowPass, gp.rampR0, gp.rampR1);
+    rampColumnRows(s.w, s.h, xg, xd, k, y0, yTop, lb, shadowPass, gp.rampR0, gp.rampR1, warp.offAt(xd, k));
   }
 }
 // A planned bitmap glyph pass over tube rows [r0, r1).
@@ -2194,7 +2596,7 @@ static void drawGlyphRows(const S &s, const GlyphPlan &gp, int y0, const Labels 
   if (ra >= rb) return;
   for (int xd = gp.rampLo; xd <= gp.rampHi; xd++) {
     const int k = warp(xd);
-    if (k > 0 && k < 256) drawRampColumn(s, xg, xd, k, y0, gp.yTop, lb, mark, shadowPass, ra, rb);
+    if (k > 0 && k < 256) drawRampColumn(s, xg, xd, k, y0, gp.yTop, lb, mark, shadowPass, ra, rb, warp.offAt(xd, k));
   }
 }
 // ---------------------------------------------------------------------------------------------
@@ -2215,13 +2617,14 @@ static void drawGlyphRows(const S &s, const GlyphPlan &gp, int y0, const Labels 
 // colour and neighbouring texels repeat, and throughLiquid with a contrast floor is two lumas and up to four
 // divisions. Exact: same inputs, same outputs.
 struct LiquidMemo {
-  uint16_t bg = 0, c = 0, out = 0; int cov = -1, covOut = 0;
+  uint16_t bg = 0, c = 0, out = 0; uint32_t cu = 0; int cov = -1, covOut = 0;
   uint32_t recipT = 0;
-  inline uint16_t get(uint16_t bg_, uint16_t c_, int &covT, int T, int C, bool baked) {
-    if (bg_ == bg && c_ == c && covT == cov) { covT = covOut; return out; }
-    bg = bg_; c = c_; cov = covT;
+  // m: the row's edge shade (one per memo), cU: the texel before it (256: c itself, unused)
+  inline uint16_t get(uint16_t bg_, uint16_t c_, int &covT, int T, int C, bool baked, int m, uint32_t cU = 0) {
+    if (bg_ == bg && c_ == c && covT == cov && cU == cu) { covT = covOut; return out; }
+    bg = bg_; c = c_; cov = covT; cu = cU;
     if (baked && !recipT) recipT = Mark::recipOf(T);
-    out = baked ? Mark::wetColourT(bg_, c_, covT, T, C, true, recipT) : throughLiquid(bg_, c_, T, C);
+    out = baked ? Mark::wetColourT(bg_, c_, covT, T, C, true, recipT, m, cU) : throughLiquid(bg_, c_, T, C, m, cU);
     covOut = covT; return out;
   }
 };
@@ -2478,9 +2881,41 @@ static void __attribute__((noinline)) spriteRunInt(uint16_t *fb, int px0, int n,
     int covT = LUT_alphaT16[al];
     if (MODE == 0) { covT = covT * scaleT >> 8; if (covT <= 0) continue; }
     if (MODE >= 2) {
-      const uint16_t bg = __builtin_bswap16(fb[i]), col = memo.get(bg, c[i], covT, T, C, MODE == 3);
+      const uint16_t bg = __builtin_bswap16(fb[i]), col = memo.get(bg, c[i], covT, T, C, MODE == 3, 256);
       fb[i] = __builtin_bswap16(covT >= 256 ? col : blend565T(bg, col, covT));
     } else fb[i] = covT >= 256 ? __builtin_bswap16(c[i]) : blendLanesSw(lanesSw(fb[i]), lanes565(c[i]), covT);
+  }
+}
+// The same on an edge-shaded row (its own copy: the plain one keeps its code): sl the row's tables (shadeLutOf), each
+// texel colour darkened (sim markFn), m = 256 - its factor.
+template <int MODE>
+static void __attribute__((noinline)) spriteRunIntS(uint16_t *fb, int px0, int n, const uint8_t *a, const uint16_t *c, int scaleT, int T, int C,
+                                                    DigitScratch &ds, const uint16_t *sl, int m, uint32_t body) {   // body: the row's unshaded body << 16
+#if DIGIT_PIE
+  if (MODE < 2) {
+    PieRun r(ds);
+    if (r.begin(fb, px0, n)) {
+      int16_t *t = r.T + r.lead; uint16_t *cc = r.C + r.lead;
+      for (int i = 0; i < n; i++) {
+        int covT = LUT_alphaT16[a[i]];   // 0 for alpha 0
+        if (MODE == 0) covT = covT * scaleT >> 8;
+        t[i] = (int16_t)covT; cc[i] = shadeL(sl, c[i]);
+      }
+      r.end();
+      return;
+    }
+  }
+#endif
+  LiquidMemo memo;
+  for (int i = 0; i < n; i++) {
+    const int al = a[i]; if (!al) continue;
+    int covT = LUT_alphaT16[al];
+    if (MODE == 0) { covT = covT * scaleT >> 8; if (covT <= 0) continue; }
+    const uint16_t ci = shadeL(sl, c[i]);
+    if (MODE >= 2) {
+      const uint16_t bg = __builtin_bswap16(fb[i]), col = memo.get(bg, ci, covT, T, C, MODE == 3, m, c[i] | body);
+      fb[i] = __builtin_bswap16(covT >= 256 ? col : blend565T(bg, col, covT));
+    } else fb[i] = covT >= 256 ? __builtin_bswap16(ci) : blendLanesSw(lanesSw(fb[i]), lanes565(ci), covT);
   }
 }
 
@@ -2499,6 +2934,7 @@ struct FracRun {
   int nIn;                   // columns whose own taps lie in the glyph (cx < w); the rest (the overhang) read 0
   int p0, p1, q0, q1;        // the first column's left alphas and colours
   int w00, w10, w01, w11, scaleT, T, C;
+  const uint16_t *sl; int m; uint32_t body;   // the row's edge shade (spriteRunIntS), null / 256 = none; its unshaded body << 16
   DigitScratch *ds;
 #if DIGIT_PIE
   FracMemo *memo;
@@ -2521,7 +2957,7 @@ static inline __attribute__((always_inline)) int fracTap(int n0, int n1, uint32_
 static_assert(FRAC_MEMO_MAX == FRAC_RUN_MAX, "FracMemo holds one run part");
 #endif
 // Scalar: the taps into the scratch row (covT << 16 | colour), then the blend. AMOLED, and runs the SIMD path does not take.
-template <int MODE>
+template <int MODE, bool SH>   // SH: an edge-shaded row (f.sl, f.m), its own copy
 static void __attribute__((noinline)) spriteRunFracScalar(uint16_t *fb, int n, const FracRun &f) {
   const uint8_t *a0 = f.a0, *a1 = f.a1; const uint16_t *c0 = f.c0, *c1 = f.c1;
   const int w00 = f.w00, w10 = f.w10, w01 = f.w01, w11 = f.w11, scaleT = f.scaleT;
@@ -2542,10 +2978,11 @@ static void __attribute__((noinline)) spriteRunFracScalar(uint16_t *fb, int n, c
     for (int i = 0; i < m; i++) {
       const uint32_t v = row[i]; if (!v) continue;
       const int covT = (int)(v >> 16); const uint16_t col = (uint16_t)(v & 0xffff);
+      const uint16_t cs = SH ? shadeL(f.sl, col) : col;
       if (MODE >= 2) {
-        int cT = covT; const uint16_t bg = __builtin_bswap16(fb[i]), cc = memo.get(bg, col, cT, f.T, f.C, MODE == 3);
+        int cT = covT; const uint16_t bg = __builtin_bswap16(fb[i]), cc = memo.get(bg, cs, cT, f.T, f.C, MODE == 3, SH ? f.m : 256, col | f.body);
         fb[i] = __builtin_bswap16(cT >= 256 ? cc : blend565T(bg, cc, cT));
-      } else fb[i] = covT >= 256 ? __builtin_bswap16(col) : blendLanesSw(lanesSw(fb[i]), lanes565(col), covT);
+      } else fb[i] = covT >= 256 ? __builtin_bswap16(cs) : blendLanesSw(lanesSw(fb[i]), lanes565(cs), covT);
     }
     fb += m; a0 += m; a1 += m; c0 += m; c1 += m; n -= m; nIn -= mIn;
   }
@@ -2589,6 +3026,10 @@ static void __attribute__((noinline)) spriteRunFracPie(uint16_t *fb, int px0, in
     }
     if (mm) { memcpy(mm->T, r.T + r.lead, n * sizeof(int16_t)); memcpy(mm->C, r.C + r.lead, n * sizeof(uint16_t)); mm->valid = true; }
   }
+  if (f.sl) {   // edge shade: the tap colours darkened after the memo (it keeps them as drawn unshaded)
+    const int16_t *t = r.T + r.lead; uint16_t *cc = r.C + r.lead;
+    for (int i = 0; i < n; i++) if (t[i] > 0) cc[i] = shadeL(f.sl, cc[i]);
+  }
   r.end();
 }
 #endif
@@ -2598,7 +3039,7 @@ static inline void spriteRunFrac(uint16_t *fb, int px0, int n, const FracRun &f)
 #if DIGIT_PIE
   if (MODE < 2 && n <= FRAC_RUN_MAX && PieRun::fits(fb, px0, n)) { spriteRunFracPie<MODE>(fb, px0, n, f); return; }
 #endif
-  spriteRunFracScalar<MODE>(fb, n, f);
+  if (f.sl) spriteRunFracScalar<MODE, true>(fb, n, f); else spriteRunFracScalar<MODE, false>(fb, n, f);
 }
 // One glyph row of one copy (dry or wet, each at its parallax): panel columns [px0, px1) map to glyph
 // columns from cx0; cut into runs and blit. run / plain inline into copies (one call per glyph row); seg is one
@@ -2660,13 +3101,14 @@ struct SpriteRow {
     const uint32_t c0 = esp_cpu_get_cycle_count();
 #endif
     uint16_t *const d = fb + px0; const int n = px1 - px0;
+    const int sT = mark.shade ? mark.shade[ry] : 0; const uint16_t *const sl = shadeLutOf(sT); const int sm = 256 - sT;   // edge shade
     if (!frac) {
       const uint8_t *a = aP + cy * g.w + cx0; const uint16_t *c = cP + cy * g.w + cx0;
       switch (mode) {
-        case 0: spriteRunInt<0>(d, px0, n, a, c, scaleT, Tuse, mark.Cin, *t.scratch); break;
-        case 1: spriteRunInt<1>(d, px0, n, a, c, scaleT, Tuse, mark.Cin, *t.scratch); break;
-        case 2: spriteRunInt<2>(d, px0, n, a, c, scaleT, Tuse, mark.Cin, *t.scratch); break;
-        default: spriteRunInt<3>(d, px0, n, a, c, scaleT, Tuse, mark.Cin, *t.scratch); break;
+        case 0: if (sl) spriteRunIntS<0>(d, px0, n, a, c, scaleT, Tuse, mark.Cin, *t.scratch, sl, sm, (uint32_t)t.pal.rows[ry] << 16); else spriteRunInt<0>(d, px0, n, a, c, scaleT, Tuse, mark.Cin, *t.scratch); break;
+        case 1: if (sl) spriteRunIntS<1>(d, px0, n, a, c, scaleT, Tuse, mark.Cin, *t.scratch, sl, sm, (uint32_t)t.pal.rows[ry] << 16); else spriteRunInt<1>(d, px0, n, a, c, scaleT, Tuse, mark.Cin, *t.scratch); break;
+        case 2: if (sl) spriteRunIntS<2>(d, px0, n, a, c, scaleT, Tuse, mark.Cin, *t.scratch, sl, sm, (uint32_t)t.pal.rows[ry] << 16); else spriteRunInt<2>(d, px0, n, a, c, scaleT, Tuse, mark.Cin, *t.scratch); break;
+        default: if (sl) spriteRunIntS<3>(d, px0, n, a, c, scaleT, Tuse, mark.Cin, *t.scratch, sl, sm, (uint32_t)t.pal.rows[ry] << 16); else spriteRunInt<3>(d, px0, n, a, c, scaleT, Tuse, mark.Cin, *t.scratch); break;
       }
     } else {
       const bool r0 = cy >= 0 && cy < g.h, r1 = cy >= 1 && cy - 1 < g.h;
@@ -2677,7 +3119,7 @@ struct SpriteRow {
       f.nIn = clampI(wz - cx0, 0, n);
       const bool left = cx0 >= 1 && cx0 - 1 < wz;
       f.p0 = left ? f.a0[-1] : 0; f.p1 = left ? f.a1[-1] : 0; f.q0 = left ? f.c0[-1] : 0; f.q1 = left ? f.c1[-1] : 0;
-      f.w00 = tp.w00; f.w10 = tp.w10; f.w01 = tp.w01; f.w11 = tp.w11; f.scaleT = scaleT; f.T = Tuse; f.C = mark.Cin; f.ds = t.scratch;
+      f.w00 = tp.w00; f.w10 = tp.w10; f.w01 = tp.w01; f.w11 = tp.w11; f.scaleT = scaleT; f.T = Tuse; f.C = mark.Cin; f.sl = sl; f.m = sm; f.body = (uint32_t)t.pal.rows[ry] << 16; f.ds = t.scratch;
 #if DIGIT_PIE
       f.memo = t.fracMemo;
 #endif
@@ -2744,7 +3186,7 @@ static bool planSpriteGlyph(const ScaledGlyph &g, int x, int y0, int yTop, const
     w0 = a; w1 = b;
   }
   // under a meniscus: every column that neither copy draws (shares strictly between, or 0 between two such columns)
-  const int xr0 = x + (gp.ixD < gp.ixW ? gp.ixD : gp.ixW), xr1 = x + gw + (gp.ixD > gp.ixW ? gp.ixD : gp.ixW);
+  const int xr0 = x + (gp.ixD < gp.ixW ? gp.ixD : gp.ixW) - warp.offMax, xr1 = x + gw + (gp.ixD > gp.ixW ? gp.ixD : gp.ixW) + warp.offMax;   // (widened by the lid's offsets)
   auto ramp = [&](int xd, int k) { return k != 256 && (k != 0 || (xd - xD >= dA1 && xd - xD < dB0)); };
   gp.rampLo = 1; gp.rampHi = 0; gp.rampR0 = (int16_t)lb.H; gp.rampR1 = -1;
   if (!warp.all()) for (int xd = xr0; xd <= xr1; xd++) {
@@ -2752,7 +3194,7 @@ static bool planSpriteGlyph(const ScaledGlyph &g, int x, int y0, int yTop, const
     if (!ramp(xd, k)) continue;
     if (gp.rampLo > gp.rampHi) gp.rampLo = (int16_t)xd;
     gp.rampHi = (int16_t)xd;
-    rampColumnRows(g.w, g.h, x, xd, k, y0, yTop, lb, false, gp.rampR0, gp.rampR1);
+    rampColumnRows(g.w, g.h, x, xd, k, y0, yTop, lb, false, gp.rampR0, gp.rampR1, warp.offAt(xd, k));
   }
   const bool anyRamp = gp.rampLo <= gp.rampHi;
   const bool anyDry = dA1 > dA0 || dB1 > dB0, anyWet = w1 > w0;
@@ -2796,7 +3238,7 @@ void Tube::spriteGlyphRows(const GlyphPlan &gp, int y0, const Labels &lb, const 
 #ifdef DIGIT_PROF
   const uint32_t c0 = esp_cpu_get_cycle_count();
 #endif
-  for (int xd = gp.rampLo; xd <= gp.rampHi; xd++) { const int k = warp(xd); if (ramp(xd, k)) drawRampColumn(ss, x, xd, k, y0, yTop, lb, mark, false, ra, rb); }
+  for (int xd = gp.rampLo; xd <= gp.rampHi; xd++) { const int k = warp(xd); if (ramp(xd, k)) drawRampColumn(ss, x, xd, k, y0, yTop, lb, mark, false, ra, rb, warp.offAt(xd, k)); }
 #ifdef DIGIT_PROF
   profCyc[2] += esp_cpu_get_cycle_count() - c0;
 #endif
@@ -2816,13 +3258,16 @@ void Tube::spriteGlyphRows(const GlyphPlan &gp, int y0, const Labels &lb, const 
 // colour, so after the first pixel each one is a load, a compare and a store. Other rows go pixel by pixel (tickPx),
 // band-footprint pixels through Mark::operator(). A pixel's ops read and write only that pixel, so pixels may go in any
 // order, the two ops of one pixel (plotF's edge columns: emboss, then body) in theirs. Byte-identical (check_render_frames).
-struct TickInk { uint16_t c, hi, lo; };   // a tick colour and its emboss highlight / shadow
+// a tick colour and its emboss highlight / shadow; m: its row's edge shade (256 = none), u: the colour before it | the row's
+// unshaded body << 16 (throughLiquidM); k: minor 0 / major 1
+struct TickInk { uint16_t c, hi, lo; int16_t m = 256; uint32_t u = 0; uint8_t k = 0; };
 struct TickRows {
   const Mark &mark; uint16_t *fb; DigitRow *rows; const uint16_t *dryT, *wetT;   // fb: strip row of tick row 0; wetT: Mark::wetT
   int y0, H, T, C, embT; float emb; bool rear, emboss;   // emb: tickEmboss clamped (plotF's edge-column shares)
   bool generic;   // every pixel through Mark::operator() (no row facts: render_init failed, or a baked mark)
   bool depth;     // rows[].depth holds the lens depth of every row (else computed per base row)
   int r0 = 0, r1 = 0;   // the tube rows this call draws (step 9: a band, or 0, H)
+  const TickInk (*inkRow)[2] = nullptr;   // edge shade: per row the inks darkened (MarkPlan::inkRow), null = none
 #ifdef TICK_PROF
   uint32_t *prof;
 #endif
@@ -2831,13 +3276,13 @@ struct TickRows {
 // through the liquid, when wet; dT: the row's fade for that kind, pal.dryT behind air, wetT behind the contents). blend565T gives bg for a coverage <= 0, where Mark::operator() writes nothing.
 static inline uint16_t tickOp(const TickRows &k, const TickInk &ink, bool wet, int dT, uint16_t bg, uint16_t w, int covT, int rel) {
   uint16_t col; int cv = covT;
-  if (wet) { col = rel > 0 ? embossHi(w) : rel < 0 ? embossLo(w) : w; if (rel) cv = cv * k.T >> 8; cv = cv * dT >> 8; }   // rear relief fades with the liquid's opacity
+  if (wet) { col = rel > 0 ? embossHiM(w, ink.m) : rel < 0 ? embossLo(w) : w; if (rel) cv = cv * k.T >> 8; cv = cv * dT >> 8; }   // rear relief fades with the liquid's opacity
   else { col = rel > 0 ? ink.hi : rel < 0 ? ink.lo : ink.c; if (k.rear) cv = cv * dT >> 8; }        // rear marks vanish behind the wall band
   return blend565T(bg, col, cv);
 }
 // Column class i of a row (TickMemo::o) over the pixel behind bg: its ops in their order (w0: bg through the liquid).
 static uint16_t tickColumn(const TickRows &k, const TickInk &ink, bool wet, int dT, uint16_t bg, uint16_t w0, int i, int fT, int eA, int eF) {
-  auto wc = [&](uint16_t b) { return wet ? throughLiquid(b, ink.c, k.T, k.C) : (uint16_t)0; };
+  auto wc = [&](uint16_t b) { return wet ? throughLiquid(b, ink.c, k.T, k.C, ink.m, ink.u) : (uint16_t)0; };
   switch (i) {
     case 0: return tickOp(k, ink, wet, dT, bg, w0, eA, 1);
     case 1:
@@ -2855,28 +3300,29 @@ static uint16_t tickColumn(const TickRows &k, const TickInk &ink, bool wet, int 
 // The memo for the pixel behind raw: every column class the row has (plot: no x + w + 1; without emboss no x - 1).
 TICK_IRAM static void __attribute__((noinline)) tickMemoFill(const TickRows &k, const TickInk &ink, TickMemo &m, bool wet, int dT, uint16_t raw,
                                                              int fT, int eA, int eF) {
-  const uint16_t bg = __builtin_bswap16(raw), w0 = wet ? throughLiquid(bg, ink.c, k.T, k.C) : 0;
-  m.raw = raw; m.c = ink.c; m.fT = (int16_t)fT;
+  const uint16_t bg = __builtin_bswap16(raw), w0 = wet ? throughLiquid(bg, ink.c, k.T, k.C, ink.m, ink.u) : 0;
+  m.raw = raw; m.c = (uint16_t)ink.u; m.fT = (int16_t)fT;   // (u: the colour before the edge shade; = c on unshaded rows)
   for (int i = 0; i < 5; i++)
     m.o[i] = (i == 0 && !k.emboss) || (i == 4 && (!fT || !k.emboss)) ? 0 : __builtin_bswap16(tickColumn(k, ink, wet, dT, bg, w0, i, fT, eA, eF));
 }
 // A pixel of a memo row that shows another pixel behind than the memo's (strip layout in and out).
 static uint16_t __attribute__((noinline)) tickColumnRaw(const TickRows &k, const TickInk &ink, bool wet, int dT, uint16_t raw, int i, int fT, int eA, int eF) {
   const uint16_t bg = __builtin_bswap16(raw);
-  return __builtin_bswap16(tickColumn(k, ink, wet, dT, bg, wet ? throughLiquid(bg, ink.c, k.T, k.C) : 0, i, fT, eA, eF));
+  return __builtin_bswap16(tickColumn(k, ink, wet, dT, bg, wet ? throughLiquid(bg, ink.c, k.T, k.C, ink.m, ink.u) : 0, i, fT, eA, eF));
 }
 // One op of a row that straddles the liquid's edge, a band footprint or the strip's ends: Mark::operator() given the
 // row's facts.
-TICK_IRAM static void __attribute__((noinline)) tickPx(const TickRows &k, const TickInk &ink, const DigitRow &r, int dT, int wT, uint16_t *row,
+// ink: the row's (edge-shaded), cU: the tick's own colour for Mark::operator() (which shades it itself).
+TICK_IRAM static void __attribute__((noinline)) tickPx(const TickRows &k, const TickInk &ink, uint16_t cU, const DigitRow &r, int dT, int wT, uint16_t *row,
                                               int y, int px, int covT, int rel) {
-  if (r.nb && ((px >= r.b0[0] && px < r.b1[0]) || (r.nb > 1 && px >= r.b0[1] && px < r.b1[1]))) { k.mark(px, y, ink.c, covT, rel); return; }
+  if (r.nb && ((px >= r.b0[0] && px < r.b1[0]) || (r.nb > 1 && px >= r.b0[1] && px < r.b1[1]))) { k.mark(px, y, cU, covT, rel); return; }
   if ((unsigned)px >= (unsigned)PANEL_W) return;
   uint16_t *const d = row + px;
   const uint16_t bg = __builtin_bswap16(*d);
   uint16_t col; int cv = covT;
   if (k.rear && px >= r.Li && px < r.Hi) {
-    col = throughLiquid(bg, ink.c, k.T, k.C);
-    if (rel) { col = rel > 0 ? embossHi(col) : embossLo(col); cv = cv * k.T >> 8; }   // rear relief fades with the liquid's opacity
+    col = throughLiquid(bg, ink.c, k.T, k.C, ink.m, ink.u);
+    if (rel) { col = rel > 0 ? embossHiM(col, ink.m) : embossLo(col); cv = cv * k.T >> 8; }   // rear relief fades with the liquid's opacity
     cv = cv * wT >> 8;   // past the contents' edge the row is the empty tube's wall
   } else {
     if (k.rear) cv = cv * dT >> 8;   // rear marks vanish behind the wall band
@@ -2887,11 +3333,14 @@ TICK_IRAM static void __attribute__((noinline)) tickPx(const TickRows &k, const 
 }
 // One plot (fT 0: columns x .. x + w - 1, emboss eA at x - 1 / x + w) or plotF row (edge columns x / x + w at
 // 256 - fT / fT, emboss eA at x - 1 / x + w and eF at x / x + w + 1) of tick row ry (0 <= ry < H, checked by the caller).
-TICK_IRAM static void __attribute__((noinline)) tickRow(const TickRows &k, const TickInk &ink, int ry, int x, int w, int fT, int eA, int eF) {
+TICK_IRAM static void __attribute__((noinline)) tickRow(const TickRows &k, const TickInk &inkU, int ry, int x, int w, int fT, int eA, int eF) {
   const int y = k.y0 + ry;
+  const uint16_t cU = inkU.c;   // Mark::operator() takes the tick's own colour (it shades it itself)
+  // the direct paths: the row's colours, edge-shaded (sim markFn: the colour, then its emboss)
+  const TickInk &ink = k.inkRow && k.mark.shade[ry] ? k.inkRow[ry][inkU.k] : inkU;
   const bool emb = k.emboss;
   if (k.generic) {
-    const uint16_t c = ink.c;
+    const uint16_t c = cU;
     if (!fT) {
       if (emb) { k.mark(x - 1, y, c, eA, 1); k.mark(x + w, y, c, eA, -1); }
       for (int i = 0; i < w; i++) k.mark(x + i, y, c);
@@ -2919,17 +3368,17 @@ TICK_IRAM static void __attribute__((noinline)) tickRow(const TickRows &k, const
 #endif
   if (kind < 0) {
     if (!fT) {
-      if (emb) { tickPx(k, ink, r, dT, wT, row, y, x - 1, eA, 1); tickPx(k, ink, r, dT, wT, row, y, x + w, eA, -1); }
-      for (int i = 0; i < w; i++) tickPx(k, ink, r, dT, wT, row, y, x + i, 256, 0);
+      if (emb) { tickPx(k, ink, cU, r, dT, wT, row, y, x - 1, eA, 1); tickPx(k, ink, cU, r, dT, wT, row, y, x + w, eA, -1); }
+      for (int i = 0; i < w; i++) tickPx(k, ink, cU, r, dT, wT, row, y, x + i, 256, 0);
       return;
     }
     if (emb) {
-      tickPx(k, ink, r, dT, wT, row, y, x - 1, eA, 1); tickPx(k, ink, r, dT, wT, row, y, x, eF, 1);
-      tickPx(k, ink, r, dT, wT, row, y, x + w, eA, -1); tickPx(k, ink, r, dT, wT, row, y, x + w + 1, eF, -1);
+      tickPx(k, ink, cU, r, dT, wT, row, y, x - 1, eA, 1); tickPx(k, ink, cU, r, dT, wT, row, y, x, eF, 1);
+      tickPx(k, ink, cU, r, dT, wT, row, y, x + w, eA, -1); tickPx(k, ink, cU, r, dT, wT, row, y, x + w + 1, eF, -1);
     }
-    tickPx(k, ink, r, dT, wT, row, y, x, 256 - fT, 0);
-    for (int i = 1; i < w; i++) tickPx(k, ink, r, dT, wT, row, y, x + i, 256, 0);
-    tickPx(k, ink, r, dT, wT, row, y, x + w, fT, 0);
+    tickPx(k, ink, cU, r, dT, wT, row, y, x, 256 - fT, 0);
+    for (int i = 1; i < w; i++) tickPx(k, ink, cU, r, dT, wT, row, y, x + i, 256, 0);
+    tickPx(k, ink, cU, r, dT, wT, row, y, x + w, fT, 0);
     return;
   }
   // Every pixel of the row is one column class of TickMemo: written from the memo when it shows the pixel behind the
@@ -2939,7 +3388,7 @@ TICK_IRAM static void __attribute__((noinline)) tickRow(const TickRows &k, const
   TickMemo &m = r.tm[kind];
   uint16_t *const d = row + x;
   const uint16_t raw0 = d[emb ? -1 : 0];
-  if (!(m.fT == fT && m.raw == raw0 && m.c == ink.c)) {
+  if (!(m.fT == fT && m.raw == raw0 && m.c == (uint16_t)ink.u)) {   // keyed by the tick's own colour: two inks can shade to one
 #ifdef TICK_PROF
     const uint32_t f0 = esp_cpu_get_cycle_count();
 #endif
@@ -3040,7 +3489,8 @@ TICK_IRAM static void __attribute__((noinline)) tickSegment(const TickRows &k, c
 // per frame and per item (a tick's segments, a glyph's columns, a bubble's disc) is planned once a frame, here, into
 // the tube's MarkPlan (PSRAM, render_init; sized for the worst case), so no set-up repeats per band. Non-tiled builds
 // (AMOLED, -DTILE_OFF) draw every stage once over the whole tube [0, H), after the band loop, as before.
-#define MAX_TICK_SEGS 118    // a layer: < 60 ticks (step >= 1, i < ticksN <= 60) x 2 segments
+#define TICK_RUNS_MAX 3      // a rear tick under the lid: its mapping's runs drawn, at most (sim TICK_RUNS_MAX; more: tickRunOverflow)
+#define MAX_TICK_SEGS (59 * 2 * TICK_RUNS_MAX)   // a layer: < 60 ticks (step >= 1, i < ticksN <= 60) x 2 segments x the runs
 #define MAX_GLYPH_PLANS (LABELS_MAX * 2 * 2)   // labels x 2 digits x 2 passes (a bitmap glyph with its shadow copy)
 #define MARK_BANDS ((TUBE_HEIGHT_MAX + TUBE_BAND - 1) / TUBE_BAND)
 static_assert(TUBE_HEIGHT_MAX <= 127 && FIZZ_POOL * MARK_BANDS <= 32767, "MarkPlan indexes rows by int8, band lists by int16");
@@ -3049,9 +3499,10 @@ struct TickSeg { float dx, dy; int16_t x0, w, outer, inner; uint8_t ink; };
 // derives the rest of its DiscRow per band (the same expressions as before, so the same values), on its stack, and
 // fills the per-row fields there (the plan stays in PSRAM, written once a frame).
 struct alignas(64) BubblePlan {
-  float fx, r, offX, offY, bX, bY, tintA, y, m, pop;
+  float fx, r, offX, offY, bX, bY, tintA, y, m, pop;   // pop: the fade (wall transmission factor) of a popping bubble, else 1 (vPop: its a), x the surface image's transmission
+  float blickK, kV;                                     // the pinpoint's weight (fizzBlick, x depth vertical); the veil's k (k a popping; BandVeil)
   int16_t ixa, ixb, iyA, iyB;
-  uint16_t cBlick; bool blick; int8_t cls; uint8_t lvl; int16_t qt;   // size class (-1: none, a popping bubble swells), depth level; masked: x = qt / FIZZ_MQ
+  uint16_t cBlick; bool blick; int8_t cls; uint8_t lvl; bool vPop; int16_t qt;   // size class (-1: none, a popping bubble swells), depth level, a vertical pop (BandVeil popA = pop); masked: x = qt / FIZZ_MQ, analytic (cls -1): its squash x 16384 (the surface image)
 };
 // The fizz look of one tube (PSRAM, render_init): per size class (FIZZ_SIZES, v = 0.5 + (k + 0.5) / FIZZ_SIZES) the disc
 // set-up a bubble of that size takes (planBubble / bubbleRows took it per bubble) and its AA ring's coverage by d2,
@@ -3071,19 +3522,77 @@ struct FizzClass {
   bool core, blick;
   int xw, dyl, maskOff;   // mask: dyl |dy| rows of xw |dx| steps at pool + maskOff, then dyl bytes: each row's widest step (255: none)
 };
+#define FIZZ_LIT_EVERY 4    // frames between a slot's fizzLit (planBubbleLit)
+#define FIZZ_LIT_JUMP 6.0f  // px along the tube: farther from where its light was taken = another bubble's place
+#define FIZZ_LIT_SIDE 2.0f  // px across the bore / in depth likewise (a slot reborn at the same height, elsewhere in the bore: review 3)
+// x, y, z: where it was taken (y, z: the body's; without bodies the row and the depth level x 2R); frame: litFrame then (0: never)
+// r: the radius it was taken for (another size in the slot: another bubble)
+struct FizzLitMemo { FizzLit o; float x, y, z, r; uint32_t frame; };
+static_assert(sizeof(FizzLitMemo) == 44, "FIZZ_POOL x 44 B a tube");
 struct FizzLook {
   float key[4]; bool valid, masks;   // fizzSize, fizzSizeVar, fizzShadeOff, fizzBlick the classes were built for; masks fit
   FizzClass k[FIZZ_SIZES];
   const uint8_t *mask; int need;      // this frame's masks (fizzMasks, shared); bytes the classes' masks take
   bool sane;                         // every class a real disc (masks can be built)
   float tintA[FIZZ_DEPTHS];
-  uint16_t cRim[FIZZ_DEPTHS][TUBE_HEIGHT_MAX], cBlick[FIZZ_DEPTHS][TUBE_HEIGHT_MAX];   // rim per row; pinpoint by the centre row
+  // rim per row and level (fizzPhys 0: FIZZ_DEPTHS depth levels; > 0: FIZZ_LIGHTS light levels); pinpoint by the centre row
+  uint16_t cRim[FIZZ_RIM_LEVELS][TUBE_HEIGHT_MAX], cBlick[FIZZ_DEPTHS][TUBE_HEIGHT_MAX];
+  // what tintA / cRim / cBlick were built from (planFizz): the palette build, the edge shade's (0: none), the rows and the
+  // params and colour they mix with, fizzPhys's light levels (-1: the depth levels; else physT); depthValid false = not built yet
+  uint32_t depthPalVer, depthShadeVer; int depthH; float depthKey[3]; uint16_t depthBlickC; bool depthValid, depthShaded; int depthPhysT;
   int16_t veilLo[TUBE_HEIGHT_MAX], veilHi[TUBE_HEIGHT_MAX];   // per row: DiscRow veilLo / veilHi (no band: never)
+  // fizzPhys (planFizz, every frame): clamp(fizzPhys, 0, 1), round(256 phys), the lit rim (0.8 x the scalar bubbleRim) and,
+  // phys > 0, the frame's light (fizz_light.h); here, not on the render stack
+  float phys; int physT; uint16_t rimLit; FizzLight lit;
+  // what lit was built from (fizzLightFrame's arguments; litKeyI: lid | exposed << 1): a resting board repeats them, and
+  // the set-up (trig, a log, divisions) is then skipped; litValid false = not built yet
+  float litKey[7]; int litKeyI; bool litValid;
+  // A bubble's light changes slowly (it moves ~1-2 px a frame; the light's scale is tens of px), and fizzLit is ~5.6 us a
+  // bubble on the S3 (2026-11-26, FIZZ_PROF): each slot keeps its last FizzLit (litMemo: FIZZ_POOL entries, PSRAM,
+  // render_init) and takes a new one every FIZZ_LIT_EVERY-th frame, slots staggered, or at once when it is older than
+  // that or the bubble is not where it was in the bore (a slot reborn elsewhere: > FIZZ_LIT_JUMP along the tube or
+  // > FIZZ_LIT_SIDE across / in depth; within that box the light is the same to a level). The blend runs every
+  // frame. The sim computes every bubble every frame.
+  struct FizzLitMemo *litMemo; uint32_t litFrame;
+  // the pose's up (tube frame) as the fizz was last stepped (stepFizzTube; face up before the first): fizzPhys's key light
+  // (sim fizzUp). Here, not in Tube: a Tube 12 B bigger changed the code of every tubes[idx] in IRAM (sizeof multiplies)
+  Pose fizzUp;
+  // desk view, this frame's lid (drawTube, with Tube::lid; sim FizzLid sq / refl / hz / wb): the surface image's squash
+  // min(1, a), the surface's reflectance, the pinpoint's place and weight (lid_law.h lidFoam; docs/fizz-meniscus/model.md)
+  float lfSq, lfRefl, lfHz, lfWb;
+  // floating foam (fizzFloat; docs/fizz-meniscus/brief-impl2.md; sim fizzFloatCls32 / FizzLid views): per size class its
+  // effective Bond number and shape (lid_law.h lidFloatShape), rebuilt when fizzFloat, fizzSize, fizzSizeVar or capLength
+  // change (flKey; flOn: fizzFloat > 0); this frame's park positions pf(b_k) under the lid (Tube::lid.pfK points here
+  // while the lid is on and flOn) and lidFoam's pose constants (lfF: the drawn pieces). fizzFloatFrame, drawTube.
+  float flKey[4]; bool flValid, flOn; LidFloat flCls[FIZZ_SIZES]; float flPfK[FIZZ_SIZES]; LidFoam lfF;
+  // the floating foam's gap in the front contact line per row, 0..1 (planFizz, from the planned domes; sim fizzRimGap32):
+  // the lid's front rim and the meniscus underside x (1 - rimGap) (lidDraw, bandRim). rimGapAny false: none this frame.
+  float rimGap[TUBE_HEIGHT_MAX]; bool rimGapAny;
 };
+static_assert(FIZZ_DEPTHS <= FIZZ_RIM_LEVELS && FIZZ_LIGHTS <= FIZZ_RIM_LEVELS && FIZZ_RIM_LEVELS <= 255, "cRim holds every level b.lvl names");
 static_assert(sizeof(BubblePlan) == 64, "one cache line a bubble");
+// A floating foam bubble's pieces (fizzFloat; planBubble, its BubblePlan cls -2 and qt the index here; sim step 5's
+// floating block; docs/fizz-meniscus/brief-impl2.md), in its chart: o = sd (x - b.fx) px outward of the cavity's drawn
+// centre b.fx, dy across in the lens's frame. The cavity: dx sxC (axC its axial semi-axis per r), dy syC against the
+// disc (the round disc's DiscRow), cut at o <= Xc, with the waterline disc (semi-axes Aw, Bw; its capsule's half-length
+// Lh, blended to the ellipse (iW, jW) by sW; in the cavity x kW); the dome (dry air, semi-axes axA, ayA): ((o - oA)^2 iA + dy^2 jA
+// <= 1) at o >= Xa, with that disc; its highlight at oH (1 / ex^2, 1 / ey^2, peak hAmp); the ring's stroke tR; the
+// weight qW; the cavity's contrast cavK; popD the fade without the surface's transmission (the dry pieces); cLight the
+// light's colour (white through the dimmer: the pinpoint's).
+struct DomePlan {
+  float sd, axC, sxC, syC, Xc, oL, Aw, Bw, Lh, sW, kW, iW, jW, oA, axA, ayA, iA, jA, Xa, oH, iex2, iey2, hAmp, tR, qW, cavK, popD;
+  float oIn;                 // the outline band's inner edge over a pixel, 0.5 - fizzDomeWidth (-0.5: the 1 px band)
+  float AwC, LhC, sWC, iWC;  // the cavity's own closing disc (its route's Ke rho r: semi-axis, capsule half-length, blend, 1 / AwC^2)
+  float hand, act;           // the dome's share against today's masked bubble (FIZZ_DOME_HANDOFF_B; 1: none), the activation
+  int16_t mq; int8_t mCls;   // today's masked bubble: its anchor qt (x = mq / FIZZ_MQ) and size class (-1: not masked)
+  int16_t mIyA, mIyB;        // its rows (planBubble's: maskRows draws only these)
+  uint16_t cLight; int16_t tDark;   // tDark: the outline's rim colour toward black, fizzDomeDark in 1/256 (0: the rim colour)
+};
+
 struct MarkPlan {
   // the tick layer (one a frame: ticksOnTop picks rear or top)
   bool tickOn, tickGeneric, tickDepth, tickEmboss; int tickEmbT; float tickEmb; TickInk ink[2];
+  TickInk inkRow[TUBE_HEIGHT_MAX][2];   // edge shade: ink per row darkened by Mark::shade (planTicks), the rows with a factor
   int nSeg; TickSeg seg[MAX_TICK_SEGS];
 #if TILE_RENDER
   int8_t segBy[MAX_TICK_SEGS][MARK_BANDS][2];   // a slanted segment: its first / last walk step (base row) plotting into a band, -1 none
@@ -3092,6 +3601,7 @@ struct MarkPlan {
   int nGlyph, labelR0, labelR1; GlyphPlan glyph[MAX_GLYPH_PLANS];
   // fizz
   int nBub; BubblePlan bub[FIZZ_POOL];
+  int nDome; DomePlan dome[FIZZ_POOL];   // floating foam (fizzFloat): a BubblePlan's (cls -2) pieces, one at most a bubble
 #if TILE_RENDER
   int16_t bandStart[MARK_BANDS + 1]; uint16_t bandBub[FIZZ_POOL * MARK_BANDS];   // per band: the bubbles with a row in it, in plan order
 #endif
@@ -3103,6 +3613,7 @@ bool Tube::planTicks(int y0, const Params &p, int ticksN, const int16_t *wetRows
                      const Edges *edges, const Mark &mark, float dxFull, float dyFull) const {
   MarkPlan &mp = *plan;
   mp.tickOn = false; mp.nSeg = 0;
+  const bool lidOn = edges && edges->band && edges->band->lid && lidLaw;   // the lid's offsets (buildWetShare this frame)
   bool minutes = ticksN == 60;
   if (!(minutes ? p.ticksM : p.ticksH)) return false;
   int step = (int)fmx(1, jround(minutes ? p.tickStepM : p.tickStepH));
@@ -3135,7 +3646,10 @@ bool Tube::planTicks(int y0, const Params &p, int ticksN, const int16_t *wetRows
 #ifdef TICK_PROF
   if (mark.prof) mark.prof[TP_CYC_FACTS] += esp_cpu_get_cycle_count() - f0;
 #endif
-  mp.ink[0] = {cMin, embossHi(cMin), embossLo(cMin)}; mp.ink[1] = {cMaj, embossHi(cMaj), embossLo(cMaj)};
+  mp.ink[0] = {cMin, embossHi(cMin), embossLo(cMin), 256, cMin, 0}; mp.ink[1] = {cMaj, embossHi(cMaj), embossLo(cMaj), 256, cMaj, 1};
+  if (mark.shade) for (int ry = 0; ry < H; ry++) if (const int sT = mark.shade[ry]) for (int j = 0; j < 2; j++) {   // sim markFn: the colour, then its emboss
+    TickInk &e = mp.inkRow[ry][j]; e.u = mp.ink[j].c | (uint32_t)pal.rows[ry] << 16; e.c = shade565(mp.ink[j].c, sT); e.m = (int16_t)(256 - sT); e.hi = embossHiM(e.c, e.m); e.lo = embossLo(e.c); e.k = (uint8_t)j;
+  }
   auto addSegment = [&](int x0, int w, uint16_t c, int rangeA, int rangeB, bool top, float k) {
     if (rangeB < 0) return;
 #ifdef TICK_PROF
@@ -3204,7 +3718,36 @@ bool Tube::planTicks(int y0, const Params &p, int ticksN, const int16_t *wetRows
     bool major = majorEvery > 0 && i % majorEvery == 0;
     int h = major ? hMaj : hMin; if (h <= 0) continue;
     int w = major ? wMaj : wMin, x0 = xc - ((w - 1) >> 1); uint16_t c = major ? cMaj : cMin;
-    const int share = Warp(edges ? wetShare : nullptr)(xc);
+    const Warp tw(edges ? wetShare : nullptr, edges && lidOn ? lidLaw->off : nullptr, edges && lidOn ? lidLaw->offMax : 0);
+    const int share = tw(xc);
+    // under the lid: destination column d shows source d - off(d), the glyphs' mapping (sim tickLidSpan, Astra review 7):
+    // each maximal run of destinations landing in the tick's source columns its own span (a fold: two thin copies, not
+    // one hull), at most TICK_RUNS_MAX (more: the first, counted), each at most floor(1.5 w) (around its column nearest the
+    // middle source column); none: the one nearest the middle, 1 wide
+    int runX[TICK_RUNS_MAX], runW[TICK_RUNS_MAX], nRuns = 1; runX[0] = x0; runW[0] = w;
+    if (tw.offMax > 0) {
+      const int xs = x0, mid2 = 2 * xs + w - 1, cap = (3 * w) >> 1;   // floor(1.5 w)
+      int best = 0, bestD = 1 << 30, a = 0, aBest = 0, aBestD = 1 << 30; bool inRun = false, over = false; nRuns = 0;
+      auto close = [&](int b) {
+        if (nRuns == TICK_RUNS_MAX) { over = true; return; }
+        int rx = a, len = b - a + 1;
+        if (len > cap) { rx = aBest - ((cap - 1) >> 1); if (rx > b - cap + 1) rx = b - cap + 1; if (rx < a) rx = a; len = cap; }
+        runX[nRuns] = rx; runW[nRuns] = len; nRuns++;
+      };
+      const int dEnd = xs + w + tw.offMax;
+      for (int d = xs - tw.offMax - 1; d <= dEnd; d++) {
+        const int sd = d - ((tw.offAt(d, tw(d)) + 8) >> 4);
+        const int m = 2 * sd - mid2 < 0 ? mid2 - 2 * sd : 2 * sd - mid2;
+        if (sd >= xs && sd < xs + w) {
+          if (!inRun) { inRun = true; a = d; aBestD = 1 << 30; }
+          if (m < aBestD) { aBestD = m; aBest = d; }
+        } else if (inRun) { inRun = false; close(d - 1); }
+        if (m < bestD) { bestD = m; best = d; }
+      }
+      if (inRun) close(dEnd);
+      if (over) tickRunOverflowN.fetch_add(1, std::memory_order_relaxed);
+      if (nRuns == 0) { runX[0] = best; runW[0] = 1; nRuns = 1; }
+    }
     int topA, topB, botA, botB;
 #ifdef TICK_PROF
     const uint32_t r1 = esp_cpu_get_cycle_count();
@@ -3221,8 +3764,10 @@ bool Tube::planTicks(int y0, const Params &p, int ticksN, const int16_t *wetRows
     if (mark.prof) mark.prof[TP_CYC_RANGE] += esp_cpu_get_cycle_count() - r1;
 #endif
     const float k = share * (1 / 256.0f);   // air refracts nothing: the parallax grows with the wet share
-    if (pos != 1) addSegment(x0, w, c, topA, topB, true, k);
-    if (pos != 0) addSegment(x0, w, c, botA, botB, false, k);
+    for (int j = 0; j < nRuns; j++) {   // each run its own span, top then bottom (sim drawTicks)
+      if (pos != 1) addSegment(runX[j], runW[j], c, topA, topB, true, k);
+      if (pos != 0) addSegment(runX[j], runW[j], c, botA, botB, false, k);
+    }
   }
   return !mp.tickGeneric;
 }
@@ -3233,6 +3778,7 @@ void Tube::tickBand(int y0, const Mark &mark, int r0, int r1) const {
   if (!mp.tickOn) return;
   TickRows K{mark, FB + (y0 - baseY) * PANEL_W, digitRows, pal.dryT, mark.wetT, y0, H, mark.T, mark.Cin, mp.tickEmbT, mp.tickEmb,
              !mark.onTop, mp.tickEmboss, mp.tickGeneric, mp.tickDepth, r0, r1};
+  if (mark.shade) K.inkRow = mp.inkRow;
 #ifdef TICK_PROF
   K.prof = mark.prof;
   const uint32_t f0 = esp_cpu_get_cycle_count();
@@ -3361,10 +3907,35 @@ static inline float fizzHideY(const Params &p, float v) { float w = fizzWall(p);
 // Random row with the whole bubble in the bore, so bubbles never sit half behind the wall.
 static inline float fizzSpawnY(const Params &p, int H, float v) { float lo = fizzWall(p) + fizzR(p, v), hi = H - lo; return hi <= lo ? H / 2.0f : lo + frand() * (hi - lo); }
 // Surface front `surf` (liquid frame) at float row y, in u = side * x: where a parked bubble's centre sits.
+// The fizz stepping (from foamFront to stepFizz, both kernels; the vertical one is bit-matched to the sim's float32 port,
+// check_fizz_steps --sim) without fused multiply-add: the LCD build contracts float products into madd.s by default,
+// and which products a rewrite fuses then moves the board's last bits off the host's (tilted-fizz point 9: the X
+// sequence from frame 239). Pinned off here, every function and lambda of the region (0 madd.s / msub.s, objdump),
+// the board computes what the host's -ffp-contract=off build does (check_board_steps.py). Helpers defined in here and
+// used outside (fizzEndClampX: its own pin) do not inline into differently optimised callers.
+#pragma GCC push_options
+#pragma GCC optimize("fp-contract=off")
 FIZZ_IRAM static float foamFront(const float *surf, int H, float y, int side) {
   const float yc = clampf(y, 0, H - 1); const int i = (int)ffloor(yc), j = i + 1 < H ? i + 1 : H - 1;
   return side * (surf[i] + (surf[j] - surf[i]) * (yc - i));
 }
+#ifdef FIZZ_BOUND_CHECK
+// Host only (-DFIZZ_BOUND_CHECK, never the board): every skip and lower bound of the fizz against the exact value it stands
+// for (bound <= exact, a skipped decision the same as the computed one). Counts appended to $FIZZ_BOUND_LOG at exit.
+#include <cstdio>
+#include <cstdlib>
+static long fbcN = 0, fbcBad = 0;
+static void fbcCheck(bool ok, const char *what, float bound, float exact) {
+  fbcN++;
+  if (!ok && fbcBad++ < 20) fprintf(stderr, "FIZZ_BOUND_CHECK %s: bound %.9g exact %.9g\n", what, bound, exact);
+}
+static struct FbcReport {
+  ~FbcReport() {
+    const char *f = getenv("FIZZ_BOUND_LOG"); FILE *o = f ? fopen(f, "a") : nullptr;
+    if (o) { fprintf(o, "checks %ld fails %ld\n", fbcN, fbcBad); fclose(o); }
+  }
+} fbcReport;
+#endif
 // Furthest centre (in u = side * x) a bubble of radius r at row y can take with its whole disc inside the
 // surface `surf` (liquid frame): the tightest row of the disc. See sim discFit.
 // Rows whose term provably exceeds the term of the row nearest y (B) cannot be the minimum: they skip their root
@@ -3397,6 +3968,9 @@ static inline float discFitLow(const float *surf, int H, float y, float r, int s
   const float r1 = r + r * 1e-6f;   // >= the float above r, >= any rounded root of r * r - dy * dy
   float u = INFINITY;
   for (int iy = a; iy <= b; iy++) u = fmn(u, side * surf[iy] - r1);
+#ifdef FIZZ_BOUND_CHECK
+  { const float e = discFit(surf, H, y, r, side); fbcCheck(u <= e, "discFitLow <= discFit", u, e); }
+#endif
   return u;
 }
 // The foam's work space, one per tube (PSRAM, render_init): the parked bubbles (settleFoam) or touchesFoam's candidates
@@ -3409,6 +3983,9 @@ static inline float discFitLow(const float *surf, int H, float y, float r, int s
 // `order` (the packing sweep order) is kept from step to step: it is re-sorted, not rebuilt from slot order.
 #define FOAM_CELLS 1024   // grid cells (u x y) at most: the u cells widen past it
 #define FOAM_BRUTE 8      // up to this many bubbles a grid costs more than it saves: every pass scans them all
+#ifndef FOAM_BRUTE_V
+#define FOAM_BRUTE_V 24   // the vertical packing's (3D tests, a gather per bubble and sweep: lcd316, stand pose, 2026-11-22)
+#endif
 struct FoamWork {
   int16_t order[FIZZ_POOL]; int nOrder;       // the packing sweep order (parked, front first), kept between steps
   int16_t list[FIZZ_POOL]; int nList;         // settleFoam: the parked in slot order; stepFizz: touchesFoam's candidates
@@ -3419,6 +3996,13 @@ struct FoamWork {
   float R[FIZZ_POOL];                         // fizzR per slot of list: only bounds the reach (rMax); the tests call fizzR,
                                               // whose products fuse into their sums on the board as before
   float u0[FIZZ_POOL], y0[FIZZ_POOL];         // the slot's (u, y) at the grid's build
+  // vertical watch (settleFoam vert): per parked slot the lowest endpoint target a move in the surface plane may give it
+  // (eLo: min(uS - fizzSpeed dt, its target at the step's start)) and its u and body (y, z) at the step's start (its
+  // move back and its move in the surface plane are bounded from there)
+  float eLo[FIZZ_POOL], yS[FIZZ_POOL], zS[FIZZ_POOL];
+  float uS[FIZZ_POOL];
+  float LB[FIZZ_POOL], LBh[FIZZ_POOL];         // settleFoam (vertical), per parked slot: fizzEndLowBox's bound, its box's half size
+  float rC[FIZZ_SIZES], aC[FIZZ_SIZES], iaC[FIZZ_SIZES];   // stepFizzVertical, per size class: r, the eroded radius a, 1 / a
   float uLo, invCu, invCy, cell;              // grid origin in u, 1 / cell size in u and y, cell size in y
   float uMin, uMax, drift, rMax;              // u extent of everything in it; bound on |u - u0|, |y - y0| (a bubble moving
                                               // farther is moved to its new cell); largest R
@@ -3432,11 +4016,12 @@ static inline void foamAdd(FoamWork &w, int s, float u, float y) {   // into the
   w.u0[s] = u; w.y0[s] = y; const int c = foamCy(w, y) * w.nu + foamCu(w, u); w.next[s] = w.head[c]; w.head[c] = (int16_t)s;
 }
 // A grid over list[0, nList) at its current (u, y) (R set), or none for a few bubbles. Cells: the largest R + 0.5 high,
-// so a contact reach spans about five; as wide, or wider when the foam is long.
-static void foamGridBuild(FoamWork &w, const Fizz *fz, int H, int side, bool moving) {
+// so a contact reach spans about five; as wide, or wider when the foam is long. bd (vertical settleFoam): y is the
+// physical row yc + body y (no display bias), else the Fizz row.
+static void foamGridBuild(FoamWork &w, const Fizz *fz, int H, int side, bool moving, const FizzBody *bd = nullptr, float yc = 0) {
   w.side = side; w.drift = 0; w.rMax = 0; w.uMin = INFINITY; w.uMax = -INFINITY; w.moved = false;
   for (int i = 0; i < w.nList; i++) { const int s = w.list[i]; const float u = side * fz[s].x; w.rMax = fmx(w.rMax, w.R[s]); w.uMin = fmn(w.uMin, u); w.uMax = fmx(w.uMax, u); }
-  if (w.nList <= FOAM_BRUTE) { w.nu = 0; return; }
+  if (w.nList <= (bd ? FOAM_BRUTE_V : FOAM_BRUTE)) { w.nu = 0; return; }
   w.cell = fmx(1, w.rMax + 0.5f); w.invCy = 1 / w.cell; w.drift = moving ? 0.5f * w.cell : 0;
   w.ny = (int)(H * w.invCy) + 2; if (w.ny > FOAM_CELLS / 4) w.ny = FOAM_CELLS / 4;
   const float span = w.uMax - w.uMin;
@@ -3445,7 +4030,7 @@ static void foamGridBuild(FoamWork &w, const Fizz *fz, int H, int side, bool mov
   if (nu * w.ny > FOAM_CELLS) { nu = FOAM_CELLS / w.ny; w.invCu = (nu - 1) / (span + 1); } else w.invCu = w.invCy;
   w.nu = nu; w.uLo = w.uMin;
   for (int c = 0; c < nu * w.ny; c++) w.head[c] = -1;
-  for (int i = w.nList - 1; i >= 0; i--) { const int s = w.list[i]; foamAdd(w, s, side * fz[s].x, fz[s].y); }
+  for (int i = w.nList - 1; i >= 0; i--) { const int s = w.list[i]; foamAdd(w, s, side * fz[s].x, bd ? yc + bd[s].y : fz[s].y); }
 }
 // Bubble s moved to (u, y) (settleFoam) past the drift bound from where the grid holds it: to its cell there.
 static void __attribute__((noinline)) foamMove(FoamWork &w, int s, float u, float y) {
@@ -3487,6 +4072,33 @@ FIZZ_IRAM static bool touchesFoam(const Tube &t, const FoamWork &w, const Fizz &
       for (int j = w.head[cy * w.nu + cu]; j >= 0; j = w.next[j]) { FS_CNT(FS_TOUCH_SCAN, 1); if (hit(j)) return true; }
   return false;
 }
+// The vertical watch's contact of a free bubble f (body b, radius r) with the foam parked on `side` (docs/tilted-fizz-plan
+// .md point 6): in 3D, along the tube and the body's (y, z), so bubbles at different depths do not touch; the candidates
+// are touchesFoam's (the foam at the step's start, still foam there). The deepest contact (the smallest distance /
+// contact distance; ties: the lowest slot), or -1: the same answer whatever order the grid visits them in. The grid holds
+// display rows (the row bias in): its reach widens by the largest bias difference, bias2.
+FIZZ_IRAM static int foamContactV(const Tube &t, const FoamWork &w, const Fizz &f, const FizzBody &b, float r, const Params &p, int side, float bias2) {
+  const float uq = side * f.x, reach = r + bias2 + w.rMax + 0.5f + 0.01f;
+  if (uq + reach < w.uMin || uq - reach > w.uMax) return -1;
+  int best = -1; float bd2 = 0, bm2 = 1;
+  auto hit = [&](int j) {
+    const Fizz &g = t.fizz[j];
+    if (g.life * side <= 0) return;
+    const FizzBody &q = t.body[j];
+    const float m = r + fizzR(p, g.v) + 0.5f, dx = f.x - g.x, dy = b.y - q.y, dz = b.z - q.z;
+    if (!(fabsf(dx) < m && fabsf(dy) < m && fabsf(dz) < m)) return;
+    const float d2 = dx * dx + dy * dy + dz * dz, m2 = m * m;
+    if (!(d2 < m2)) return;
+    const float l = d2 * bm2, rr = bd2 * m2;
+    if (best < 0 || l < rr || (l == rr && j < best)) { best = j; bd2 = d2; bm2 = m2; }
+  };
+  if (w.nu == 0) { for (int c = 0; c < w.nList; c++) hit(w.list[c]); return best; }
+  const FoamRange q = foamRange(w, uq, f.y, r + bias2);
+  for (int cy = q.y0; cy <= q.y1; cy++)
+    for (int cu = q.u0; cu <= q.u1; cu++)
+      for (int j = w.head[cy * w.nu + cu]; j >= 0; j = w.next[j]) hit(j);
+  return best;
+}
 // Respawn x in the liquid of the bubble's (new) row: at < 0 random, 0 just inside the time edge, > 0 just
 // inside the home edge (the side the flow comes from). See sim stepFizz respawn.
 static void __attribute__((noinline)) fizzRespawnX(const Tube &t, const Params &p, Fizz &f, int at) {   // births / respawns: rare, flash
@@ -3513,6 +4125,338 @@ static void __attribute__((noinline)) fizzScatter(const Tube &t, const Params &p
 static inline void fizzFree(Fizz &f) { f.v = 0; f.life = 0; }
 // This spring birth in tube t comes from the spring itself (covered by the liquid), not scattered. See sim springBirth.
 static inline bool springBirth(const Tube &t) { return t.springScatter <= 0 || frand() >= t.springScatter; }
+// The vertical watch's births and geometry (docs/tilted-fizz-plan.md points 3-5; see FizzBody). The Fizz row is derived
+// from the physical y: f.y = yc + clamp(y + bias, -a, a), yc = (H - 1) / 2 (boreR's row centres; the lens stays in the
+// render, which reads f.y as before), a = R - r, bias the bubble's stable display-row offset (fizzRowBias: a rope is not
+// ruler-straight; display only, never in the body); the tint level from z: f.z = the FIZZ_DEPTHS level centre of
+// (a - z) / 2a (0 at the front glass, 1 at the back). A birth needs room: a size that does not fit the bore (a <= 0) or a
+// row without a span of the column between its surfaces (fizzSpanV) is not born: the slot stays idle, fizzBlocked
+// counts it. See sim fizzDisc32 / scatterV / springV.
+#define FIZZ_KW 0.6f         // wall mobility: a bubble pressed on the glass slides along it at FIZZ_KW x its free rise (one documented constant)
+#define FIZZ_STIR 3.0f       // stirring: agitation 1 kicks a bubble across the bore by up to FIZZ_STIR x fizzSpeed x dt a step (zero mean)
+#define FIZZ_ROW_BIAS 0.75f  // design px: the largest display-row offset of a bubble (x the tube's px scale)
+#define FIZZ_WALL_TOL 1e-3f  // px: a body this close to its eroded circle counts as on the wall (the held contact's correction)
+#define FIZZ_END_BISECT 6    // settleFoam: halvings of a move in the surface plane that would sink a bubble's endpoint too fast
+#ifndef FIZZ_PARK_HOOK
+#define FIZZ_PARK_HOOK(t, k, u, uc) ((void)0)   // host tests: a bubble k of tube t parks at u, its zone from uc - FOAM_CATCH
+#endif
+#ifndef FIZZ_BIRTH_HOOK
+#define FIZZ_BIRTH_HOOK(t, k) ((void)0)         // host tests: slot k of tube t was just born (fizzScatterV / springSpawnV)
+#endif
+#ifndef FIZZ_HELD_HOOK
+#define FIZZ_HELD_HOOK(t, k, dx) ((void)0)      // host tests: free bubble k held by the foam, moved dx along the tube by it
+#endif
+#ifndef FIZZ_PACK_HOOK
+#define FIZZ_PACK_HOOK(t, k, j, kind) ((void)0) // host tests: settleFoam (vertical) moves foam k for j (kind 0 parting in the plane, 1 waits behind it, 2 aside for held arrival j)
+#endif
+#ifndef FIZZ_PHASE_HOOK
+#define FIZZ_PHASE_HOOK(t, ph) ((void)0)        // host tests: stepFizzVertical's phase ph done (0 the bubbles, 1 births, 2 foam)
+#endif
+#ifndef FIZZ_PLACE_HOOK
+#define FIZZ_PLACE_HOOK(t, s) ((void)0)         // host tests: settleFoam places slot s (its cost: placements per step)
+#endif
+#define FOAM_PUSH 0.35355339f  // vertical packing: a contact parts a bubble in the surface plane at most FOAM_PUSH x its own rise
+                               // U_i dt a step: an arrival under a resident, each moves U sin(phi) cos(phi) / (1 + sin^2(phi)),
+                               // at most U / (2 sqrt 2) (docs/tilted-fizz-surface-model.md)
+#define FOAM_SEAT 0.5f         // px: a foam bubble this close to its endpoint target is seated (at the surface: a resident)
+#ifndef FOAM_MONO
+#define FOAM_MONO 0.82f        // vertical: a surface's monolayer capacity, foam sum r^2 <= FOAM_MONO R^2 (~0.82 (R / r)^2 bubbles,
+                               // docs/tilted-fizz-surface-model.md); an arrival past it bursts (fizzBurst), nothing layers
+#endif
+#define FOAM_GAP 0.01f       // vertical packing: pairs pushed to m + FOAM_GAP and tested at < m, so a contact a sweep left is never decided by rounding
+static inline float fizzYc(int H) { return (H - 1) * 0.5f; }
+// The level is floor(4 q) of q = (a - z) / 2a (clamped): q >= 1/4, 1/2, 3/4 where a - z >= a / 2, a, 3a / 2. Where a - z is
+// clear of every threshold by a relative 1e-5 (far above the quotient's rounding, 6e-8) the comparisons give the
+// quotient's level without the division (a call on the S3); near one, the division as before. Bit for bit the same.
+static inline float fizzLevelOf(float z, float a) {
+  const float x = a - z;
+  if (a > 0 && x == x) {
+    const float t1 = 0.5f * a, t3 = 1.5f * a;
+    int l = -1;
+    if (x < t1 * (1 - 1e-5f)) l = 0;
+    else if (x > t1 * (1 + 1e-5f) && x < a * (1 - 1e-5f)) l = 1;
+    else if (x > a * (1 + 1e-5f) && x < t3 * (1 - 1e-5f)) l = 2;
+    else if (x > t3 * (1 + 1e-5f)) l = 3;
+    if (l >= 0) return (l + 0.5f) * (1.0f / FIZZ_DEPTHS);
+  }
+  return (fizzLevel(x / (2 * a)) + 0.5f) * (1.0f / FIZZ_DEPTHS);
+}
+// The stable display-row offset of the bubble in slot k with size v: a hash of both, in [-bias0, bias0).
+static inline float fizzRowBias(int k, float v, float bias0) {
+  uint32_t h = (uint32_t)k * 0x9E3779B1u + (uint32_t)fizzClass(v) * 0x85EBCA77u;
+  h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12;
+  return ((h >> 8) * (1.0f / 16777216) * 2 - 1) * bias0;
+}
+static inline float fizzBias0(const Tube &t) { return FIZZ_ROW_BIAS * TUBE_PX_SCALE(t.idx); }
+static inline float fizzRowOf(int H, float y, float a, float bias) { return fizzYc(H) + clampf(y + bias, -a, a); }
+// (fizzSinCos: lid_law.h, with the foam's pf under the lid)
+// A point uniform over the disc of radius a > 0 without rejection: rho = a sqrt(u), phi = 2 pi v (two draws).
+static void fizzDisc(float a, float &y, float &z) {
+  const float rho = a * sqrtExact(frand()), phi = 6.28318531f * frand();
+  float s, c; fizzSinCos(phi, s, c);
+  y = rho * c; z = rho * s;
+}
+// The column's span on row y for a bubble of radius r: centres with the whole disc FOAM_CATCH inside both surfaces.
+// False: none (a short column, a steep or curved profile pinching the row).
+static inline bool fizzSpanV(const Tube &t, float y, float r, float &lo, float &hi) {
+  if (t.surfH != t.H) { lo = hi = 0; return false; }   // no surfaces of these rows drawn yet
+  lo = -discFit(t.fizzSurfL, t.H, y, r, -1) + FOAM_CATCH; hi = discFit(t.fizzSurf, t.H, y, r, 1) - FOAM_CATCH;
+  return hi > lo;
+}
+// Scattered birth into slot k: a new size, uniform over the bore's cross-section, x in its row's span: at < 0 random,
+// 0 at the time edge's end, > 0 at the home edge's (the side the rise comes from). False: postponed (idle slot).
+static bool __attribute__((noinline)) fizzScatterV(Tube &t, const Params &p, Fizz &f, FizzBody &b, int k, int at) {
+  f.life = 0; f.v = fizzV();
+  const float r = fizzR(p, f.v), a = boreR(p) - r;
+  if (!(a > 0)) { f.v = 0; t.fizzBlocked++; return false; }
+  float y, z; fizzDisc(a, y, z);
+  b.y = y; b.z = z; b.contact = 0;
+  f.y = fizzRowOf(t.H, y, a, fizzRowBias(k, f.v, fizzBias0(t))); f.z = fizzLevelOf(z, a);
+  float lo, hi;
+  if (!fizzSpanV(t, f.y, r, lo, hi)) { f.v = 0; t.fizzBlocked++; return false; }
+  f.x = at < 0 ? lo + frand() * (hi - lo) : at > 0 ? lo : hi;
+  FIZZ_BIRTH_HOOK(t, k);
+  return true;
+}
+// Spring birth into slot k: at a fixed depth, z = 0 (no depth param: the bore's mid-plane), across at fizzSourceY of the
+// eroded disc's diameter; y and z each jittered by up to +-fizzSourceSpread px and pulled back radially into the disc;
+// x as springSpawn, inside its row's span. The spring's dry test (stepFizzVertical) uses the same point. False:
+// postponed (idle slot).
+static bool __attribute__((noinline)) springSpawnV(Tube &t, const Params &p, Fizz &f, FizzBody &b, int k) {
+  f.v = fizzV(); f.life = 0;
+  const float r = fizzR(p, f.v), a = boreR(p) - r, s = p.fizzSourceSpread;
+  if (!(a > 0)) { f.v = 0; t.fizzBlocked++; return false; }
+  float y = (2 * p.fizzSourceY - 1) * a + (2 * frand() - 1) * s;
+  float z = (2 * frand() - 1) * s;
+  const float d2 = y * y + z * z;
+  if (d2 > a * a) { const float q = a / sqrtExact(d2); y = y * q; z = z * q; }
+  b.y = y; b.z = z; b.contact = 0;
+  f.y = fizzRowOf(t.H, y, a, fizzRowBias(k, f.v, fizzBias0(t))); f.z = fizzLevelOf(z, a);
+  float xl, xh;
+  const bool span = fizzSpanV(t, f.y, r, xl, xh);
+  const float jx = (2 * frand() - 1) * s;
+  if (!span) { f.v = 0; t.fizzBlocked++; return false; }
+  f.x = clampf(xl + p.fizzSourceX * (xh - xl) - t.fizzShift + jx, xl, xh);
+  FIZZ_BIRTH_HOOK(t, k);
+  return true;
+}
+// The bodies, once they do not describe this geometry (the first vertical step or render, a change of the tube's rows,
+// glassWall, fizzSize or fizzSizeVar, a return from the landscape kernel): bodies of an earlier vertical geometry keep
+// their continuous (y, z), others (none yet, the landscape's rows) start from the row and the tint level's depth; then
+// a centre outside the eroded disc is pulled radially onto it, and a size that no longer fits is retired (idle slot,
+// counted in fizzBlocked). Row and tint level derived again; contact free (the next step finds the wall). No draws.
+static void __attribute__((noinline)) fizzBodiesFor(Tube &t, const Params &p) {
+  const float R = boreR(p);
+  if (t.bodyH == t.H && t.bodyR == R && t.bodySize == p.fizzSize && t.bodyVar == p.fizzSizeVar) return;
+  const bool kept = t.bodyH != 0;   // bodies of a vertical geometry: continuous
+  const float yc = fizzYc(t.H), bias0 = fizzBias0(t);
+  for (int k = 0; k < t.fizzN; k++) {
+    Fizz &f = t.fizz[k]; FizzBody &b = t.body[k];
+    if (f.v == 0) { b.y = b.z = 0; b.contact = 0; continue; }
+    const float a = R - fizzR(p, f.v);
+    if (!kept) { b.y = f.y - yc; b.z = a * (1 - 2 * f.z); }
+    b.contact = 0;
+    if (!(a > 0)) { fizzFree(f); b.y = b.z = 0; t.fizzBlocked++; continue; }
+    const float d2 = b.y * b.y + b.z * b.z;
+    if (d2 > a * a) { const float q = a / sqrtExact(d2); b.y = b.y * q; b.z = b.z * q; }
+    f.y = fizzRowOf(t.H, b.y, a, fizzRowBias(k, f.v, bias0)); f.z = fizzLevelOf(b.z, a);
+  }
+  t.bodyH = t.H; t.bodyR = R; t.bodySize = p.fizzSize; t.bodyVar = p.fizzSizeVar;
+}
+// The endpoint rule (docs/tilted-fizz-plan.md "Exact endpoint rule"; one helper set, see sim fizzEndK32 / fizzEndSupport32).
+// Side s (+1 time edge, -1 home edge) in outward u = s x: the surface profile S (fizzSurf / fizzSurfL, u = s S) and the
+// local positive stroke width B (strokeR / strokeL, canvas px, 0 where no concave band is drawn), both published by
+// drawTube for the frame the step reads. k: the bubble's endpoint coefficient, 1 on the front glass, fading over at most
+// B0 + r of depth (B0 the band at its row), 0 from mid-bore back; L = S + k B the local contact boundary; P =
+// r max(0.3, 1 - B / 2r) the leading rim's allowed protrusion past it.
+static inline float rowLerp(const float *v, int H, float y) {   // v at float row y (foamFront without the side)
+  const float yc = clampf(y, 0, H - 1); const int i = (int)ffloor(yc), j = i + 1 < H ? i + 1 : H - 1;
+  return v[i] + (v[j] - v[i]) * (yc - i);
+}
+static inline float fizzEndK(float y, float z, float a, float r, float B0) {
+  const float zc = sqrtExact(fmx(0, a * a - y * y)), d = zc - z, w = fmn(zc, B0 + r);
+  if (!(w > 1e-4f)) return 0;
+  const float tt = clampf(1 - d / w, 0, 1);
+  return tt * tt * (3 - 2 * tt);
+}
+// Desk view (docs/tilted-fizz-deskview.md "Fizz"): under the lid the time edge's S is the front contact line and B (its rows through the glass)
+// the lid's height (S + B the back line), so L = S + k B with k = clamp((z_R - z) / 2 z_R, 0, 1), z_R = sqrt(R^2 - y^2) of
+// the un-eroded bore R, is the level line at the body's depth: 0 on the front glass, 1 on the back. P = r pf (FizzLid).
+static inline float fizzLidK(float y, float z, float R) {
+  const float zR = sqrtExact(fmx(0, R * R - y * y));
+  if (!(zR > 0)) return 0;
+  return clampf((zR - z) / (2 * zR), 0, 1);
+}
+// The endpoint coefficient on side s of a body (y, z) on display row yr: the lid's (l on, the time edge), else fizzEndK
+// with the band B at the row.
+static inline float fizzEndKS(const FizzLid *l, int s, float y, float z, float a, float r, const float *B, int H, float yr) {
+  return l && l->on && s > 0 ? fizzLidK(y, z, l->R) : fizzEndK(y, z, a, r, rowLerp(B, H, yr));
+}
+// Side s's protrusion rule for the support: the lid (P = r pf, the same on every row, signed), or nullptr: the band rule
+// (P = r max(0.3, 1 - B / 2r)). The flag is the pointer (pf may be any sign).
+static inline const FizzLid *fizzEndLp(const FizzLid *l, int s) { return l && l->on && s > 0 ? l : nullptr; }
+// The rim's protrusion on a row of stroke b (inv2r = 1 / 2r): the lid's r pf, else the band's r max(0.3, 1 - b / 2r).
+static inline float fizzEndP(float r, float b, float inv2r, const FizzLid *lp) { return lp ? r * lp->pf : r * fmx(0.3f, 1 - b * inv2r); }
+// What side s's target may sit below every row's s S - h (the skips by s S - r, discFitLow, the least row): the lid's
+// -P when negative, plus FIZZ_END_SLACK over the support's rounding; 0 for P >= 0 (the band rule: P >= 0.3 r).
+#define FIZZ_END_SLACK 1e-2f
+static inline float fizzEndNegP(const FizzLid *l, int s, float r) { return l && l->on && s > 0 && l->pf < 0 ? -r * l->pf + FIZZ_END_SLACK : 0.0f; }
+// A bubble's own lid (floating foam, fizzFloat; sim fizzLidV32): its size class's park position pf(b_k) (l->pfK, drawTube's
+// fizzFloatFrame), as a copy in tmp; l itself without the table (fizzFloat 0: every class's pf is the lid's).
+static inline const FizzLid *fizzLidV(const FizzLid *l, float v, FizzLid &tmp) {
+  if (!l || !l->pfK) return l;
+  tmp = *l; tmp.pf = l->pfK[fizzClass(v)]; return &tmp;
+}
+// The lid's rule from the frame's T, tau (signed), delta (fizzSinCos: the sim's float32 port gives the same bits; once a
+// frame): pf through the flat surface (lid_law.h lidFoamPf), tanT the level plane's slope.
+// foam: lidFoam's values for the drawn foam (the surface image: docs/fizz-meniscus/model.md), kept by the caller in FizzLook
+// (a bigger Tube changes the code of every tubes[idx] in IRAM).
+static FizzLid fizzLidOf(float T, float tau, float delta, float R, LidFoam &foam) {
+  if (!(T > 0)) { foam = {0, 1, 0, 0, 0}; return {false, 0, 0, 0}; }
+  float st, ct; lidSinCosS(tau, st, ct);   // tau signed (< 0 forward); |delta| <= 75 deg
+  foam = lidFoam(tau, delta);
+  return {true, R, foam.pf, st / ct};
+}
+// Floating foam (docs/fizz-meniscus/brief-impl2.md; sim fizzFloatB32): a bubble of radius r px's effective Bond number
+// min(10, fizzFloat (r_mm / capLength)^2), r_mm = r x the liquid's mm per px (DESIGN_MM_PER_PX / PX_SCALE_FIZZ).
+#define FIZZ_MM_PX (DESIGN_MM_PER_PX / PX_SCALE_FIZZ)
+static inline float fizzFloatB(const Params &p, float r) {
+  const float x = (r * FIZZ_MM_PX) / fmx(0.1f, p.capLength), b = p.fizzFloat * (x * x);
+  return b < LID_FLOAT_BMAX ? b : LID_FLOAT_BMAX;
+}
+// Once a frame (drawTube, after fizzLidOf): the size classes' shapes when their inputs changed (sim fizzFloatCls32: v_k
+// as fizzV draws it, r_k = fizzR), lidFoam's pose constants, and under the lid each class's pf(b_k) (lid.pfK; none:
+// fizzFloat 0, every class the lid's pf, as before). Pinned (no fused multiply-add): the host checks' sim values.
+static void __attribute__((noinline, optimize("fp-contract=off"))) fizzFloatFrame(FizzLook &fl, const Params &p, const LidFoam &lf, FizzLid &lid) {
+  if (!(fl.flValid && fl.flKey[0] == p.fizzFloat && fl.flKey[1] == p.fizzSize && fl.flKey[2] == p.fizzSizeVar && fl.flKey[3] == p.capLength)) {
+    fl.flValid = true; fl.flKey[0] = p.fizzFloat; fl.flKey[1] = p.fizzSize; fl.flKey[2] = p.fizzSizeVar; fl.flKey[3] = p.capLength;
+    fl.flOn = p.fizzFloat > 0;
+    for (int k = 0; k < FIZZ_SIZES; k++) fl.flCls[k] = lidFloatShape(fl.flOn ? fizzFloatB(p, fizzR(p, 0.5f + (k + 0.5f) * (1.0f / FIZZ_SIZES))) : 0.0f);
+  }
+  fl.lfF = lf;
+  if (lid.on && fl.flOn) { for (int k = 0; k < FIZZ_SIZES; k++) fl.flPfK[k] = lidFloatPf(lf, fl.flCls[k]); lid.pfK = fl.flPfK; }
+  else lid.pfK = nullptr;
+}
+// Desk view (docs/fizz-meniscus/model.md; sim fizzLidF32): the share of a bubble drawn at x (radius r, its row's front line
+// S) that is its image through the surface, the drawn disc's area above S: C(q) = 1/2 + 2q/pi + (1/2 - 2/pi) q^3,
+// q = (x - S) / r (0 at q <= -1, 1 at q >= 1). One division.
+static inline __attribute__((always_inline)) float fizzLidF(float x, float S, float r) {
+#ifdef FIZZ_MENISCUS_OFF   // the parity check's control (tools/test_compare_device.py): the surface image off
+  return 0;
+#endif
+  const float q = (x - S) / r;
+  if (!(q > -1)) return 0;
+  if (q >= 1) return 1;
+  return clampf((0.5f + q * 0.636619772f) + ((q * q) * q) * -0.136619772f, 0, 1);
+}
+// The drawn squash at share f, 1 + (sq - 1) f in 1 / 16384 (BubblePlan::qt of an analytic bubble), at least 1.
+static inline __attribute__((always_inline)) int fizzLidSqQ(float sq, float f) {
+  const float v = 1 + (sq - 1) * f;
+  const int q = (int)ffloor(v * 16384 + 0.5f);
+  return q > 1 ? q : 1;
+}
+// Whole-disc support of a bubble of radius r at display row yr: uc = min over its rows of L - h (its rim reaches L: the
+// endpoint zone starts FOAM_CATCH short of it), ut = min of L + P - h (where its centre parks), h the footprint's axial
+// half chord at the row. The footprint: r along the tube, ry across (rows yr +- ry), h = sqrt(r^2 - (m dy)^2), m = r /
+// ry: the stepper's is the physical circle (fizzEndSupport: ry = r, m = 1, the discFit footprint), the render's the
+// disc as drawn, squashed across by the lens (fizzEndClampX). A disc between two rows: the centre row's interpolation.
+// lp (the lid, fizzEndLp): P = r lp->pf on every row.
+FIZZ_IRAM static void fizzEndSupportE(const float *S, const float *B, int H, int s, float yr, float r, float ry, float m, float k, float &uc, float &ut,
+                                      const FizzLid *lp = nullptr) {
+  const int a0 = (int)fmx(0, fceil(yr - ry)), b0 = (int)fmn(H - 1, ffloor(yr + ry));
+  const float inv2r = 0.5f / r;
+  if (a0 > b0) {
+    const float Bc = rowLerp(B, H, yr);
+    uc = foamFront(S, H, yr, s) + k * Bc - r; ut = uc + fizzEndP(r, Bc, inv2r, lp);
+    return;
+  }
+  float c = INFINITY, t = INFINITY;
+  if (lp) {
+    const float P = r * lp->pf;
+    for (int iy = a0; iy <= b0; iy++) {
+      const float dy = (iy - yr) * m, h = sqrtExact(fmx(0, r * r - dy * dy)), L = s * S[iy] + k * B[iy];
+      c = fmn(c, L - h); t = fmn(t, L + P - h);
+    }
+  } else {
+    for (int iy = a0; iy <= b0; iy++) {
+      const float dy = (iy - yr) * m, h = sqrtExact(fmx(0, r * r - dy * dy)), L = s * S[iy] + k * B[iy];
+      c = fmn(c, L - h); t = fmn(t, L + fizzEndP(r, B[iy], inv2r, nullptr) - h);
+    }
+  }
+  uc = c; ut = t;
+}
+static inline void fizzEndSupport(const float *S, const float *B, int H, int s, float yr, float r, float k, float &uc, float &ut, const FizzLid *lp = nullptr) {
+  fizzEndSupportE(S, B, H, s, yr, r, r, 1, k, uc, ut, lp);
+}
+// Lower bounds lc <= uc, lt <= ut of the stepper's endpoint support of a body (y, z) (k from it, as fizzEndK) on display
+// row yr, without the support's roots: a row's half chord sqrt(r^2 - dy^2) is at most r - dy^2 / 2r, so each row's term
+// is at least L (+ P) - r + dy^2 / 2r. Less FIZZ_END_SLACK, far above the float rounding of either side (coordinates of
+// a few thousand px at most; this k's last bit against the caller's), their minima bound the support's. A caller whose
+// decision a bound settles skips the support (the same answers, bit for bit), otherwise it computes it as before. No rows
+// (the support's centre-row path) or no radius: -inf (no bound). Its own function: none of its roundings reach a caller.
+// kOut: its k (fizzEndKS), for the caller's support (the same k bit for bit, whatever a compiler contracts: review 4).
+static void __attribute__((noinline)) fizzEndLow(const float *S, const float *B, int H, int s, float y, float z, float a, float yr, float r,
+                                                 float &lc, float &lt, const FizzLid *lid = nullptr, float *kOut = nullptr) {
+  const float k = fizzEndKS(lid, s, y, z, a, r, B, H, yr);
+  if (kOut) *kOut = k;
+  const int a0 = (int)fmx(0, fceil(yr - r)), b0 = (int)fmn(H - 1, ffloor(yr + r));
+  if (a0 > b0 || !(r > 0)) { lc = lt = -INFINITY; return; }
+  const float inv2r = 0.5f / r; const FizzLid *const lp = fizzEndLp(lid, s);
+  float c = INFINITY, t = INFINITY;
+  for (int iy = a0; iy <= b0; iy++) {
+    const float dy = iy - yr, q = dy * dy * inv2r - r, L = s * S[iy] + k * B[iy];
+    c = fmn(c, L + q); t = fmn(t, L + fizzEndP(r, B[iy], inv2r, lp) + q);
+  }
+  lc = c - FIZZ_END_SLACK; lt = t - FIZZ_END_SLACK;
+#ifdef FIZZ_BOUND_CHECK
+  { float uc, ut; fizzEndSupport(S, B, H, s, yr, r, k, uc, ut, lp); fbcCheck(lc <= uc, "fizzEndLow lc <= uc", lc, uc); fbcCheck(lt <= ut, "fizzEndLow lt <= ut", lt, ut); }
+#endif
+}
+// fizzEndLow's lt over a whole box: a bound <= the stepper's endpoint target ut of every body (y, z) with |y - y0|,
+// |z - z0| <= h on any display row yr in [fizzRowOf(y0 - h), fizzRowOf(y0 + h)] (row bias `bias`): k at least its least
+// value over the box (kLo: the circle's depth zc and the fade's width w bounded over the box's y, the ramp's B0 over its
+// rows; a fade narrower than half a px: 0), every row's half chord at most r - dmin^2 / 2r (dmin: the row's distance to
+// the rows' interval). Margins far above the rounding of either side. settleFoam takes it once a step per parked bubble
+// for every placement inside its in-plane bound (FOAM_PUSH U_i dt), instead of a bound per placement. -inf: none (a
+// bubble under 1 px, a row interval off the tube).
+static float __attribute__((noinline)) fizzEndLowBox(const float *S, const float *B, int H, int s, float y0, float z0, float h, float a, float r,
+                                                     float bias, const FizzLid *lid = nullptr) {
+  const float yLo = y0 - h, yHi = y0 + h, zLo = z0 - h, rLo = fizzRowOf(H, yLo, a, bias) - 1e-3f, rHi = fizzRowOf(H, yHi, a, bias) + 1e-3f;
+  if (!(a > 0) || !(r >= 0.5f) || !(rLo >= 0) || !(rHi <= H - 1)) return -INFINITY;   // r >= 0.5: every row interval of 2r holds a row
+  const int a0 = (int)fmx(0, fceil(rLo - r)), b0 = (int)fmn(H - 1, ffloor(rHi + r));
+  if (a0 > b0) return -INFINITY;
+  // kLo: d = zc - z at most zcMax - zLo, w = min(zc, B0 + r) at least min(zcMin, B0min + r)
+  const float ay = yLo <= 0 && yHi >= 0 ? 0 : fmn(fabsf(yLo), fabsf(yHi)), by = fmx(fabsf(yLo), fabsf(yHi));
+  const float zcMax = sqrtExact(fmx(0, a * a - ay * ay)) * (1 + 1e-5f) + 1e-3f, zcMin = sqrtExact(fmx(0, a * a - by * by)) * (1 - 1e-5f) - 1e-3f;
+  float B0 = INFINITY, bad = 0;   // B0: the least stroke of the rows rowLerp reads over [rLo, rHi]
+  for (int iy = (int)ffloor(rLo), j = (int)fmn(H - 1, fceil(rHi)); iy <= j; iy++) B0 = fmn(B0, B[iy]);
+  const float wMin = fmn(zcMin, B0 + r) * (1 - 1e-5f) - 1e-3f;
+  float kLo = 0;
+  const FizzLid *const lp = fizzEndLp(lid, s);
+  if (lp) {   // the lid: k = 1/2 - z / 2 z_R is least at the box's deepest-front z (zHi) and, for zHi >= 0, the least z_R
+    const float zHi = z0 + h, RR = lid->R * lid->R;
+    const float zRLo = sqrtExact(fmx(0, RR - by * by)) * (1 - 1e-5f) - 1e-3f, zRHi = sqrtExact(fmx(0, RR - ay * ay)) * (1 + 1e-5f) + 1e-3f;
+    if (zHi < 0) kLo = fmx(0, fmn(1, 0.5f - zHi / (2 * zRHi)) - 1e-5f);
+    else if (zRLo >= 0.5f) kLo = fmx(0, fmn(1, 0.5f - zHi / (2 * zRLo)) - 1e-5f);
+  } else if (wMin >= 0.5f) {
+    const float tt = clampf(1 - fmx(0, zcMax - zLo) / wMin, 0, 1);
+    kLo = fmx(0, tt * tt * (3 - 2 * tt) - 1e-5f);
+  }
+  const float inv2r = 0.5f / r;
+  float t = INFINITY;
+  for (int iy = a0; iy <= b0; iy++) {
+    const float d = iy < rLo ? rLo - iy : iy > rHi ? iy - rHi : 0, b = B[iy];
+    t = fmn(t, s * S[iy] + (b >= 0 ? kLo : 1) * b + fizzEndP(r, b, inv2r, lp) - r + d * d * inv2r);
+    bad = b == b ? bad : 1;
+  }
+  return bad ? -INFINITY : t - FIZZ_END_SLACK;
+}
+int fizzBlocked(int idx) {
+#if TUBE_COUNT == 3
+  if (idx == 2 && !tubeS) return 0;
+#endif
+  return (int)tubeAt(idx).fizzBlocked;
+}
 // Bubbles a column of `len` px holds: fizzCount is a full tube's, up to doubled by shaking; past the fixed pool it
 // is capped and reported (fizzOverflow). See sim fizzWant.
 static int fizzWant(const Params &p, float len, float agitation) {
@@ -3525,8 +4469,64 @@ void Tube::ensureFizz(const Params &p, float len, float agitation) {
   fizzLen = len;
   if (p.fizzSource == 1) return;
   const int want = fizzWant(p, len, agitation);
+  if (p.vertical) {   // the vertical watch: (y, z) uniform over the bore's disc, x in its row's span (fizzScatterV; idle: the step tries again)
+    fizzBodiesFor(*this, p);
+    while (fizzN < want) {
+      const int k = fizzN++; Fizz &f = fizz[k]; FizzBody &b = body[k];
+      f = {0, 0, 0, 0, 0}; b = {0, 0, 0, {0, 0, 0}};
+      fizzScatterV(*this, p, f, b, k, -1);
+    }
+  }
   while (fizzN < want) { float v = fizzV(); fizz[fizzN++] = { frand() * len, fizzSpawnY(p, H, v), v, 0, fizzZ() }; }
   fizzN = want;
+}
+// The vertical watch's drain (docs/tilted-fizz-surface-model.md "Drain"): foam is a film the liquid holds. A bubble the
+// liquid left (stranded: its endpoint target sank more than its radius below where its rise step could follow it, or
+// the tube emptied) or one arriving at a full monolayer (FOAM_MONO) bursts: it starts its pop (the last FOAM_POP_T s the
+// render presents; a pop already under way keeps its own) on its foam side, else on s, and leaves the packing and the
+// contacts at once (FIZZ_C_BURST). See sim fizzBurst32.
+static inline void fizzBurst(Fizz &f, FizzBody &b, int s) {
+  const float l = fabsf(f.life);
+  f.life = (f.life > 0 ? 1.0f : f.life < 0 ? -1.0f : (float)s) * (l > 0 && l < FOAM_POP_T ? l : FOAM_POP_T);
+  b.contact = FIZZ_C_BURST;
+}
+// An empty tube (no column, fizzLen 0): every bubble is stranded; its pop runs out (shaking speeds it, as foam's), then
+// its slot goes idle (a spring's trailing slots drop). No births, no motion. See sim fizzEmptyV.
+static void __attribute__((noinline)) fizzEmptyV(Tube &t, float dt, float agitation, int side, bool spring) {
+  const float agK = 1 + 3 * agitation;
+  for (int k = 0; k < t.fizzN; k++) {
+    Fizz &f = t.fizz[k]; FizzBody &b = t.body[k];
+    if (f.v == 0) continue;
+    if (!(b.contact & FIZZ_C_BURST)) fizzBurst(f, b, side);
+    const float left = fabsf(f.life) - dt * agK;
+    if (left > 0) f.life = f.life > 0 ? left : -left;
+    else fizzFree(f);
+  }
+  if (spring) while (t.fizzN > 0 && t.fizz[t.fizzN - 1].v == 0) t.fizzN--;
+}
+// settleFoam (vertical), slot s (fz, bd its Fizz and body; w.R, yS, zS set): its box, the in-plane bound FOAM_PUSH U_i dt
+// about where its step starts (U_i dt = k2 r^2, k2 = fizzSpeed dt / r_ref^2), and fizzEndLowBox's bound of its target
+// over it. Out of settleFoam (IRAM): once a step per parked bubble.
+static void __attribute__((noinline)) foamBox(FoamWork &w, const Fizz &f, const FizzBody &b, int s, const float *surf, const float *band, int H,
+                                              int side, float R, float bias0, float k2, const FizzLid *lid) {
+  const float r = w.R[s], h = FOAM_PUSH * (k2 * (r * r)) * (1 + 1e-5f) + 1e-4f;
+  FizzLid lt; lid = fizzLidV(lid, f.v, lt);   // its size class's pf (fizzFloat)
+  w.LBh[s] = h; w.LB[s] = fizzEndLowBox(surf, band, H, side, b.y, b.z, h, R - r, r, fizzRowBias(s, f.v, bias0), lid);
+}
+// settleFoam (vertical): a bound <= slot s's endpoint target at its body now (radius r): its box's (foamBox) while the
+// body is inside the box on its derived row, else fizzEndLow's.
+static float __attribute__((noinline)) foamLowNow(const FoamWork &w, const Fizz &f, const FizzBody &b, int s, float r, const float *surf,
+                                                  const float *band, int H, int side, float R, float bias0, const FizzLid *lid) {
+  const float h = w.LBh[s];
+  float lc, lt;
+  FizzLid lv; lid = fizzLidV(lid, f.v, lv);   // its size class's pf (fizzFloat)
+  if (fabsf(b.y - w.yS[s]) <= h && fabsf(b.z - w.zS[s]) <= h && f.y == fizzRowOf(H, b.y, R - w.R[s], fizzRowBias(s, f.v, bias0))) lt = w.LB[s];
+  else fizzEndLow(surf, band, H, side, b.y, b.z, R - r, f.y, r, lc, lt, lid);
+#ifdef FIZZ_BOUND_CHECK
+  { float uc, ut; fizzEndSupport(surf, band, H, side, f.y, r, fizzEndKS(lid, side, b.y, b.z, R - r, r, band, H, f.y), uc, ut, fizzEndLp(lid, side));
+    fbcCheck(lt <= ut, "foamLowNow <= target", lt, ut); }
+#endif
+  return lt;
 }
 // Parked bubbles: sit centred on the surface front — foam floats half out of the liquid — lagging behind an
 // advance (and gliding on after being caught) no faster than the rise, pushed back by a recession; slide along
@@ -3534,31 +4534,182 @@ void Tube::ensureFizz(const Params &p, float len, float agitation) {
 // meniscus from its front backward. Against a closed end (glass: glassVy = the across rise px/s) the whole disc
 // stays inside and the bubbles slide along the glass with the rise instead. Works in u = side * x, so the home
 // edge (side -1) is the time edge mirrored. See sim settleFoam.
-FIZZ_IRAM static void __attribute__((noinline)) settleFoam(Tube &t, const Params &p, float speed, const float *surf, int side, float dt, bool glass, float glassVy) {
+// Vertical watch (band: the side's stroke widths, strokeR / strokeL; docs/tilted-fizz-surface-model.md): a bubble's
+// front is its own endpoint target (the whole-disc support of L + P, fizzEndSupport, k from its current body, on its
+// display row: what the render draws); it works in physical coordinates: u and the body's (y, z), kept current at every
+// placement (display row and tint level derived, fizzRowOf / fizzLevelOf: the row bias moves nothing), each bubble at
+// its own rise speed U_i = fizzSpeed (r / r_ref)^2. Drift: buoyancy (bu, by, bz: b along u and across) tangential to
+// the surface it rides, h(y, z) = S + k B: v = k_w U_i [b_perp + sigma (bu - sigma . b_perp) / (1 + sigma^2)], sigma_y
+// the profile's row slope, sigma_z = B0 6 t (1 - t) / w (fizzEndK's t, w), its approach to the deepest foam contact
+// removed, back into the eroded disc. Contact (two touch at a 3D distance < m): a pair parts in the surface plane (y, z)
+// toward the in-plane sqrt((m + FOAM_GAP)^2 - du^2) at their u, shared equally, a bubble's whole in-plane step (drift
+// and contacts) at most FOAM_PUSH U_i dt from where it began (FoamWork yS / zS); an arrival pressed into a resident from
+// below (FIZZ_C_HELD) moves it aside by the resident's share; along the tube nobody is pushed: a seated bubble (within FOAM_SEAT
+// of its target) follows only its endpoint, and in the last sweep the rear of a pair still touching, if not seated,
+// waits behind the front (at touching distance, never below where its step began). The endpoint: always the current
+// body's k; a move in the plane that would sink its target below eLo = min(uS - fizzSpeed dt, its target at the step's
+// start) is shortened to the farthest of FIZZ_END_BISECT halvings that keeps it (none: it stays). Along the tube (the glide,
+// that bound) the common rise step fizzSpeed dt, as before. See sim settleFoamV.
+FIZZ_IRAM static void __attribute__((noinline)) settleFoam(Tube &t, const Params &p, float speed, const float *surf, int side, float dt, bool glass, float glassVy,
+                                                           const float *band = nullptr, float bu = 0, float by = 0, float bz = 0) {
   const int H = t.H; const float wall = fizzWall(p), follow = fmn(1, FOAM_FOLLOW * dt);
-  FoamWork &w = *t.foam; Fizz *const fz = t.fizz;
-  auto front = [&](float y, float r) { return glass ? discFit(surf, H, y, r, side) : foamFront(surf, H, y, side); };
-  auto place = [&](int s, float u, float y) {   // in the bore and not past the front of its row
-    Fizz &f = fz[s]; const float r = fizzR(p, f.v), lo = wall + r, hi = H - lo;
-    f.y = hi <= lo ? H / 2.0f : clampf(y, lo, hi);
-    const float un = fmn(u, front(f.y, r));   // its new u (side * x: side is +-1)
+  FoamWork &w = *t.foam; Fizz *const fz = t.fizz; FizzBody *const bd = band ? t.body : nullptr;
+  const float yc = fizzYc(H), R = band ? boreR(p) : 0, bias0 = band ? fizzBias0(t) : 0;
+  // vertical: the time edge's rule under the desk view's lid (FizzLid; off: the band rule)
+  const FizzLid *const lid = band && t.lid.on && side > 0 ? &t.lid : nullptr;   // (a slot's own pf: slotLid)
+  // vertical: a bubble's own rise step U_i dt (stepFizzVertical's U: the drift and the contacts' in-plane bound); the
+  // in-plane bound's factor (0: none, the drift); along the tube the common rise step `back` (glide, push-back bound)
+  const float rref = fizzR(p, 1), invRef2 = rref > 0 ? 1 / (rref * rref) : 0, back = speed * dt;
+  auto stepOf = [&](float r) { return speed * (r * r) * invRef2 * dt; };
+  float push = band ? FOAM_PUSH : 0;   // vertical: a bubble's whole in-plane step (drift and contacts) at most FOAM_PUSH U_i dt from where it began (review 4)
+  // a slot's transverse coordinate in the packing (vertical: the body's physical y) and in the grid (its physical row)
+  auto py = [&](int s) { return bd ? bd[s].y : fz[s].y; };
+  auto pz = [&](int s) { return bd ? bd[s].z : 0.0f; };   // vertical: the body's depth (landscape: unused)
+  auto gy = [&](int s) { return bd ? yc + bd[s].y : fz[s].y; };
+  // vertical: the endpoint target of a body (y, z) on display row yr (k from the body)
+  // lps: the slot's own protrusion rule (fizzEndLp of slotLid: its size class's pf, fizzFloat)
+  auto endK = [&](float yr, float r, float k, const FizzLid *lps) { float uc, ut; fizzEndSupport(surf, band, H, side, yr, r, k, uc, ut, lps); return ut; };
+  auto endAt = [&](float y, float z, float yr, float r, const FizzLid *lps) { return endK(yr, r, fizzEndKS(lid, side, y, z, R - r, r, band, H, yr), lps); };
+  auto slotLid = [&](int s, FizzLid &tmp) { return fizzLidV(lid, fz[s].v, tmp); };   // slot s's lid (its pf)
+  // vertical: the bound of slot s's target at its body now (<= front: foamLowNow)
+  auto lowNow = [&](int s, float r) { return foamLowNow(w, fz[s], bd[s], s, r, surf, band, H, side, R, bias0, lid); };
+  auto front = [&](int s, float y, float r) {
+    if (band) { FizzLid tmp; return endAt(bd[s].y, bd[s].z, y, r, fizzEndLp(slotLid(s, tmp), side)); }
+    return glass ? discFit(surf, H, y, r, side) : foamFront(surf, H, y, side);
+  };
+  auto place = [&](int s, float u, float y, float z) {   // in the bore and not past the front of its row (y: py's coordinate)
+    Fizz &f = fz[s]; const float r = fizzR(p, f.v);
+    FIZZ_PLACE_HOOK(t, s);
+    float yq, un;   // its grid row, its new u (side * x: side is +-1)
+    if (band) {   // the body's (y, z): at most push U_i dt from (yS, zS), inside the eroded disc; row and level derived
+      const float a = R - r, bias = fizzRowBias(s, f.v, bias0), su = stepOf(r);
+      FizzLid lt0; const FizzLid *const lidS = slotLid(s, lt0), *const lps = fizzEndLp(lidS, side);   // its own pf
+      float yp = y, zp = z;
+      if (push > 0) {
+        const float ey = y - w.yS[s], ez = z - w.zS[s], e2 = ey * ey + ez * ez, lim = push * su;
+        if (e2 > lim * lim) { const float q = lim * rsqrtApprox(e2); yp = w.yS[s] + ey * q; zp = w.zS[s] + ez * q; }   // (sim rsqrt32)
+      }
+      const float d2 = yp * yp + zp * zp;
+      if (d2 > a * a) { const float q = a * rsqrtApprox(d2); yp = yp * q; zp = zp * q; }
+      float yr = fizzRowOf(H, yp, a, bias);
+      // overdamped: back at most the rise step from where the step began, the surface's own recession excepted (its target
+      // holds): un = min(A, ut). The target's bound (fizzEndLow, <= ut) at or above A and eLo settles both: un = A, no
+      // shortening, ut unread.
+      const float A = fmx(u, w.uS[s] - back), need = fmx(A, w.eLo[s]);
+      float lc, lt, kp;
+      if (fabsf(yp - w.yS[s]) <= w.LBh[s] && fabsf(zp - w.zS[s]) <= w.LBh[s] && w.LB[s] >= need) {   // its box's bound (yr: fizzRowOf of yp)
+        un = A;
+#ifdef FIZZ_BOUND_CHECK
+        { const float e = endAt(yp, zp, yr, r, lps); fbcCheck(w.LB[s] <= e, "foamBox LB <= target (placement)", w.LB[s], e); }
+#endif
+      }
+      else if (fizzEndLow(surf, band, H, side, yp, zp, a, yr, r, lc, lt, lidS, &kp), lt >= need) un = A;
+      else {
+        float ut = endK(yr, r, kp, lps);   // fizzEndLow's k
+        if (ut < w.eLo[s]) {   // the move would sink its endpoint faster than it may sink: shortened from where it is (t 0)
+          const float y0 = bd[s].y, z0 = bd[s].z, dy = yp - y0, dz = zp - z0; float lo = 0, hi = 1;
+          for (int it = 0; it < FIZZ_END_BISECT; it++) {
+            const float mid = (lo + hi) * 0.5f, ym = y0 + dy * mid, zm = z0 + dz * mid;
+            if (endAt(ym, zm, fizzRowOf(H, ym, a, bias), r, lps) >= w.eLo[s]) lo = mid; else hi = mid;
+          }
+          yp = y0 + dy * lo; zp = z0 + dz * lo; yr = fizzRowOf(H, yp, a, bias); ut = endAt(yp, zp, yr, r, lps);
+        }
+        un = fmn(fmx(u, w.uS[s] - back), ut);
+      }
+      bd[s].y = yp; bd[s].z = zp; f.y = yr; f.z = fizzLevelOf(zp, a); yq = yc + yp;
+    } else { const float lo = wall + r, hi = H - lo; f.y = hi <= lo ? H / 2.0f : clampf(y, lo, hi); yq = f.y; un = fmn(u, front(s, f.y, r)); }
     f.x = side * un;
-    const float d = fmx(fabsf(un - w.u0[s]), fabsf(f.y - w.y0[s])); if (d > w.drift && w.nu) foamMove(w, s, un, f.y);
+    const float d = fmx(fabsf(un - w.u0[s]), fabsf(yq - w.y0[s])); if (d > w.drift && w.nu) foamMove(w, s, un, yq);
   };
   // The parked bubbles, in slot order (none parks or leaves in here): the slide pass and the packing sweep run over them.
+  // Vertical: not the burst ones (fizzBurst: popping, out of the packing).
+  auto settles = [&](int s) { return fz[s].life != 0 && !(bd && (bd[s].contact & FIZZ_C_BURST)); };
   int n = 0;
-  for (int i = 0; i < t.fizzN; i++) if (fz[i].life != 0) { w.list[n++] = (int16_t)i; w.R[i] = fizzR(p, fz[i].v); }
+  for (int i = 0; i < t.fizzN; i++) if (settles(i)) { w.list[n++] = (int16_t)i; w.R[i] = fizzR(p, fz[i].v); }
   w.nList = n;
-  foamGridBuild(w, fz, H, side, true);
+  if (band) {   // per parked bubble: where the step starts, and the lowest target a move in the plane may give it
+    int kept = 0;
+    for (int a = 0; a < n; a++) {
+      const int i = w.list[a];
+      w.yS[i] = bd[i].y; w.zS[i] = bd[i].z; w.uS[i] = side * fz[i].x;
+      foamBox(w, fz[i], bd[i], i, surf, band, H, side, R, bias0, speed * invRef2 * dt, lid);   // its target's bound over its in-plane box
+      const float A = w.uS[i] - back;   // eLo = min(A, its target): A when the target's bound is at or above it (then ut >= A)
+      if (lowNow(i, w.R[i]) >= A) w.eLo[i] = A;
+      else {
+        const float ut = front(i, fz[i].y, w.R[i]);
+        // the drain: stranded, its target more than its radius below where its rise step could follow it this step
+        if (ut < A - w.R[i]) { fizzBurst(fz[i], bd[i], side); continue; }
+        w.eLo[i] = fmn(A, ut);
+      }
+      w.list[kept++] = (int16_t)i;
+    }
+    n = kept; w.nList = n;
+  }
+  foamGridBuild(w, fz, H, side, true, bd, yc);
+  // vertical: the deepest foam contact of a body at (u, y, z), radius r (not slot `self`): the smallest distance /
+  // contact distance, ties the lowest slot (foamContactV's rule: the same answer whatever order the grid visits)
+  auto deepAt = [&](int self, float u, float y, float z, float r) {
+    int jb = -1; float jd2 = 0, jm2 = 1;
+    auto deep = [&](int j) {
+      if (j == self) return;
+      const float m = r + fizzR(p, fz[j].v) + 0.5f, du = u - side * fz[j].x, ey = y - bd[j].y, ez = z - bd[j].z;
+      if (!(fabsf(du) < m && fabsf(ey) < m && fabsf(ez) < m)) return;
+      const float d2 = du * du + ey * ey + ez * ez, m2 = m * m;
+      if (!(d2 < m2)) return;
+      const float l = d2 * jm2, rr = jd2 * m2;
+      if (jb < 0 || l < rr || (l == rr && j < jb)) { jb = j; jd2 = d2; jm2 = m2; }
+    };
+    if (w.nu == 0) { for (int b = 0; b < n; b++) deep(w.list[b]); }
+    else {
+      const FoamRange q = foamRange(w, u, yc + y, r);
+      for (int cy = q.y0; cy <= q.y1; cy++)
+        for (int cu = q.u0; cu <= q.u1; cu++)
+          for (int j = w.head[cy * w.nu + cu]; j >= 0; j = w.next[j]) deep(j);
+    }
+    return jb;
+  };
   for (int a = 0; a < n; a++) {
     const int i = w.list[a];
     Fizz &f = fz[i];
     const float r = fizzR(p, f.v);
     const int fy = (int)clampf(jround(f.y), 0, H - 1);
-    const float tu = front(f.y, r);
     float u = side * f.x;
-    u = u < tu ? u + fmn((tu - u) * follow, speed * dt) : tu;   // buoyancy: no faster than the rise
+    // vertical: its endpoint coefficient k now and the band's depth slope sigma_z: one root and division for the drift and
+    // its target (fizzEndK's zc, w, t: the same expressions, so the same k as front() would take)
+    float kS = 0, szB = 0;
+    if (band) {
+      const float y = bd[i].y, z = bd[i].z;
+      if (lid) kS = fizzLidK(y, z, lid->R);
+      else {
+        const float ar = R - r, B0 = rowLerp(band, H, f.y);
+        const float zc = sqrtExact(fmx(0, ar * ar - y * y)), ww = fmn(zc, B0 + r);
+        if (ww > 1e-4f) { const float tt = clampf(1 - (zc - z) / ww, 0, 1); szB = B0 * (6 * tt * (1 - tt)) / ww; kS = tt * tt * (3 - 2 * tt); }
+      }
+    }
+    float lt;   // vertical: far enough below its target's bound (<= tu) it takes the whole rise step, tu unread
+    if (band && u < (lt = lowNow(i, r)) && (lt - u) * follow >= speed * dt) u = u + fmn((lt - u) * follow, speed * dt);
+    else { FizzLid lt0; const float tu = band ? endK(f.y, r, kS, fizzEndLp(slotLid(i, lt0), side)) : front(i, f.y, r); u = u < tu ? u + fmn((tu - u) * follow, speed * dt) : tu; }   // buoyancy: no faster than the rise
     const float slope = side * (surf[fy + 1 < H ? fy + 1 : H - 1] - surf[fy > 0 ? fy - 1 : 0]) / 2;   // px per row
+    if (band) {   // vertical: the drift along the surface it rides (see above)
+      const float y = bd[i].y, z = bd[i].z;
+      float sz = 0, sy = slope;
+      if (lid) {   // the lid: the level plane (sigma_z = -tan tau: buoyancy normal to it, no drift from its slope), sigma_y the
+                   // meniscus only: the row slope of its mid line S + B / 2 (the ring's tilt skew and across sag, not the ellipse)
+        const int ra = fy + 1 < H ? fy + 1 : H - 1, rb = fy > 0 ? fy - 1 : 0;
+        sz = -lid->tanT; sy = ((surf[ra] + 0.5f * band[ra]) - (surf[rb] + 0.5f * band[rb])) / 2;
+      } else sz = szB;
+      const float slope = sy;
+      const float sb = slope * by + sz * bz, cc = (bu - sb) / (1 + slope * slope + sz * sz), st = FIZZ_KW * stepOf(r);
+      float dy = st * (by + slope * cc), dz = st * (bz + sz * cc);
+      // its approach to the deepest foam contact removed (3D normal, the in-plane part applied)
+      const int jb = deepAt(i, u, y, z, r);
+      if (jb >= 0) {
+        const float nu = u - side * fz[jb].x, ny = y - bd[jb].y, nz = z - bd[jb].z, n2 = nu * nu + ny * ny + nz * nz, sn = dy * ny + dz * nz;
+        if (sn < 0 && n2 > 1e-8f) { const float qn = sn / n2; dy = dy - qn * ny; dz = dz - qn * nz; }
+      }
+      place(i, u, y + dy, z + dz);
+      continue;
+    }
     float slide = glass ? glassVy * dt : FOAM_SLIDE * speed * clampf(2 * slope, -1, 1) * dt;
     // Touching a neighbour on the slide side: line up along the surface. Slide 0 skips every neighbour anyway.
     auto touch = [&](int j) {
@@ -3570,19 +4721,36 @@ FIZZ_IRAM static void __attribute__((noinline)) settleFoam(Tube &t, const Params
     if (slide != 0) {
       if (w.nu == 0) { for (int b = 0; b < n; b++) if (touch(w.list[b])) { slide = 0; break; } }
       else {
-        const FoamRange q = foamRange(w, u, f.y, r);
+        const FoamRange q = foamRange(w, u, gy(i), r);
         for (int cy = q.y0; cy <= q.y1 && slide != 0; cy++)
           for (int cu = q.u0; cu <= q.u1 && slide != 0; cu++)
             for (int j = w.head[cy * w.nu + cu]; j >= 0; j = w.next[j]) if (touch(j)) { slide = 0; break; }
       }
     }
-    place(i, u, f.y + slide);
+    place(i, u, py(i) + slide, pz(i));
+  }
+  if (band) {   // the contacts (the in-plane bound holds from the drift on)
+    // An arrival pressed into a resident from below (a free bubble held this step, FIZZ_C_HELD): the resident's share
+    // of the parting, U_h dt sin(phi) cos(phi) / (1 + sin^2(phi)) away from it in the plane (phi: the contact normal's
+    // angle to the tube; exactly beneath: none, a symmetric rest), never along the tube (its u follows its endpoint).
+    for (int h = 0; h < t.fizzN; h++) {
+      const Fizz &fh = fz[h];
+      if (fh.v == 0 || fh.life != 0 || !(bd[h].contact & FIZZ_C_HELD)) continue;
+      const float rh = fizzR(p, fh.v), uh = side * fh.x, yh = bd[h].y, zh = bd[h].z;
+      const int j = deepAt(-1, uh, yh, zh, rh);
+      if (j < 0) continue;
+      const float du = uh - side * fz[j].x, ey = bd[j].y - yh, ez = bd[j].z - zh, q2 = ey * ey + ez * ez, d2 = du * du + q2;
+      if (!(q2 > 1e-8f)) continue;
+      const float q = sqrtExact(q2), v = stepOf(rh) * (q * fabsf(du) / d2) / (1 + q2 / d2), k = v / q;
+      FIZZ_PACK_HOOK(t, j, h, 2);
+      place(j, side * fz[j].x, bd[j].y + k * ey, bd[j].z + k * ez);
+    }
   }
   // The sweep order: last step's, those still parked, then the newly parked in slot order. The first sort orders it
   // by u, front first, ties by slot: what a stable sort of slot order gives (the sim's), from a nearly sorted start.
   {
     int m = 0;
-    for (int a = 0; a < w.nOrder; a++) { const int s = w.order[a]; if (s < t.fizzN && fz[s].life != 0 && !w.inOrder[s]) { w.inOrder[s] = 1; w.order[m++] = (int16_t)s; } }
+    for (int a = 0; a < w.nOrder; a++) { const int s = w.order[a]; if (s < t.fizzN && settles(s) && !w.inOrder[s]) { w.inOrder[s] = 1; w.order[m++] = (int16_t)s; } }
     for (int a = 0; a < n; a++) { const int s = w.list[a]; if (!w.inOrder[s]) w.order[m++] = (int16_t)s; else w.inOrder[s] = 0; }
     w.nOrder = m;   // == n
   }
@@ -3591,6 +4759,7 @@ FIZZ_IRAM static void __attribute__((noinline)) settleFoam(Tube &t, const Params
   // Pack: pairwise relaxation swept front to back; an overlapping pair is pushed apart, clamped to the bore
   // and the front, and whatever overlap the clamps leave the rear one takes by stepping back. See sim.
   for (int it = 0; it < FOAM_RELAX; it++) {
+    int contacts = 0;   // vertical: a sweep without one moved nothing, so the rest (the last's waits included) would find none
     for (int a = 1; a < n; a++) {   // insertion sort: nearly sorted (the last sweep's order; the first: the last step's)
       const int16_t k = order[a]; const float uk = side * fz[k].x; int b = a - 1;
       if (it == 0) while (b >= 0 && (side * fz[order[b]].x < uk || (side * fz[order[b]].x == uk && order[b] > k))) { order[b + 1] = order[b]; b--; }
@@ -3609,7 +4778,7 @@ FIZZ_IRAM static void __attribute__((noinline)) settleFoam(Tube &t, const Params
         if (w.nu == 0) {
           for (int k = w0; k <= w1; k++) mark[k] = ~0u;
         } else {
-          q = foamRange(w, side * f.x, f.y, rf);
+          q = foamRange(w, side * f.x, gy(fi), rf);
           for (int cy = q.y0; cy <= q.y1; cy++)
             for (int cu = q.u0; cu <= q.u1; cu++)
               for (int j = w.head[cy * w.nu + cu]; j >= 0; j = w.next[j]) { const int b = w.pos[j]; if (b > after) mark[b >> 5] |= 1u << (b & 31); }
@@ -3627,23 +4796,51 @@ FIZZ_IRAM static void __attribute__((noinline)) settleFoam(Tube &t, const Params
         qb = (k << 5) + __builtin_ctz(bits);
         const int gs = order[qb]; Fizz &g = fz[gs];
         const float m = rf + fizzR(p, g.v) + 0.5f;
-        float du = side * (g.x - f.x), dy = g.y - f.y;
-        if (fabsf(du) >= m || fabsf(dy) >= m || du * du + dy * dy >= m * m) continue;
-        const float d = sqrtExact(du * du + dy * dy), kk = (m - d) / 2;
-        const float nu = d > 1e-4f ? du / d : -1, ny = d > 1e-4f ? dy / d : 0;   // coincident: g (later in the sweep) steps back
-        place(fi, side * f.x - kk * nu, f.y - kk * ny);
-        place(gs, side * g.x + kk * nu, g.y + kk * ny);
-        du = side * (g.x - f.x); dy = g.y - f.y;
-        if (du * du + dy * dy < m * m) {
-          const bool gFront = du > 0; const int rs = gFront ? fi : gs; const Fizz &fr = gFront ? g : f;
-          place(rs, side * fr.x - sqrtExact(fmx(0, m * m - dy * dy)), fz[rs].y);
+        float du = side * (g.x - f.x), dy = py(gs) - py(fi);
+        if (bd) {   // vertical: in 3D; parted in the surface plane (y, z) at their u, stacked only where that is blocked
+          float dz = bd[gs].z - bd[fi].z;
+          if (fabsf(du) >= m || fabsf(dy) >= m || !(fabsf(dz) < m) || du * du + dy * dy + dz * dz >= m * m) continue;
+          contacts++;
+          const float g1 = m + FOAM_GAP, g2 = g1 * g1, rho = sqrtExact(dy * dy + dz * dz), kk = (sqrtExact(g2 - du * du) - rho) / 2;
+          float ny, nz;
+          if (rho > 1e-4f) { const float inv = 1 / rho; ny = dy * inv; nz = dz * inv; }
+          else {   // one above the other: along the bore wall's tangent where the front one sits (across at the centre), g
+                   // to the side its slot's parity picks
+            const float y0 = py(fi), z0 = bd[fi].z, c2 = y0 * y0 + z0 * z0, sg = (gs & 1) ? 1.0f : -1.0f;
+            if (c2 > 1e-8f) { const float q = sg / sqrtExact(c2); ny = -z0 * q; nz = y0 * q; } else { ny = sg; nz = 0; }
+          }
+          FIZZ_PACK_HOOK(t, fi, gs, 0); place(fi, side * f.x, py(fi) - kk * ny, bd[fi].z - kk * nz);
+          FIZZ_PACK_HOOK(t, gs, fi, 0); place(gs, side * g.x, py(gs) + kk * ny, bd[gs].z + kk * nz);
+          if (it == FOAM_RELAX - 1) {   // what the plane left (the wall, other foam, the step's bounds): the rear one, if
+                                        // not seated, waits behind the front (touching, never below its step's start)
+            du = side * (g.x - f.x); dy = py(gs) - py(fi); dz = bd[gs].z - bd[fi].z;
+            const float q2 = dy * dy + dz * dz;
+            if (du * du + q2 < m * m) {
+              const bool fBack = du > 0; const int rs = fBack ? fi : gs; const Fizz &fr = fBack ? g : f;
+              const float ur = side * fz[rs].x, uw = fmx(w.uS[rs], fmn(ur, side * fr.x - sqrtExact(fmx(0, g2 - q2))));
+              // short of its seat: below its target's bound less FOAM_SEAT settles it (lt <= the target)
+              if (uw != ur && (ur < lowNow(rs, fizzR(p, fz[rs].v)) - FOAM_SEAT || ur < front(rs, fz[rs].y, fizzR(p, fz[rs].v)) - FOAM_SEAT)) { FIZZ_PACK_HOOK(t, rs, fBack ? gs : fi, 1); place(rs, uw, py(rs), bd[rs].z); }
+            }
+          }
+        } else {   // landscape: in (u, y), parted to m
+          if (fabsf(du) >= m || fabsf(dy) >= m || du * du + dy * dy >= m * m) continue;
+          const float d = sqrtExact(du * du + dy * dy), kk = (m - d) / 2;
+          const float nu = d > 1e-4f ? du / d : -1, ny = d > 1e-4f ? dy / d : 0;   // coincident: g (later in the sweep) steps back
+          place(fi, side * f.x - kk * nu, py(fi) - kk * ny, 0);
+          place(gs, side * g.x + kk * nu, py(gs) + kk * ny, 0);
+          du = side * (g.x - f.x); dy = py(gs) - py(fi);
+          if (du * du + dy * dy < m * m) {
+            const bool gFront = du > 0; const int rs = gFront ? fi : gs; const Fizz &fr = gFront ? g : f;
+            place(rs, side * fr.x - sqrtExact(fmx(0, m * m - dy * dy)), py(rs), 0);
+          }
         }
         if (w.nu) {   // moves: a bubble that changed cells, or a's wider reach, may bring partners the gather left out
-          const FoamRange c = foamRange(w, side * f.x, f.y, rf);
+          const FoamRange c = foamRange(w, side * f.x, gy(fi), rf);
           if (w.moved || c.u0 < q.u0 || c.u1 > q.u1 || c.y0 < q.y0 || c.y1 > q.y1) { w.moved = false; gather(qb); }
         }
       }
     }
+    if (bd && contacts == 0) break;   // exact: no placement this sweep, the same state for the next
   }
 }
 // Rises against in-plane gravity at fizzSpeed px/s on both axes; face up = slow screen-up rise plus a drift
@@ -3654,16 +4851,303 @@ FIZZ_IRAM static void __attribute__((noinline)) settleFoam(Tube &t, const Params
 // popping frees its slot. A slug sliding off the spring leaves it dry, and its births go scattered instead
 // (springScatter). The glass holds a spring's bubbles (see SPRING_BACK). See sim stepFizz.
 int fizzOverflow() { return fizzOverflowPeak.load(std::memory_order_relaxed); }
+int tickRunOverflow() { return tickRunOverflowN.load(std::memory_order_relaxed); }
+// The stepped fizz state of tube idx (live slots' Fizz words, spring clocks, slot count) as one FNV-1a hash: the board's
+// `X` lines carry it, so the stepper is compared with the host's (check_fizz_steps.py HARNESS fizzHash: the same
+// formula) apart from the strips, whose render the board contracts into madd.s and the host does not.
+uint32_t fizzStateHash(int idx) {
+#if TUBE_COUNT == 3
+  if (idx == 2 && !tubeS) return 0;
+#endif
+  const Tube &t = tubeAt(idx);
+  // the floats' bytes in memory order (__builtin_bit_cast: a uint16_t view of them is undefined under strict aliasing,
+  // and the LCD build then hashed stale words)
+  auto fnv = [](uint32_t h, float f) { const uint32_t u = __builtin_bit_cast(uint32_t, f);
+    for (int b = 0; b < 32; b += 8) h = (h ^ ((u >> b) & 0xff)) * 16777619u; return h; };
+  uint32_t h = 2166136261u;
+  for (int k = 0; t.fizz && k < t.fizzN; k++) { const Fizz &f = t.fizz[k]; h = fnv(fnv(fnv(fnv(fnv(h, f.x), f.y), f.v), f.life), f.z); }
+  static_assert(sizeof(Fizz) == 5 * sizeof(float), "Fizz: five floats");
+  return h ^ fnv(fnv(2166136261u, t.springScatter), t.springClock) * 31u ^ (uint32_t)t.fizzN;
+}
 int fizzCounts(int idx, int &foam, int &slots) {
-  const Tube &t = tubeAt(idx); int live = 0; foam = 0; slots = t.fizzN;
+  foam = slots = 0;
+#if TUBE_COUNT == 3
+  if (idx == 2 && !tubeS) return 0;   // its allocation failed at boot (render_init): no seconds renderer
+#endif
+  const Tube &t = tubeAt(idx); int live = 0; slots = t.fizzN;
+  if (!t.fizz) return 0;
   for (int i = 0; i < t.fizzN; i++) { if (t.fizz[i].v != 0) live++; if (t.fizz[i].life != 0) foam++; }
   return live;
 }
 
+// A bubble's move across the bore for one step (stepFizzVertical, docs/tilted-fizz-plan.md point 4): (y, z) its body,
+// c its contact, a = R - r the eroded radius, U its rise speed, (by, bz) the buoyancy direction's transverse part, inv
+// = 1 / |(by, bz)| (0 when the pose is exactly along the tube). Free: a straight line at U (by, bz), to its first contact
+// with the bore wall (fizzFlyV), then the rest of the step on the wall; on the wall while the buoyancy presses outward:
+// the tangential part of it at FIZZ_KW U, never past the ridge (y*, z*) = a (by, bz) / |b|, back onto the circle;
+// released into the liquid once the buoyancy turns inward: free flight for the rest of the step, again to its first
+// contact (the far wall at most: never through it), then the remaining time on the wall there (one release a step).
+// Against a closed end (FIZZ_C_END) the glass slows the transverse motion to FIZZ_KW too. Returns the step's
+// time-weighted axial mobility tx: the centre moves U bx tx along the tube (dt free, FIZZ_KW dt on the wall).
+// Free flight from (y, z) at (wy, wz) for tw: true = it stays inside the eroded disc (moved to its end); false = it meets
+// the circle after th (moved there, contact set). The contact is the forward root of |p + w t| = a: from inside (C < 0)
+// the exit; from on or past the circle moving inward (B < 0: a release, or a stirring kick past the wall) the far side,
+// never the start; moving outward from on or past it, where it is (th 0).
+static inline bool fizzFlyV(float &y, float &z, uint8_t &c, float a, float wy, float wz, float tw, float &th) {
+  const float y1 = y + wy * tw, z1 = z + wz * tw;
+  if (y1 * y1 + z1 * z1 <= a * a) { y = y1; z = z1; return true; }
+  const float A = wy * wy + wz * wz, B = y * wy + z * wz, C = y * y + z * z - a * a;
+  th = 0;
+  if (A > 0 && (C < 0 || B < 0)) th = clampf((-B + sqrtExact(fmx(0, B * B - A * C))) / A, 0, tw);
+  y = y + wy * th; z = z + wz * th; c |= FIZZ_C_WALL;
+  return false;
+}
+static inline float fizzMoveVI(float &y, float &z, uint8_t &c, float a, float inva, float U, float by, float bz, float inv, float dt) {   // inva = 1 / a
+  const float mob = (c & FIZZ_C_END) ? FIZZ_KW : 1, wy = mob * U * by, wz = mob * U * bz;
+  float tFree = 0, th;
+  if (!(c & FIZZ_C_WALL)) { if (fizzFlyV(y, z, c, a, wy, wz, dt, th)) return dt; tFree = th; }
+  for (int pass = 0;; pass++) {
+    const float d2 = y * y + z * z;
+    if (!(d2 > 0)) { c &= ~FIZZ_C_WALL; return tFree; }   // a bore of one point: nowhere to go
+    const float q = a * rsqrtApprox(d2); y = y * q; z = z * q;   // on the circle (the clamps' a / |p|: a reciprocal root, no division; sim rsqrt32)
+    const float bn = (by * y + bz * z) * inva, tw = dt - tFree;
+    if (bn < 0 && pass == 0) {   // the buoyancy turned inward: released into the liquid for the rest of the step
+      c &= ~FIZZ_C_WALL;
+      if (fizzFlyV(y, z, c, a, wy, wz, tw, th)) return dt;
+      tFree = tFree + th; continue;   // across the bore onto the far wall: the rest of the step there
+    }
+    const float ty = by - bn * y * inva, tz = bz - bn * z * inva, s = FIZZ_KW * U * tw;
+    float y1 = y + s * ty, z1 = z + s * tz;
+    if ((y * bz - z * by) * (y1 * bz - z1 * by) < 0) { y1 = by * a * inv; z1 = bz * a * inv; }   // across the ridge: on it
+    const float d1 = y1 * y1 + z1 * z1;
+    if (d1 > 0) { const float q1 = a * rsqrtApprox(d1); y = y1 * q1; z = z1 * q1; }
+    return tFree + FIZZ_KW * tw;
+  }
+}
+static inline float fizzMoveV(float &y, float &z, uint8_t &c, float a, float U, float by, float bz, float inv, float dt) {
+  return fizzMoveVI(y, z, c, a, 1 / a, U, by, bz, inv, dt);
+}
+// The vertical watch's step (p.vertical; docs/tilted-fizz-plan.md points 4-6), on the physical state (FizzBody) and the
+// gain-free pose (b = the buoyancy direction: x along the tube toward its top, y across, z toward the viewer; the liquid
+// frame's x mirrored with it). An overdamped bubble rises at U = fizzSpeed (r / r_ref)^2 (r_ref the mean size's radius)
+// along b: free flight, wall sliding and release (fizzMoveV); agitation stirs it across the bore (zero mean, bounded by
+// the bore), never along. fizzFlatRise / fizzEdgeRise / fizzDriftGain / fizzAcrossGain are not read: the pose alone
+// sets the direction. Its display row f.y and tint level f.z are derived from the body after every move.
+// Along the tube: the end the rise heads for (side = sign bx) stops it. A closed end (the column against the glass) is a
+// physical constraint: the whole disc stays inside (discFit), the bubble rests on the glass (FIZZ_C_END), submerged:
+// no foam life. A free surface: a bubble reaching its own endpoint zone (fizzEndSupport: its rim FOAM_CATCH short of
+// L = S + k B) parks as foam there (fizzFoamLife > 0; without foam it pops at once), and settleFoam glides it to its
+// target L + P; a bubble that only touches the foam (depth-aware, the step's starting foam: those parking now recruit
+// nobody) is held back where it was (point 6), never parked by the contact. Foam leaves the surface when the pose turns
+// away from it or the column closes it, and pops after its life. At the other end the centre stays inside (its own
+// endpoint target, the whole-disc support of L + P against the profile it steps on; a closed end, discFit). Face up
+// exactly (bx 0): no axial motion, nothing parks; the pool fills to its cap and births wait (no drift, no teleport).
+// See sim stepFizzVertical.
+// In flash, not IRAM (lcd316@320w8-8, stand pose, 2026-11-22): IRAM cost 7.4 KB of internal heap and the B1 BLE window
+// then failed to start (BLE_INIT malloc failed -> panic); flash: fizz step 1.27 -> 1.50 ms, 53.5 -> 53.0 fps. Keeping
+// only foamContactV in IRAM gained nothing (1.51 ms).
+static void __attribute__((noinline)) stepFizzVertical(Tube &t, const Params &p, float dt, const Pose &pose, float agitation) {
+  const float bx = mirrored(p) ? -pose.x : pose.x, by = pose.y, bz = pose.z;
+  const bool spring = p.fizzSource == 1, foamOn = p.fizzFoamLife > 0;
+  const float len = t.fizzLen; const int H = t.H; const int exposed = t.fizzExposed;
+  if (t.surfH != H) return;   // no surfaces for these rows yet (drawTube publishes them)
+  if (len <= 0) { fizzEmptyV(t, dt, agitation, bx < 0 ? -1 : 1, spring); return; }   // the drain emptied it: what is left bursts
+  FZ_T0(sp0);
+  fizzBodiesFor(t, p);
+  FizzBody *const body = t.body;
+  const float yc = fizzYc(H), R = boreR(p), bias0 = fizzBias0(t);
+  const float rref = fizzR(p, 1), invRef2 = rref > 0 ? 1 / (rref * rref) : 0, U0 = fmx(0, p.fizzSpeed);
+  const float stir = agitation > 0 ? FIZZ_STIR * U0 * agitation * dt : 0, agK = 1 + 3 * agitation;
+  const float bp2 = by * by + bz * bz, inv = bp2 > 0 ? 1 / sqrtExact(bp2) : 0;
+  // The spring point (springSpawnV's, a mean bubble, no jitter): row sy at depth 0, dry once the slug slides it past
+  // its home surface.
+  const float sr = fizzR(p, 1), sy = yc + (2 * p.fizzSourceY - 1) * fmx(0, R - sr);
+  const float sxl = spring ? -discFit(t.fizzSurfL, H, sy, sr, -1) + FOAM_CATCH : 0, sxh = spring ? discFit(t.fizzSurf, H, sy, sr, 1) - FOAM_CATCH : 0;
+  const float sx = sxl + p.fizzSourceX * fmx(0, sxh - sxl) - t.fizzShift;
+  if (spring) t.springScatter = sx <= -foamFront(t.fizzSurfL, H, sy, -1) ? 1 : fmx(0, t.springScatter - dt / SPRING_BACK);
+  const int side = bx > 0 ? 1 : bx < 0 ? -1 : 0;   // the end the rise heads for
+  const bool open = side != 0 && (exposed & (side > 0 ? 1 : 2));   // a free surface there
+  const int park = open && foamOn ? side : 0;
+  const float *const S = side >= 0 ? t.fizzSurf : t.fizzSurfL, *const B = side >= 0 ? t.strokeR : t.strokeL;
+  const FizzLid *const lid = t.lid.on ? &t.lid : nullptr;   // the time edge under the desk view's lid (fizzEndKS / fizzEndLp: s > 0 only)
+  FS_ADD(FS_CYC_SPRINGPT, sp0); FS_CNT(FS_SLOTS, t.fizzN);
+  // touchesFoam's candidates: the foam on that surface at the step's start (a snapshot: a bubble parking now recruits
+  // nobody this step; foam that pops or leaves meanwhile drops out by its life), not the burst; with their sum r^2, the
+  // monolayer's fill (FOAM_MONO R^2 its capacity: an arrival past it bursts)
+  FoamWork &w = *t.foam;
+  w.nList = 0;
+  float foamA = 0; const float foamCap = FOAM_MONO * (R * R);
+  if (park) {
+    for (int j = 0; j < t.fizzN; j++) if (t.fizz[j].life * park > 0 && !(body[j].contact & FIZZ_C_BURST)) {
+      const float rj = fizzR(p, t.fizz[j].v);
+      w.list[w.nList++] = (int16_t)j; w.R[j] = rj; foamA = foamA + rj * rj;
+    }
+  }
+  foamGridBuild(w, t.fizz, H, park, false);
+  for (int cl = 0; cl < FIZZ_SIZES; cl++) {   // per size class: the eroded radius a of its v (fizzV's) and 1 / a
+    const float v = 0.5f + (cl + 0.5f) * (1.0f / FIZZ_SIZES), r = fizzR(p, v), a = R - r;
+    w.rC[cl] = r; w.aC[cl] = a; w.iaC[cl] = 1 / a;   // r kept: a plain difference, as the bubble loop's
+  }
+  // The least s * surf over all rows, per side ([1] the time edge, [0] the home edge): a bubble's discFitLow on that side
+  // is at least it less r (and a margin over r1's rounding and this sum's), so the bubbles far from a surface (most of the
+  // column) skip its rows: the same answers. Rows of its disc: r > 0.5 on a row of the tube.
+  float gLow[2] = {INFINITY, INFINITY};
+  for (int iy = 0; iy < H; iy++) { gLow[1] = fmn(gLow[1], t.fizzSurf[iy]); gLow[0] = fmn(gLow[0], -t.fizzSurfL[iy]); }
+  auto farFrom = [&](int s, float u, float y, float r, float gap) {   // u <= discFitLow(surf of s, H, y, r, s) - gap, by the least row
+    const bool far = r >= 0.51f && y >= 0 && y <= H - 1 && u <= gLow[s > 0] - r * (1 + 4e-6f) - 1e-3f - gap;
+#ifdef FIZZ_BOUND_CHECK
+    if (far) { const float e = discFitLow(s > 0 ? t.fizzSurf : t.fizzSurfL, H, y, r, s) - gap; fbcCheck(u <= e, "farFrom", u, e); }
+#endif
+    return far;
+  };
+  FZ_T0(lp0);
+  for (int k = 0; k < t.fizzN; k++) {
+    Fizz &f = t.fizz[k]; FizzBody &b = body[k];
+    if (f.v == 0) { if (!spring) fizzScatterV(t, p, f, b, k, -1); continue; }
+    FS_CNT(FS_LIVE, 1);
+    if (f.life != 0) {
+      const int was = f.life > 0 ? 1 : -1;
+      // the surface turned away or closed: into the flow (a burst one pops on)
+      if (!(b.contact & FIZZ_C_BURST) && (!foamOn || !(exposed & (was > 0 ? 1 : 2)) || was * bx < 0)) { f.life = 0; b.contact = 0; }
+      else {
+        const float left = fabsf(f.life) - dt * agK;   // shaking pops the foam
+        if (left > 0) f.life = was * left;
+        else if (spring) fizzFree(f);
+        else fizzScatterV(t, p, f, b, k, -1);
+        continue;
+      }
+    }
+    const float r = fizzR(p, f.v), a = R - r, U = U0 * (r * r) * invRef2;
+    FizzLid lidT; const FizzLid *const lidB = fizzLidV(lid, f.v, lidT);   // its size class's pf (fizzFloat)
+    float y = b.y, z = b.z; uint8_t c = b.contact;
+    const float x0 = f.x, y0 = y, z0 = z;   // where the step starts (the foam contact removes its approach)
+    if (stir > 0) { y = y + stir * (2 * frand() - 1); z = z + stir * (2 * frand() - 1); c &= ~FIZZ_C_WALL; }
+    const int cl = fizzClass(f.v);   // 1 / a: its size class's, the same a (else divided)
+    const float tx = fizzMoveVI(y, z, c, a, a == w.aC[cl] ? w.iaC[cl] : 1 / a, U, by, bz, inv, dt);
+    c &= ~(FIZZ_C_END | FIZZ_C_HELD);
+    f.x = f.x + U * bx * tx;
+    const float bias = fizzRowBias(k, f.v, bias0);
+    f.y = fizzRowOf(H, y, a, bias);
+    b.y = y; b.z = z; f.z = fizzLevelOf(z, a);
+    if (park) {   // pressed into the foam ahead (point 6): an overdamped contact, never a repulsion
+      // The deepest contact's normal n (from the foam bubble to this one): the step's displacement s loses its part
+      // along -n (s.n < 0: the approach), so the bubble stops against the foam, or slides along it; it never moves
+      // farther than its own step, nor down the tube past where the step began. An overlap it started in stays (the
+      // foam settles; nothing is shot out of it).
+      const int j = foamContactV(t, w, f, b, r, p, park, 2 * bias0);
+      if (j >= 0) {
+        FS_CNT(FS_HELD, 1);
+        const Fizz &g = t.fizz[j]; const FizzBody &q = body[j];
+        const float nx = f.x - g.x, ny = y - q.y, nz = z - q.z, n2 = nx * nx + ny * ny + nz * nz;
+        const float sn = (f.x - x0) * nx + (y - y0) * ny + (z - z0) * nz;
+        if (sn < 0 && n2 > 1e-8f) {
+          const float qn = sn / n2;   // a division per held bubble
+          const float qp = qn * (n2 / (n2 + (ny * ny + nz * nz)));   // in the plane: its share, 1 / (1 + sin^2 phi) of the fixed-obstacle slide (the resident takes the other)
+          float px = -qn * nx;
+          if (park * (f.x + px - x0) < 0) px = x0 - f.x;   // never back down the tube past the step's start
+          FIZZ_HELD_HOOK(t, k, px); c |= FIZZ_C_HELD;
+          f.x = f.x + px; y = y - qp * ny; z = z - qp * nz;
+          // its wall contact follows where the correction put it: on the circle (projected back from past it, or within
+          // FIZZ_WALL_TOL of it) on the wall, inside it free (fizzMoveV would put a deflected bubble back on the wall)
+          const float d2 = y * y + z * z, ai = fmx(0, a - FIZZ_WALL_TOL);
+          if (d2 > a * a) { const float qq = a * rsqrtApprox(d2); y = y * qq; z = z * qq; c |= FIZZ_C_WALL; }
+          else if (d2 >= ai * ai) c |= FIZZ_C_WALL;
+          else c &= ~FIZZ_C_WALL;
+          f.y = fizzRowOf(H, y, a, bias); b.y = y; b.z = z; f.z = fizzLevelOf(z, a);
+        }
+      }
+    }
+    if (side != 0) {   // the end the rise heads for
+      const float u = side * f.x;
+      if (!open) {   // closed: the glass, the whole disc inside
+        if (!farFrom(side, u, f.y, r, 0) && u > discFitLow(S, H, f.y, r, side)) { const float lim = discFit(S, H, f.y, r, side); if (u > lim) { f.x = side * lim; c |= FIZZ_C_END; } }
+#ifdef FIZZ_BOUND_CHECK
+        else { const float e = discFit(S, H, f.y, r, side); fbcCheck(!(u > e), "closed end skipped", u, e); }
+#endif
+      } else {
+        bool zone = false; float uc = INFINITY, ut = INFINITY;
+        float lc, lt, ke;   // else short of uc - FOAM_CATCH (k B >= 0; ut unread: P's sign plays no part); then of uc's bound (lc <= uc)
+        if (!farFrom(side, u, f.y, r, FOAM_CATCH) && u > discFitLow(S, H, f.y, r, side) - FOAM_CATCH && (fizzEndLow(S, B, H, side, y, z, a, f.y, r, lc, lt, lidB, &ke), u > lc - FOAM_CATCH)) {
+          fizzEndSupport(S, B, H, side, f.y, r, ke, uc, ut, fizzEndLp(lidB, side));   // fizzEndLow's k
+          zone = u > uc - FOAM_CATCH;
+        }
+#ifdef FIZZ_BOUND_CHECK
+        else { float ec, et; fizzEndSupport(S, B, H, side, f.y, r, fizzEndKS(lidB, side, y, z, a, r, B, H, f.y), ec, et, fizzEndLp(lidB, side));
+          fbcCheck(!(u > ec - FOAM_CATCH), "endpoint zone skipped", u, ec - FOAM_CATCH); }
+#endif
+        if (zone) {   // its own endpoint zone: foam, or (no foam) it pops
+          if (!foamOn) { if (spring) fizzFree(f); else fizzScatterV(t, p, f, b, k, side < 0 ? 0 : 1); b.contact = 0; continue; }
+          FIZZ_PARK_HOOK(t, k, u, uc);
+          f.x = side * fmn(u, ut);
+          // the drain: stranded on arrival (the surface already sank more than its radius below it), or the monolayer full
+          const float r2 = r * r;
+          if (u - ut > r || foamA + r2 > foamCap) { fizzBurst(f, b, side); c = FIZZ_C_BURST; }
+          else { f.life = side * p.fizzFoamLife * (0.5f + frand()); foamA = foamA + r2; }
+        }
+      }
+    }
+    for (int s = -1; s <= 1; s += 2) {   // the other end (both, face up): the centre stays inside
+      if (s == side || f.life != 0) continue;
+      const float *const Ss = s > 0 ? t.fizzSurf : t.fizzSurfL;
+      const float u = s * f.x;
+      const bool openS = exposed & (s > 0 ? 1 : 2);
+      const float neg = openS ? fizzEndNegP(lidB, s, r) : 0.0f;   // the lid's P < 0: its target may sit below s S - h by -P
+      if (farFrom(s, u, f.y, r, neg)) {   // short of either bound below
+#ifdef FIZZ_BOUND_CHECK
+        const float *const Bs = s > 0 ? t.strokeR : t.strokeL; float ec, et;
+        if (openS) fizzEndSupport(Ss, Bs, H, s, f.y, r, fizzEndKS(lidB, s, y, z, a, r, Bs, H, f.y), ec, et, fizzEndLp(lidB, s)); else et = discFit(Ss, H, f.y, r, s);
+        fbcCheck(!(u > et), "other end skipped (least row)", u, et);
+#endif
+      } else if (!openS) {
+        if (u > discFitLow(Ss, H, f.y, r, s)) { const float lim = discFit(Ss, H, f.y, r, s); if (u > lim) { f.x = s * lim; c |= FIZZ_C_END; } }
+      } else if (u > discFitLow(Ss, H, f.y, r, s) - neg) {   // else short of its target (every row's L + P - h >= s S - h + min(0, P))
+        const float *const Bs = s > 0 ? t.strokeR : t.strokeL;
+        float lc, lt, ke; fizzEndLow(Ss, Bs, H, s, y, z, a, f.y, r, lc, lt, lidB, &ke);
+        if (u > lt) {   // else short of its target's bound (lt <= ut)
+          float uc, ut; fizzEndSupport(Ss, Bs, H, s, f.y, r, ke, uc, ut, fizzEndLp(lidB, s));
+          if (u > ut) f.x = s * ut;
+        }
+      }
+#ifdef FIZZ_BOUND_CHECK
+      else if (openS) { const float *const Bs = s > 0 ? t.strokeR : t.strokeL; float ec, et;
+        fizzEndSupport(Ss, Bs, H, s, f.y, r, fizzEndKS(lidB, s, y, z, a, r, Bs, H, f.y), ec, et, fizzEndLp(lidB, s));
+        fbcCheck(!(u > et), "other end skipped (discFitLow - neg)", u, et); }
+#endif
+    }
+    b.contact = c;
+  }
+  FS_ADD(FS_CYC_LOOP, lp0); FIZZ_PHASE_HOOK(t, 0);
+  FZ_T0(cd0);
+  if (spring) {   // stepFizzTube's cadence; a postponed birth (no room) keeps its one birth of credit
+    const int cap = fizzWant(p, len, agitation);
+    int live = 0;
+    for (int k = 0; k < t.fizzN; k++) if (t.fizz[k].v != 0) live++;
+    t.springClock += fmx(0, p.fizzSourceRate) * (1 + (agitation < 0.05f ? 0 : agitation)) * dt;
+    // a spring point without a span of the column (a column shorter than a mean bubble and both menisci there: just after
+    // the clock wrapped) waits, its credit kept: no draws, no postponed birth counted every step until the column holds one
+    const bool room = sxh > sxl;
+    int slot = 0;
+    while (t.springClock >= 1) {
+      if (live >= cap || !room) { t.springClock = 1; break; }
+      while (slot < t.fizzN && t.fizz[slot].v != 0) slot++;
+      if (slot == t.fizzN) { t.fizz[t.fizzN] = {0, 0, 0, 0, 0}; body[t.fizzN] = {0, 0, 0, {0, 0, 0}}; t.fizzN++; }
+      const bool born = springBirth(t) ? springSpawnV(t, p, t.fizz[slot], body[slot], slot) : fizzScatterV(t, p, t.fizz[slot], body[slot], slot, -1);
+      if (!born) { t.springClock = 1; break; }
+      t.springClock -= 1; live++;
+    }
+    while (t.fizzN > 0 && t.fizz[t.fizzN - 1].v == 0) t.fizzN--;
+  }
+  FS_ADD(FS_CYC_CADENCE, cd0); FIZZ_PHASE_HOOK(t, 1);
+  FZ_T0(se0);
+  if (park) settleFoam(t, p, U0, S, park, dt, false, 0, B, park * bx, by, bz);   // packs the foam over the surface plane (y, z) first, stacked only where blocked
+  FS_ADD(FS_CYC_SETTLE, se0); FIZZ_PHASE_HOOK(t, 2);
+}
 // One tube's step (idx): each tube steps only its own state, so two may step at once on two cores (main: each on the
 // core that renders it); stepFizz steps all, one after the other.
-FIZZ_IRAM void stepFizzTube(int idx, const Params &p, float dt, float along, float across, float agitation) {
+// The step's kernel (stepFizzTube, below: the pose first).
+FIZZ_IRAM void __attribute__((noinline)) stepFizzTubeK(int idx, const Params &p, float dt, float along, float across, float agitation, const Pose &pose) {
   FZ_T0(st0); if (idx == 1) FS_CNT(FS_STEPS, 1);   // a step: both tubes
+  if (p.vertical) { stepFizzVertical(tubeAt(idx), p, dt, pose, agitation); FS_ADD(FS_CYC, st0); return; }   // the pose alone: no along / across
   if (mirrored(p)) along = -along;   // fizz lives in the mirrored liquid frame (see drawTube)
   const float speed = p.fizzSpeed * (1 + 3 * agitation);
   const float up = sqrtExact(fmx(0.0f, 1 - along * along - across * across));
@@ -3677,6 +5161,7 @@ FIZZ_IRAM void stepFizzTube(int idx, const Params &p, float dt, float along, flo
   const float letGo = hold ? dt * (1 + 3 * agitation) / p.fizzFoamLife : 0;   // per-step chance a held bubble lets go
   {
     Tube &t = tubeAt(idx); const float len = t.fizzLen; const int H = t.H; const int exposed = t.fizzExposed;
+    t.bodyH = 0;   // the landscape kernel moves rows only: a later vertical step rebuilds the bodies (fizzBodiesFor)
     if (len <= 0) return;   // no liquid drawn yet: no surfaces
     FZ_T0(sp0);
     // The spring point: a mean bubble's centre as springSpawn places it (row sy, in the span sxl..sxh), dry once
@@ -3807,17 +5292,24 @@ FIZZ_IRAM void stepFizzTube(int idx, const Params &p, float dt, float along, flo
   }
   FS_ADD(FS_CYC, st0);
 }
-void stepFizz(const Params &pH, const Params &pM, float dt, float along, float across, float agitation) {
-  stepFizzTube(0, pH, dt, along, across, agitation); stepFizzTube(1, pM, dt, along, across, agitation);
+// The pose a tube's fizz is stepped with is fizzPhys's key light (FizzLook::fizzUp; sim stepFizzTube). Stored out of IRAM, in
+// this wrapper: in the kernel (inline or by a call) its code grew by 40..100 B, and IRAM is internal RAM.
+void stepFizzTube(int idx, const Params &p, float dt, float along, float across, float agitation, const Pose &pose) {
+  if (FizzLook *const l = tubeAt(idx).look) l->fizzUp = pose;   // (render_init allocates it)
+  stepFizzTubeK(idx, p, dt, along, across, agitation, pose);
+}
+void stepFizz(const Params &pH, const Params &pM, float dt, float along, float across, float agitation, const Pose &pose) {
+  stepFizzTube(0, pH, dt, along, across, agitation, pose); stepFizzTube(1, pM, dt, along, across, agitation, pose);
 }
 #if TUBE_COUNT == 3
-void stepFizz(const Params &pH, const Params &pM, const Params &pS, float dt, float along, float across, float agitation) {
-  stepFizz(pH, pM, dt, along, across, agitation); stepFizzTube(2, pS, dt, along, across, agitation);
+void stepFizz(const Params &pH, const Params &pM, const Params &pS, float dt, float along, float across, float agitation, const Pose &pose) {
+  stepFizz(pH, pM, dt, along, across, agitation, pose); stepFizzTube(2, pS, dt, along, across, agitation, pose);
 }
 #endif
 
 // Magnification for a bubble of radius r at float row y: mean of the row table over the rows the
 // pre-squashed sprite covers, iterated once (see sim fizzMag). Single-row reads snap between rows.
+#pragma GCC pop_options
 static float fizzMag(const float *mag, int H, float y, float r) {
   float m = 1;
   for (int it = 0; it < 2; it++) {
@@ -3887,7 +5379,8 @@ static float lensRow(float d, const Params &p) {
 // Cox–Voinov. side = across follower (sag ∝ Bond number), cap = wobble, k = per-end short-column limit
 // (sim capScale).
 #define MENISCUS_SAG_K 1.0f
-CapShape Tube::capShape(const Params &p, float len, float tilt, float side, float cap, float pin, float lineV) const {
+// Pinned like the fizz stepping (no fused multiply-add): its shape feeds the fizz's frame inputs (drawTube).
+__attribute__((optimize("fp-contract=off"))) CapShape Tube::capShape(const Params &p, float len, float tilt, float side, float cap, float pin, float lineV) const {
   const ContactLeads cl = contactLeads(p, len, tilt, MM_PER_PX_AT(TUBE_PX_SCALE(idx)));
   const float R = cl.R, rad = (float)M_PI / 180, PI = (float)M_PI;
   // the held ring's lead inside the band, back to its angle (lead = R·tan(pi/4 - theta/2))
@@ -3941,10 +5434,71 @@ inline float Tube::wallXL(int ry, float xs, float tanA, const CapShape &c) const
   const float yc = (H - 1) / 2.0f;
   return xs + fmn(1, xs / 8) * (tanA * (ry - yc) - c.k * wallCap(ry, c));
 }
+// Desk view (sim lidSlope, docs/tilted-fizz-deskview.md): the lid's slope T = tan tau + tan(e - tau), tau = the stand's
+// back tilt (TubeState.backTilt), e = viewElevation; 0 = off (landscape, or viewElevation 0).
+// lidAngles: tau clamped to poseBackTilt's range (t) and delta = e - t, the view's elevation above the screen normal,
+// at most LID_DELTA_MAX: tipped forward past e - 75 deg the eye would graze the glass (tan delta -> inf at 90 deg: T and
+// the fizz's 1 / cos delta blow up); bounded there, continuous in tau, used by T and the fizz alike (fizzLidOf).
+#define LID_DELTA_MAX 75.0f
+// delta for a tilt t: the eye's elevation e (not keyed: a positive e stays positive) less t, at most LID_DELTA_MAX (sim
+// lidDeltaOf): the law and the rows take it for the keyed t (Astra review 6: keyed independently, t and delta could cancel
+// to a zero slope at a small positive e).
+static inline float lidDeltaOf(const Params &p, float t) {
+  const float rad = (float)M_PI / 180, e = fmn(80, p.viewElevation) * rad;
+  return fmn(e - t, LID_DELTA_MAX * rad);
+}
+static inline void lidAngles(const Params &p, float tau, float &t, float &d) {
+  const float rad = (float)M_PI / 180, hi = BACK_TILT_MAX_DEG * rad;
+  t = fmn(hi, fmx(-hi, tau)); d = lidDeltaOf(p, t);   // poseBackTilt's range (signed: < 0 forward)
+}
+// The viewing angle is unknown: the lid assumes the eye at viewElevation e and scales with the stand's tilt tau (sim
+// lidSlope): far back the eye sits below the screen normal and looks along the tube's end, the capillary-held end
+// meniscus edge-on, so the lid fades out, 1 - smoothstep(lo, lo + LID_BACK_FADE_W, tau), lo = min(e + LID_BACK_FADE0,
+// BACK_TILT_MAX_DEG - LID_BACK_FADE_W): the fade ends by tau's clamp (e > 20: it would stop part-way, a lid left face up);
+// e <= 20 (the user's look): lo = e + LID_BACK_FADE0 as before, bit for bit (the branch is picked in degrees);
+// tipped forward (the user tilts it to look in) it grows, 1 + LID_FWD_GAIN smoothstep(0, LID_FWD_FULL, -tau).
+#define LID_BACK_FADE0 -5.0f
+#define LID_BACK_FADE_W 30.0f
+#define LID_FWD_GAIN 0.2f
+#define LID_FWD_FULL 30.0f
+static inline float lidSmooth(float x) { const float t = clampf(x, 0, 1); return t * t * (3 - 2 * t); }
+// The presentation's fade and gain (back x fwd, in [0, 1.2]; sim lidFade): the drawn lid is the keyed pose's rows times
+// this (lidK), never divided by a keyed slope.
+static inline void lidFadeTerms(const Params &p, float tau, float &t, float &d, float &back, float &fwd) {
+  const float rad = (float)M_PI / 180, e = fmn(80, p.viewElevation) * rad;
+  lidAngles(p, tau, t, d);
+  const float loMax = BACK_TILT_MAX_DEG - LID_BACK_FADE_W, lo = fmn(80, p.viewElevation) + LID_BACK_FADE0 <= loMax ? e + LID_BACK_FADE0 * rad : loMax * rad;
+  back = 1 - lidSmooth((t - lo) * (1 / (LID_BACK_FADE_W * rad)));
+  fwd = 1 + LID_FWD_GAIN * lidSmooth(-t * (1 / (LID_FWD_FULL * rad)));
+}
+static inline float lidSlope(const Params &p, float tau) {
+  if (!p.vertical || !(p.viewElevation > 0)) return 0;
+  float t, d, back, fwd; lidFadeTerms(p, tau, t, d, back, fwd);
+  const float geo = tanf(t) + tanf(d);
+  return fmx(1e-6f, geo * back * fwd);   // on stays on (a faded lid is a flat line, not the side view's band: no jump)
+}
+static inline float lidFade(const Params &p, float tau) {
+  float t, d, back, fwd; lidFadeTerms(p, tau, t, d, back, fwd);
+  return back * fwd;
+}
 
 
+// applyLens's nearest-row map (shown row yd shows drawn row src[yd]), float32 step by step, no fused multiply-add (the LCD
+// build contracts float products into madd.s by default: H 25, lens 0.25 / curve 0.5 then picked another row on the board
+// than the sim's float32 map, render.ts lensSourceRows, and the host's). On / pos: the lens is on, its curve positive.
+static void __attribute__((noinline, optimize("fp-contract=off"))) lensRowMap(const Params &p, int H, int16_t *src, bool &on, bool &pos) {
+  float lens = clampf(p.lens, -1, 1), curve = clampf(p.lensCurve, -3, 3);
+  float signedCurve = lens < 0 ? -curve : curve, strength = fabsf(lens);
+  on = !(strength == 0 || signedCurve == 0); pos = signedCurve > 0;
+  float exponent = signedCurve > 0 ? 1 + signedCurve * 2 : 1 / (1 - signedCurve * 2);
+  for (int yd = 0; yd < H; yd++) {
+    float d = (yd + 0.5f - H / 2.0f) / (H / 2.0f), u = fabsf(d);
+    float s = (d < 0 ? -1 : 1) * ((1 - strength) * u + strength * powf(u, exponent));
+    src[yd] = (int16_t)clampf(ffloor(H / 2.0f + s * H / 2.0f), 0, H - 1);
+  }
+}
 void Tube::buildRowCache(const Params &p, uint32_t gen) {
-  if (rc.valid && rc.gen == gen && rc.H == H) return;
+  if (rc.valid && rc.gen == gen && rc.H == H) { if (rc.shadeY0 != baseY) buildShade(p); return; }
   rc.valid = true; rc.gen = gen; rc.H = H;
   markSourceRows(H, p.tickLens, rc.tickWet);
   markSourceRows(H, p.tickDryLens, rc.tickDry);
@@ -3959,17 +5513,8 @@ void Tube::buildRowCache(const Params &p, uint32_t gen) {
     }
   }
   lensMagRows(p, rc.mag);
-  {
-    float lens = clampf(p.lens, -1, 1), curve = clampf(p.lensCurve, -3, 3);
-    float signedCurve = lens < 0 ? -curve : curve, strength = fabsf(lens);
-    rc.lensOn = !(strength == 0 || signedCurve == 0); rc.lensPos = signedCurve > 0;
-    float exponent = signedCurve > 0 ? 1 + signedCurve * 2 : 1 / (1 - signedCurve * 2);
-    for (int yd = 0; yd < H; yd++) {
-      float d = (yd + 0.5f - H / 2.0f) / (H / 2.0f), u = fabsf(d);
-      float s = (d < 0 ? -1 : 1) * ((1 - strength) * u + strength * powf(u, exponent));
-      rc.lensSrc[yd] = (int16_t)clampf(ffloor(H / 2.0f + s * H / 2.0f), 0, H - 1);
-    }
-  }
+  lensRowMap(p, H, rc.lensSrc, rc.lensOn, rc.lensPos);
+  buildShade(p);
   const float yc = (H - 1) / 2.0f;
   rc.boreR = boreR(p);
   // wall-band ease (sim boreRow): D = outer / bore radius, eased from a0 onto 1 at the outer edge
@@ -3995,6 +5540,7 @@ void Tube::buildRowCache(const Params &p, uint32_t gen) {
   }
   RGB hi888 = ambientize(scale(hexToRgb(p.liquidHi), p.brightness * p.liquidBright), ambientBodyL(p), ambientAmt(p));
   rc.hiC = q(hi888);
+  { const float l = luma(hi888); rc.blickN = q({l, l, l}); }   // the blick: no hue, the old liquidHi blick's brightness (sim)
   // pure liquid colour (no transparency mix) halfway to the highlight: brighter and more saturated than the body
   RGB liquid888 = scale(hexToRgb(p.liquid), p.brightness * p.liquidBright);
   rc.lensC = q(mix(liquid888, hi888, 0.55f));
@@ -4017,6 +5563,237 @@ void Tube::applyLens(const Params &p) {
   }
 }
 
+// The per-group sums of one rebuild (single precision, every operation rounded: sim edgeShadeRows Math.fround; no fused
+// multiply-add): rays landing on the drawn tube (J: RodRays j for the tube's parity, j < groups; past TIR never), rows
+// from `plateau` on pooled into group `plateau`; w = min(r cE, 1) = sqrt(min(x / x_e, 1)) (cE infinite: x_e 0, every
+// ray at the edge's target), the target L* = Lc - D w^q2, its luminance Y_t, num += tau Y_t, den += tau^2.
+static void __attribute__((noinline, optimize("fp-contract=off"))) rodSums(const RodRays &ry, const int16_t *J, int groups, int plateau, float cE, float Lc,
+                                                                          float D, int q2, float *num, float *den) {
+  const float k116 = (float)(1.0 / 116), k903 = (float)(27.0 / 24389);
+  for (int j = 0; j <= plateau; j++) num[j] = den[j] = 0;
+  for (int i = 0; i < ROD_RAYS; i++) {
+    int j = J[i];
+    if (j >= groups) continue;   // off the drawn tube, past TIR (ROD_NOROW)
+    if (j > plateau) j = plateau;
+    float w = ry.r[i] * cE; if (w > 1.0f) w = 1.0f;
+    float vq = w;
+    for (int m = 1; m < q2; m++) vq = vq * w;
+    const float L = Lc - D * vq;
+    float Y;
+    if (L > 8.0f) { const float t = (L + 16.0f) * k116; Y = t * t * t; } else Y = L * k903;
+    num[j] = num[j] + ry.tau[i] * Y; den[j] = den[j] + ry.tau2[i];
+  }
+}
+// The code factor of a linear panel factor a (gamma 2.2: F^2.2 = a, i.e. F^11 = a^5), fixed 24-step bisection.
+static double rodGammaInv(double a) {
+  if (!(a > 0)) return 0;
+  if (a >= 1) return 1;
+  const double a2 = a * a, a5 = a2 * a2 * a;
+  double lo = 0, hi = 1;
+  for (int i = 0; i < 24; i++) {
+    const double m = (lo + hi) / 2, m2 = m * m, m4 = m2 * m2, m8 = m4 * m4;
+    if (m8 * m2 * m < a5) lo = m; else hi = m;
+  }
+  return (lo + hi) / 2;
+}
+// The edge end's lightness (sim render.ts rodLightness / rodLightnessInv, the same operations): CIE L* of the code factor
+// F on the gamma 2.2 panel, Y = F^2.2 (Y^5 = F^11) and Y^(1/3) by fixed 32-step bisections; and the code factor of a
+// lightness L (Y exact, then rodGammaInv).
+static double rodLightness(double F) {
+  if (!(F > 0)) return 0;
+  if (F >= 1) return 100;
+  const double F2 = F * F, F4 = F2 * F2, F11 = F4 * F4 * F2 * F;
+  double lo = 0, hi = 1;
+  for (int i = 0; i < 32; i++) { const double m = (lo + hi) / 2, m2 = m * m; if (m2 * m2 * m < F11) lo = m; else hi = m; }
+  const double Y = (lo + hi) / 2;
+  if (!(Y > 216.0 / 24389)) return Y * (24389.0 / 27);
+  lo = 0; hi = 1;
+  for (int i = 0; i < 32; i++) { const double m = (lo + hi) / 2; if (m * m * m < Y) lo = m; else hi = m; }
+  return 116 * ((lo + hi) / 2) - 16;
+}
+static double rodLightnessInv(double L) {
+  if (!(L > 8)) return rodGammaInv(L * 27 / 24389);
+  const double t = (L + 16) / 116;
+  return rodGammaInv(t * t * t);
+}
+// Edge shade factors (sim edgeShadeRows) for the tube at canvas rows [baseY, baseY + H): the perceptual profile of
+// docs/edge-shade-session/astra-model.md section 3, the same operations in the same order on both sides (doubles; the
+// ray sums in single precision, rodSums), fixed steps.
+// Target lightness along the apparent offset x: L*(x) = Lc - (Lc - Le) min(x / x_e, 1)^q, Le = 100 (1 - s), Lc = 100 -
+// 12 s (s edgeShade, q edgeShadeShape in half steps: sqrt and products), x_e the inner ray of the fold cover's row dP
+// (edgeShadeFold, as before); Y_t its CIE luminance. Each panel row's group (rays that land on it, rows from the row
+// boundary nearest dP on are one pooled group, the plateau) takes the least-squares linear factor a = sum tau Y_t / sum
+// tau^2, its code factor F = clip(a^(1/2.2), 1 - s, 1); a row no ray reaches the plateau's (an empty plateau 1 - s:
+// a tube shorter than one row past the cut). Rays off the drawn tube and past TIR count nowhere. A canvas row covers the panel's
+// rows [bs(y), bs(y + 1)) (display_lcd316.cpp bStart; one each at 320 and on the AMOLED): its factor the mean of
+// theirs, T = 256 - round(256 F). The edge end first (edgeShadeEnd e, edgeShadeEndWidth w), on each panel row r rows in
+// from the outermost (its own group, also inside the pooled plateau), in L*: b the last row of the run from the edge
+// whose rounded F0 equals the edge's (the old grey band), W = max(w (b + 1), 1) rows, D = (1 - min(r / W, 1))^2, target
+// L*_r = L*(F0_r) - (L*(F0_r) - L*(F0_0) (1 - 0.75 e)) D, F_r = min(F(L*_r), F0_r) (rodLightness); rows from W on and
+// e 0: F0 as is. Shading on with either strength (F0 1 at edgeShade 0). Again with the row cache (gen) and when the
+// tube moves; ~ROD_RAYS ray steps a tube.
+void Tube::buildShade(const Params &p) {
+  rc.shadeY0 = baseY;
+#ifdef BOARD_LCD316
+  const int R = LCD_PANEL_H;
+#else
+  const int R = PANEL_H;
+#endif
+  auto bs = [&](int y) { return (y * R + PANEL_H - 1) / PANEL_H; };
+  const float k = p.edgeShade > 0 ? p.edgeShade < 1 ? p.edgeShade : 1.0f : 0.0f;
+  const float fold = !(p.edgeShadeFold == p.edgeShadeFold) ? 0.4f : p.edgeShadeFold < 0 ? 0.0f : p.edgeShadeFold > 1 ? 1.0f : p.edgeShadeFold;
+  const float sh = !(p.edgeShadeShape == p.edgeShadeShape) ? 1.5f : p.edgeShadeShape < 0.5f ? 0.5f : p.edgeShadeShape > 3 ? 3.0f : p.edgeShadeShape;
+  const int q2 = (int)floorf(sh * 2 + 0.5f);   // half steps (clamped before the cast); a stored NaN: 1.5
+  const float e = p.edgeShadeEnd > 0 ? p.edgeShadeEnd < 1 ? p.edgeShadeEnd : 1.0f : 0.0f;   // (a NaN: 0)
+  const float ew = !(p.edgeShadeEndWidth == p.edgeShadeEndWidth) ? 1.0f : p.edgeShadeEndWidth < 0.05f ? 0.05f : p.edgeShadeEndWidth > 1 ? 1.0f : p.edgeShadeEndWidth;
+  const int p0t = bs(baseY), p1t = bs(baseY + H), span = p1t - p0t;
+  const double c = (p0t + p1t) / 2.0, pitch = shadePitch(), o = span % 2 == 0 ? 0.5 : 0.0;
+  rc.shadeOn = k > 0 || e > 0;
+  RodCache &rd = *rod;
+  if (rc.shadeOn && !(rd.y0 == baseY && rd.H == H && rd.k == k && rd.fold == fold && rd.q2 == q2 && rd.end == e && rd.endW == ew)) {
+    const int64_t t0 = SHADE_NOW();
+    const double s = k;
+    if (rd.cutFold != fold) {   // (a strength or shape drag keeps them)
+      double d = rodScreen(rodSF + (double)fold * (rodST - rodSF), rodR, ROD_GAP_MM, ROD_N);
+      if (!(d > 0)) d = 0;   // a cover reaching past the fold-back's turn through the centre: the whole tube at full depth
+      rd.dP = d; rd.sE = d > 0 ? rodInner(d, rodR, ROD_GAP_MM, ROD_N, rodSF) : 0; rd.cutFold = fold;
+    }
+    const double dP = rd.dP, sE = rd.sE;
+    int plateau = (int)floor(dP / pitch - o + 1.0); if (plateau < 0) plateau = 0;   // the row boundary nearest dP
+    const int groups = (span + 1) / 2;
+    if (plateau > groups) plateau = groups;
+    if (groups >= ROD_GROUPS) abort();   // cannot happen (ROD_GROUPS): a tube taller than the strip
+    rodSums(*rays, rays->j[span % 2], groups, plateau, sE > 0 ? (float)sqrt(1 / sE) : INFINITY, (float)(100 - 12 * s),
+            (float)((100 - 12 * s) - 100 * (1 - s)), q2, rd.num, rd.den);
+    auto solve = [&](int j, double empty) {
+      if (!(rd.den[j] > 0)) return empty;
+      const double F = rodGammaInv((double)rd.num[j] / (double)rd.den[j]);
+      return F < 1 - s ? 1 - s : F > 1 ? 1 : F;
+    };
+    rd.F[plateau] = solve(plateau, 1 - s);
+    for (int j = 0; j < plateau; j++) rd.F[j] = solve(j, rd.F[plateau]);
+    for (int j = 0; j < groups; j++) rd.G[j] = rd.F[j < plateau ? j : plateau];
+    if (e > 0 && groups > 0) {   // the edge end, binary64 in the spec's order (no contraction: the file's fp flags)
+      const int top = groups - 1;
+      const double K0 = floor(256 * rd.G[top] + 0.5);
+      int b = 0;
+      while (b < top && floor(256 * rd.G[top - b - 1] + 0.5) == K0) b++;
+      double W = (double)ew * (b + 1); if (W < 1) W = 1;
+      const double Le = rodLightness(rd.G[top]) * (1 - 0.75 * (double)e);   // never black: e 1 = a quarter of the band's L*
+      for (int r = 0; r <= top && r < W; r++) {
+        const double u = 1 - r / W, D = u * u, F0 = rd.G[top - r], L0 = rodLightness(F0);
+        const double F = rodLightnessInv(L0 - (L0 - Le) * D);
+        if (F < F0) rd.G[top - r] = F;
+      }
+    }
+    rd.plateau = plateau;
+    rd.y0 = baseY; rd.H = H; rd.k = k; rd.fold = fold; rd.q2 = q2; rd.end = e; rd.endW = ew;
+    const uint32_t us = (uint32_t)(SHADE_NOW() - t0);
+    shadeBuildUs[idx] = us; if (us > shadeBuildMaxUs[idx]) shadeBuildMaxUs[idx] = us; shadeBuilds[idx]++;
+  }
+  for (int y = 0; y < H; y++) {
+    int T = 0;
+    if (rc.shadeOn) {
+      const int p0 = bs(baseY + y), p1 = bs(baseY + y + 1);
+      double sum = 0;
+      for (int q = p0; q < p1; q++) {
+        const int j = (int)floor(fabs(q + 0.5 - c) - o + 0.5);   // < groups
+        sum += rd.G[j];
+      }
+      T = 256 - (int)floor(256 * (sum / (p1 - p0)) + 0.5);
+    }
+    rc.shadeT[y] = (uint16_t)T;
+  }
+  // Folded per drawn row (RowCache shadeF / postT / lensMap); sim edgeShadeFold the same.
+  rc.shadeVer++; rc.shadeConf = false; rc.spareN = 0; rc.spareS0 = (H + 7) & ~7; rc.spareOk = true;
+  for (int y = 0; y < H; y++) rc.postT[y] = 0;
+  if (!rc.lensOn) { memcpy(rc.shadeF, rc.shadeT, H * sizeof(uint16_t)); return; }
+  for (int y = 0; y < H; y++) rc.shadeF[y] = 0xffff;
+  for (int y = 0; y < H; y++) {   // a drawn row takes the lightest factor of its shown rows
+    uint16_t &t = rc.shadeF[rc.lensSrc[y]];
+    if (t == 0xffff || rc.shadeT[y] < t) t = rc.shadeT[y];
+  }
+  for (int y = 0; y < H; y++) if (rc.shadeF[y] == 0xffff) rc.shadeF[y] = 0;   // no shown row: never seen
+  // A darker shown row of a conflict: its drawn row (folded at the lighter factor F) darkened on by postT, the rest of
+  // the way: (256 - postT) / 256 = (256 - T) / (256 - F), rounded (one more rounding step, sim the same). As spare rows
+  // from a whole 8-row boundary past the tube (the tiles' DMA writes whole 4-row tiles: no cache line shared with
+  // them), within the strip's TUBE_HEIGHT_MAX rows.
+  for (int y = 0; y < H; y++) {
+    const int s = rc.lensSrc[y], F = rc.shadeF[s], T = rc.shadeT[y];
+    rc.lensMap[y] = (int16_t)s;
+    if (T == F) continue;   // (every shown row of a row without a conflict)
+    const int base = 256 - F, keep = 256 - T;   // base > keep >= 0 (F < T <= 256)
+    rc.postT[y] = (uint16_t)(256 - (keep * 256 + base / 2) / base);
+    rc.shadeConf = true;
+    rc.lensMap[y] = (int16_t)(rc.spareS0 + rc.spareN++);
+  }
+  rc.spareOk = rc.spareS0 + ((rc.spareN + TILE_ROWS - 1) & ~(TILE_ROWS - 1)) <= TUBE_HEIGHT_MAX;   // whole tiles (tile_put)
+}
+
+// One row toward black by the channel tables of edgeShade (strip byte order: v = bswap(c), so R5 sits in bits 3..7,
+// G in bits 0..2 (high 3) and 13..15 (low 3), B5 in bits 8..12), from src into dst (the same row, or a spare row).
+// Two pixels a word where both rows are 4-byte aligned (820-px canvases: every strip and tile row), else one at a time.
+TUBE_IRAM static void __attribute__((noinline)) shadeRow(uint16_t *dst, const uint16_t *src, int n, const uint16_t *lut) {
+  const uint16_t *const lr = lut, *const lg = lut + 32, *const lb = lut + 96;
+  int x = 0;
+  if (!(((uintptr_t)src | (uintptr_t)dst) & 2)) {
+    const uint32_t *s = (const uint32_t *)src; uint32_t *d = (uint32_t *)dst;
+    for (int i = 0, e = n >> 1; i < e; i++) {
+      const uint32_t w = s[i];
+      const uint32_t a = lr[(w >> 3) & 31] | lg[((w & 7) << 3) | ((w >> 13) & 7)] | lb[(w >> 8) & 31];
+      const uint32_t b = lr[(w >> 19) & 31] | lg[((w >> 13) & 0x38) | (w >> 29)] | lb[(w >> 24) & 31];
+      d[i] = a | b << 16;
+    }
+    x = n & ~1;
+  }
+  for (; x < n; x++) {
+    const uint32_t v = src[x];
+    dst[x] = lr[(v >> 3) & 31] | lg[((v & 7) << 3) | (v >> 13)] | lb[(v >> 8) & 31];
+  }
+}
+// Row src blended toward black by t into row dst (sim applyEdgeShade's blend565T(c, 0, t) as per-channel tables, the
+// same integers: out8 = (in8 (256 - t) + 128) >> 8, in8 the channel expanded to 8 bits).
+void Tube::shadeRowTo(uint16_t *d, const uint16_t *s, int t) {
+  if (t <= 0) { if (d != s) memcpy(d, s, PANEL_W * 2); return; }
+  if (t >= 256) { memset(d, 0, PANEL_W * 2); return; }
+  if (t != shadeLutT) {
+    const int k = 256 - t;
+    for (int c = 0; c < 32; c++) {
+      const int o = (((c << 3) | (c >> 2)) * k + 128) >> 11;   // 5-bit channel out
+      shadeLutS[c] = (uint16_t)(o << 3); shadeLutS[96 + c] = (uint16_t)(o << 8);
+    }
+    for (int c = 0; c < 64; c++) {
+      const int o = (((c << 2) | (c >> 4)) * k + 128) >> 10;   // 6-bit
+      shadeLutS[32 + c] = (uint16_t)((o >> 3) | ((o & 7) << 13));
+    }
+    shadeLutT = t;
+  }
+  shadeRow(d, s, PANEL_W, shadeLutS);
+}
+// The darker shown rows of a conflict (RowCache postT), on the strip after a strip lens: each row in place.
+void Tube::postShade() {
+  for (int y = 0; y < H; y++) if (rc.postT[y]) { uint16_t *const r = FB + (size_t)y * PANEL_W; TCLIP(r, PANEL_W); shadeRowTo(r, r, rc.postT[y]); }
+}
+// The push applies the lens (lensOut): the darker shown rows of a conflict as copies at the spare rows lensMap points to,
+// for the drawn rows [r0, r1) of rows `rows` (FB's: the band's tile, or the strip), written to the strip `strip`.
+void Tube::spareRows(uint16_t *strip, const uint16_t *rows, int r0, int r1) {
+  for (int y = 0; y < H; y++) if (rc.postT[y] && rc.lensSrc[y] >= r0 && rc.lensSrc[y] < r1)
+    shadeRowTo(strip + (size_t)rc.lensMap[y] * PANEL_W, rows + (size_t)rc.lensSrc[y] * PANEL_W, rc.postT[y]);
+}
+
+// ShadePal from the palette, its band rows and the row cache's colours, each darkened by its row's factor.
+void Tube::buildShadePal() {
+  ShadePal &sp = *palS; const PalCache &pc = *palCache;
+  for (int y = 0; y < H; y++) {
+    const int T = rc.shadeF[y];
+    sp.rows[y] = shade565(pal.rows[y], T); sp.tubeBackRows[y] = shade565(pal.tubeBackRows[y], T);
+    sp.bubbleIn[y] = shade565(pal.bubbleIn[y], T); sp.bubbleRim[y] = shade565(pal.bubbleRim, T);
+    sp.hiC[y] = shade565(rc.hiC, T); sp.toneC[y] = shade565(rc.toneC, T);
+    sp.bandInner[y] = shade565(pc.bandInner[y], T); sp.bandRimC[y] = shade565(pc.bandRimC[y], T);
+  }
+  sp.valid = true; sp.palVer = pal.ver; sp.shadeVer = rc.shadeVer;
+}
+
 // `remaining`: liquid at the right end, draining. Its base is rendered in a mirrored frame, then
 // flipped before panel-coordinate marks and bubbles are composited.
 // Edge-effect blend tables: (row, k) -> 565, a function of the palette and lightK only. Rebuilt when
@@ -4024,20 +5801,23 @@ void Tube::applyLens(const Params &p) {
 // Front brightening has no table (frontBright is wider than EFFECT_MAX in practice); it takes the direct path below.
 // glow: blend(tubeBack, row, min(1, t*t*glowStrength*lightK)) as 565; front: alphaT(min(1, t*t*0.85*lightK*rowK)).
 // Index [ry * EFFECT_MAX + k]. Returns nullptr when the effect is wider than the table (caller computes directly).
-const uint16_t *Tube::effectTable(EffectTable &T, const Params &p, const Palette &pal, uint32_t gen, float lightK, bool glow) const {
+const uint16_t *Tube::effectTable(EffectTable &T, const Params &p, const uint16_t *back, const uint16_t *rows, uint32_t gen, float lightK, bool glow) const {
   int n = glow ? (int)fceil(p.edgeGlow) : (int)p.frontBright;
   if (n > EFFECT_MAX) return nullptr;
-  if (T.valid && T.gen == gen && T.H == H && T.lightK == lightK) return T.c;
-  T.valid = true; T.gen = gen; T.H = H; T.lightK = lightK;
+  const uint32_t sv = rc.shadeOn ? rc.shadeVer : 0, pv = rc.shadeOn ? pal.ver : 0;   // the shaded rows (ShadePal) are their own key
+  if (T.valid && T.gen == gen && T.H == H && T.lightK == lightK && T.sv == sv && T.pv == pv) return T.c;
+  T.valid = true; T.gen = gen; T.H = H; T.lightK = lightK; T.sv = sv; T.pv = pv;
   for (int ry = 0; ry < H; ry++) for (int k = 0; k < n; k++) {
     uint16_t *o = T.c + ry * EFFECT_MAX + k;
-    if (glow) { float t = 1 - k / p.edgeGlow; *o = blend565(pal.tubeBackRows[ry], pal.rows[ry], fmn(1, t * t * p.glowStrength * lightK)); }
+    if (glow) { float t = 1 - k / p.edgeGlow; *o = blend565(back[ry], rows[ry], fmn(1, t * t * p.glowStrength * lightK)); }
     else { float t = 1 - (k + 1) / p.frontBright; *o = (uint16_t)alphaT(fmn(1, t * t * 0.85f * lightK * pal.rowK[ry])); }
   }
   return T.c;
 }
 
-void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, int ticksN) {
+// No fused multiply-add here (its pixel kernels keep theirs): the fizz's frame inputs it publishes (fizzSurf / strokes,
+// fizzLen, the lid) are then the host's, so the board's fizz state matches the host's (`X`, check_fizz_steps HARNESS).
+__attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, int ticksN) {
   TU_T0();
   TubeState s = st;
   const bool mir = mirrored(p);
@@ -4066,15 +5846,71 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
 
   int softW = p.edgeSoft > 0 ? (int)fmx(1, jround(p.edgeSoft)) : 0;
   const bool traceMode = p.traces && p.traceAmount > 0 && st.trace;
+  // The edge shade folded in (RowCache shadeF): the base stages draw from ShadePal, the marks darken their own colours by
+  // the drawn rows' factors (Mark::shade, shF); the shown rows of a conflict take their own after the lens (postShade /
+  // spareRows).
+  const ShadePal *const sp = rc.shadeOn ? palS : nullptr;
+  shF = rc.shadeOn ? rc.shadeF : nullptr;
+  const uint16_t *const bRows = sp ? sp->rows : pal.rows, *const bBack = sp ? sp->tubeBackRows : pal.tubeBackRows;
 
   // Cached edge geometry, before the residue backing and liquid body.
   const int16_t *capX0 = rc.capX0;
+  // Desk view (sim drawTube): the time edge is the lid's front contact line; its height per row goes to strokeR until the
+  // band facts below (which keep it where the lid is drawn). One sqrtf a row.
+  // The back line keeps the time: the ring normalised by its whole centre-row lead k (h - cap) (its row shape kept), its
+  // apex at xe. The lid (back line - front line) is budgeted: the back line never behind the home profile and the lid
+  // only what is left between them, so home <= front <= back on every row, a zero-width row too (a short slug under a
+  // tall lid: its edge rows sit home = front = back), and shrinking to nothing as the time edge closes against the end glass (fizzExposed: xe
+  // >= L - 0.5), over 2 R tan tau of fill: the fill over which the level plane meets the glass (at least 1 px).
+  const float lidT = mir || !(hasLiquid && p.surfaceBand > 0) ? 0.0f : lidSlope(p, st.backTilt), lidR = rc.boreR, lidYc = (H - 1) / 2.0f;   // only where the band is drawn
+  float lidTau = 0, lidDelta = 0, lidEnd = 1;
+  if (lidT > 0) { lidAngles(p, st.backTilt, lidTau, lidDelta); lidEnd = clampf((L - 0.5f - xe) / fmx(1, 2 * lidR * fabsf(tanf(lidTau))), 0, 1); }
+  fizzLidT = lidT; fizzLidTau = lidT > 0 ? lidTau : 0; fizzLidDelta = lidT > 0 ? lidDelta : 0;   // the stepper's lid inputs (with strokeR)
+  { LidFoam lf; lid = fizzLidOf(fizzLidT, fizzLidTau, fizzLidDelta, boreR(p), lf);
+    if (look) { look->lfSq = lf.a < 1 ? lf.a : 1.0f; look->lfRefl = lf.R; look->lfHz = lf.hz; look->lfWb = lf.wb; fizzFloatFrame(*look, p, lf, lid); } }
+  // The liquid under the lid (lid_law.h; docs/lid-fill/model.md): its law when the pose's step or the look changed, and its
+  // rows through the thick glass (lidRowsBuild: front / back line and the chord share q per row) when the pose's step or
+  // the geometry changed. The drawn lid takes the rows' shape at the drawn slope, k = lidT / tg, about the ring xw - k sB0
+  // (the back line's centre apex where it was). Sim the lid block of step 1.
+  float *const lidQ = lidT > 0 ? lidLaw->q : nullptr;
+  float lidK = 0;
+  // the key light's colour: white through the panel dimmer (sim blickC / lidGlossN; the fizz's pinpoint, the lid's light)
+  const uint16_t lightC = q({255 * p.brightness, 255 * p.brightness, 255 * p.brightness});
+  if (lidT > 0) {
+    // built for the pose's step (lidKey: held against the IMU's noise), the contact angle and the transparency
+    LidLawState &ls = *lidLaw;
+    const float kT = lidKey(lidTau, ls.key[0]), kD = lidDeltaOf(p, kT);   // delta from the unkeyed e (review 6)
+    // the law (its dS takes the back glass's thickness, Ro / r) and the rows with their light (glR: from the law's zc /
+    // cth too), both when anything of the key changed (sim)
+    if (!(ls.key[0] == kT && ls.key[1] == kD && ls.key[2] == p.contactAngle && ls.key[3] == p.liquidTransparency && ls.keyG[0] == lidR &&
+          ls.keyG[1] == lidYc && ls.keyG[2] == (float)H)) {
+      lidLawBuild(ls.law, kT, kD, p.contactAngle, p.liquidTransparency, lidYc > lidR ? lidYc / lidR : 1.0f);
+      lidRowsBuild(ls.sF, ls.sB, ls.q, ls.glR, H, ls.rk, ls.law, kT, kD, lidR, lidYc, ls.uS);
+    }
+    ls.key[0] = kT; ls.key[1] = kD; ls.key[2] = p.contactAngle; ls.key[3] = p.liquidTransparency;
+    ls.keyG[0] = lidR; ls.keyG[1] = lidYc; ls.keyG[2] = (float)H;
+    lidK = lidFade(p, st.backTilt);   // the presentation's bounded fade / gain: the rows are the keyed pose's px
+    // the back contact band's width (by the meniscus rise) and the light's colour (sim lidRimPx / lidGlossN)
+    ls.rimW = lidRimW(ls.law, lidR); ls.gloss = lightC;
+  }
   for (int ry = 0; ry < H; ry++) {
-    float ex = edgeX(ry, xe, tanR, capR);
-    float exL = p.freeLiquid ? edgeXL(ry, xs, tanL, capL) : 0;
+    float ex;
+    const float exL = p.freeLiquid ? edgeXL(ry, xs, tanL, capL) : 0;
+    if (lidT > 0) {
+      const LidLawState &ls = *lidLaw;
+      const float xw = wallX(ry, xe, tanR, capR) - capR.k * (capR.h - capR.cap), ring = xw - lidK * ls.rk.sB0, sF = ls.sF[ry];
+      if (fabsf(ry - lidYc) <= lidR) {   // inside the bore: front and back line
+        const float xb = fmx(exL, ring + lidK * ls.sB[ry]);   // the back line, never behind the home profile
+        const float w = fmn((lidK * fmx(0, ls.sB[ry] - sF)) * lidEnd, fmx(0, xb - exL));   // the lid: what is left of the body
+        ex = xb - w; strokeR[ry] = w;
+      } else {   // past the bore (seen through the glass only): no lid, the body's edge the front line carried outward
+        ex = fmx(exL, ring + lidK * (ls.rk.sFr + (sF - ls.rk.sFr) * lidEnd)); strokeR[ry] = 0;
+      }
+    } else ex = edgeX(ry, xe, tanR, capR);
     edges[ry] = ex; edgesL[ry] = exL;
     fizzSurf[ry] = ex - xs; fizzSurfL[ry] = exL - xs;   // surface fronts for stepFizz (foam parks on the profile)
   }
+  surfH = H;   // the rows they (and strokeR / strokeL, below) describe
   TU_MARK(TU_BACK);
 
   // Residue and wet film form the backing UNDER the liquid. Paint them first, then
@@ -4181,10 +6017,33 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
     rimK = p.surfaceRim * fmn(1, wEff / 2) * (1 - pull) * ((1 - backK) * (0.5f + 0.5f * pal.rowK[ry]) * fmn(1, lk) + backK);
     return true;
   };
+  // the lid (desk view): its opacity a and per row its blick and front rim weights (lidTerms: the facts and lidRow)
+  const float lidRimB = p.surfaceRim * (1 - pullR);   // the back contour's weight per a x min(1, w / 2)
+  const float lidPb = lidT > 0 ? fmn(1, strokeA / LID_BAND_FULL) : 0.0f;   // surfaceBand's share of the lid's absorption (1 from 0.1 on)
+  if (lidT > 0) { lidLaw->pb = lidPb; lidLaw->dens = 1 + LID_DENS * strokeA * fill; }   // the lid's depth (sim lidDens)
+  auto lidTerms = [&](int ry, float w, float lk, float &a, float &blickK, float &rimK) __attribute__((always_inline)) -> bool {
+    a = strokeA * fmn(1, w);
+    if (a < 1 / 255.0f) return false;
+    // the key light's rows and, toward the walls, the side meniscus on both sides, half the blick at the walls (sim lid())
+    const float bS = fabsf(ry - lidYc) / lidR, bS2 = bS * bS;
+    blickK = fmx(blickRow(ry), p.surfaceBlick * 0.5f * fmn(1, bS2 * bS2)) * fmn(1, lk) * (1 - pullR) * fmn(1, lidK);   // (the lid's size: sim)
+    const float backK = palCache->bandBackK[ry];
+    rimK = p.surfaceRim * fmn(1, w / 2) * (1 - pullR) * ((1 - backK) * (0.5f + 0.5f * pal.rowK[ry]) * fmn(1, lk) + backK);
+    return true;
+  };
   for (int ry = 0; ry < H; ry++) {
+    const float lidW = lidT > 0 ? strokeR[ry] : 0.0f;   // the lid's height (edges loop)
     strokeR[ry] = strokeL[ry] = 0;
     bandFill[0][ry] = bandFill[1][ry] = bandBlick[0][ry] = bandBlick[1][ry] = bandRim[0][ry] = bandRim[1][ry] = 0;
-    if (band3e) {   // the rear-mark compositor's layer weights (Mark::bandMark) and the strokes (fizz veil)
+    if (band3e && lidT > 0) {   // the lid: the marks' weights (Mark::bandMark, bandFill = a) and its height
+      float a, blickK, rimK;
+      if (lidW > 0 && lidTerms(ry, lidW, lightK, a, blickK, rimK)) { bandFill[0][ry] = a; bandBlick[0][ry] = a * blickK; bandRim[0][ry] = a * rimK; strokeR[ry] = lidW; }
+      if (p.freeLiquid) {   // the home edge keeps its band
+        const float tw = -(wallXL(ry, xs, tanL, capL) - edgesL[ry]);
+        float aL, wEff, bk, rk;
+        if (tw > 0 && concave(ry, tw, -1, lightKL, aL, wEff, bk, rk)) { bandFill[1][ry] = aL * fill; bandBlick[1][ry] = aL * bk; bandRim[1][ry] = aL * rk; strokeL[ry] = wEff; }
+      }
+    } else if (band3e) {   // the rear-mark compositor's layer weights (Mark::bandMark) and the strokes (fizz veil)
       auto facts = [&](float xm, float xw, int dir, float lk, int side, float *stroke) __attribute__((always_inline)) {
         const float tw = dir * (xw - xm);
         if (!(tw > 0)) return;   // flat or convex: no stroke
@@ -4203,9 +6062,11 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
     if (mir) { boundLo[ry] = L - hi; boundHi[ry] = L - lo; } else { boundLo[ry] = lo; boundHi[ry] = hi; }
   }
   const BandInfo band{{edges, edgesL}, {strokeR, strokeL}, {bandFill[0], bandFill[1]}, {bandBlick[0], bandBlick[1]},
-                      {bandRim[0], bandRim[1]}, {pullR, pullL}, softW * 0.5f, mir, L};
+                      {bandRim[0], bandRim[1]}, {pullR, pullL}, softW * 0.5f, mir, L, lidT > 0, lidT > 0 ? lidRimB : 0.0f,
+                      lidT > 0 ? &lidLaw->law : nullptr, lidQ, lidPb, lidT > 0 ? lidLaw->rimW : LID_BACK_W, lidT > 0 ? lidLaw->dens : 1.0f,
+                      lidT > 0 ? lidLaw->glR : nullptr};
   Edges bounds{boundLo, boundHi, hasLiquid && p.surfaceBand > 0 ? &band : nullptr};
-  if (!p.ticksOnTop || !p.digitsOnTop) buildWetShare(bounds, H, wetShare, wetRun);
+  if (!p.ticksOnTop || !p.digitsOnTop) buildWetShare(bounds, H, wetShare, wetRun, wetKey, wetKeyH, lidT > 0 ? lidLaw : nullptr, lidR, lidK);
   TU_MARK(TU_BOUNDS);
 
   // The marks' plans (MarkPlan), all before bubbles; the tick and digit layers each sit behind or on top (one each).
@@ -4218,6 +6079,7 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
 #endif
   Mark tickMark(*this, y0, bounds, p, p.ticksOnTop, p.markContrast * p.tickBright);
   if (!p.ticksOnTop) tickMark.wetT = palCache->wetT;
+  tickMark.shade = shF;
 #ifdef TICK_PROF
   tickMark.prof = tickProf;
   const uint32_t tc0 = esp_cpu_get_cycle_count();
@@ -4234,9 +6096,11 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
   // Sprite digits take no surface band (sim drawDigitLayer): its rim, blick and dish are not layered over them
   // (step 8 of the LCD perf plan, a look decision: the runs need no per-pixel band test). Bitmap digits keep it.
   if (haveLabels && labels.sprite) digitMark.edges.band = nullptr;
-  const Warp digitWarp(p.digitsOnTop ? nullptr : wetShare);
+  digitMark.shade = shF;   // the top digits after a strip lens: the shown rows' (rc.shadeT)
+  const Warp digitWarp(p.digitsOnTop ? nullptr : wetShare, !p.digitsOnTop && lidT > 0 ? lidLaw->off : nullptr, !p.digitsOnTop && lidT > 0 ? lidLaw->offMax : 0);
   if (haveLabels) planLabels(labels, digitWarp, y0);
   // 5: fizz — AA discs, pre-squashed by the local lens magnification (see sim step 5)
+  if (look) look->rimGapAny = false;   // (planFizz: this frame's)
   if (p.fizz) {
     FZ_T0(fz0);
 #ifdef FIZZ_PROF
@@ -4247,19 +6111,26 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
                        2.0f / H,                // one division per tube, not per bubble
                        mir ? -1.0f : 1.0f,      // liquid frame mirrored under remaining
                        veilA, pullR, pullL, xsI, L,
-                       q({255 * p.brightness, 255 * p.brightness, 255 * p.brightness}),   // sim blickC
+                       lightC,                  // sim blickC
                        mir};
-    planFizz(p, ff);
+    fzBandDx = xs - xsI; fzBandHw = softW * 0.5f;   // the band's footprint for the foam veil (bandVeil)
+    fzLid = lidT > 0; fzLidRimB = lidT > 0 ? lidRimB : 0.0f;
+    planFizz(p, ff, st.light);
+    if (look->rimGapAny) for (int ry = 0; ry < H; ry++) bandRim[0][ry] *= 1 - look->rimGap[ry];   // (sim lid(): a x rimK x (1 - gap))
     FZ_ADD(fizzProf, FZ_CYC, fz0);
   }
   // 6: bubble
   const float bx = xe - p.bubbleGap - s.edgeLight * p.bubbleTiltGain, by = (H - 1) * p.bubbleY - (H - 1) / 2.0f * s.acrossTilt * p.bubbleRollGain;
   const float brx = p.bubbleW / 2, bry = p.bubbleH / 2;
   const bool bubbleOn = p.bubble && bx - brx > xs + 2;
-  // The strip lens (applyLens) maps rows onto others: where it runs on the strip (digits printed over it), it and those
-  // digits stay after the band loop, on the strip; the push applies it otherwise (lensRowsOut).
-  const bool lensOut = lensRowsOut && !(haveLabels && p.digitsOnTop);
+  // The strip lens (applyLens) maps rows onto others: where it runs on the strip (digits printed over it, or an edge
+  // shade conflict with no spare rows left: !spareOk), it and those digits stay after the band loop, on the strip, and the
+  // conflicts' shown rows take their shade there (postShade); the push applies it otherwise (lensRowsOut), the conflicts'
+  // shown rows then darkened copies past the tube (spareRows, the map rc.lensMap). The rest of the edge shade is folded
+  // into every stage (shF, ShadePal): no pass over the rows.
+  const bool lensOut = lensRowsOut && !(haveLabels && p.digitsOnTop) && (!rc.shadeConf || rc.spareOk);
   const bool stripLens = !lensOut && rc.lensOn;
+  const bool spareOn = lensOut && rc.shadeConf;   // spare rows (spareRows) for the push's lens map
   TU_MARK(TU_LABELS);
   auto mapX = [&](int x) { return mir ? L - 1 - x : x; };
   auto span = [&](int y, int xa, int xb, uint16_t c) {
@@ -4296,12 +6167,14 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
         float hw = sqrtf(1 - dy * dy) * brx;
         int xa = (int)jround(bx - hw), xb = (int)jround(bx + hw);
         int ryi = yy < 0 ? 0 : yy > H - 1 ? H - 1 : yy;
-        span(y0 + yy, xa, xb, pal.bubbleIn[ryi]);
-        px(mapX(xa), y0 + yy, pal.bubbleRim); px(mapX(xb), y0 + yy, pal.bubbleRim);
+        span(y0 + yy, xa, xb, sp ? sp->bubbleIn[ryi] : pal.bubbleIn[ryi]);
+        const uint16_t rim = sp ? sp->bubbleRim[ryi] : pal.bubbleRim;
+        px(mapX(xa), y0 + yy, rim); px(mapX(xb), y0 + yy, rim);
       }
       int yt = (int)jround(by - bry), ybt = (int)jround(by + bry);   // the spans clip to the rows being drawn
-      span(y0 + yt, (int)jround(bx - brx * 0.45f), (int)jround(bx + brx * 0.45f), pal.bubbleRim);
-      span(y0 + ybt, (int)jround(bx - brx * 0.45f), (int)jround(bx + brx * 0.45f), pal.bubbleRim);
+      auto rimAt = [&](int yy) { return sp ? sp->bubbleRim[yy < 0 ? 0 : yy > H - 1 ? H - 1 : yy] : pal.bubbleRim; };
+      span(y0 + yt, (int)jround(bx - brx * 0.45f), (int)jround(bx + brx * 0.45f), rimAt(yt));
+      span(y0 + ybt, (int)jround(bx - brx * 0.45f), (int)jround(bx + brx * 0.45f), rimAt(ybt));
     }
     if (p.ticksOnTop) tickBand(y0, tickMark, r0, r1);
     if (topDigits && haveLabels && p.digitsOnTop) labelBand(y0, labels, digitWarp, digitMark, false, r0, r1);
@@ -4328,12 +6201,47 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
   TileDirty *const rec = dirtyFor(stripFB);
   const bool hashOn = !stripLens;
   rec->valid = false;
-  tile_begin(laneOf(), stripFB, H);
+  tile_begin(laneOf(), stripFB, spareOn ? rc.spareS0 + rc.spareN : H);   // the spare rows' lines too (tiles below)
   TU_MARK(TU_TILE);
 #define TILE_BAND_START(rb0) do { uint16_t *const t_ = tile_slot(laneOf(), tileSlot); const int e_ = (rb0) + TILE_ROWS < H ? (rb0) + TILE_ROWS : H; \
                                   FB = t_ - (rb0) * PANEL_W; bandLo = t_; bandHi = t_ + TILE_ROWS * PANEL_W; rowLo = baseY + (rb0); rowHi = baseY + e_; \
                                   TCLIP_SET(t_, t_ + (e_ - (rb0)) * PANEL_W); } while (0)
 #define TILE_BAND_MARKS(rb0, rb1) marks(rb0, rb1, !stripLens)
+  // The conflicts' darker shown rows (spareOn, RowCache lensMap): copies past the tube, tile by tile as the bands' (no CPU
+  // write to the PSRAM strip, ~70 us a row), each once the bands its drawn rows lie in have landed: before a band's copy
+  // (every earlier band's copy has landed by then, drawing it took far longer), in the previous band's slot, from the
+  // strip; the copy of the band then waits only for this short one. The rest after the loop.
+  int spareNext = rc.spareS0, spareNeed = -1;   // spareNeed: the last drawn row the next spare tile reads (-1: not known yet)
+  const int spareEnd = spareOn ? rc.spareS0 + rc.spareN : spareNext;   // none when the spares were not taken (spareOk, strip lens)
+  auto spareTiles = [&](int done, int slot, bool one) {   // done: the drawn rows [0, done) have landed in the strip
+    while (spareNext < spareEnd) {
+      const int r = spareNext, m = spareEnd - r < TILE_ROWS ? spareEnd - r : TILE_ROWS;
+      if (spareNeed < 0)
+        for (int y = 0; y < H; y++) if (rc.postT[y] && rc.lensMap[y] >= r && rc.lensMap[y] < r + m && rc.lensSrc[y] > spareNeed) spareNeed = rc.lensSrc[y];
+      if (spareNeed >= done) return;
+      tile_end(laneOf());   // the slot's last copy (landed long ago in the band loop)
+      uint16_t *const t = tile_slot(laneOf(), slot);
+      for (int y = 0; y < H; y++) if (rc.postT[y] && rc.lensMap[y] >= r && rc.lensMap[y] < r + m)
+        shadeRowTo(t + (size_t)(rc.lensMap[y] - r) * PANEL_W, stripFB + (size_t)rc.lensSrc[y] * PANEL_W, rc.postT[y]);
+      tile_put_rows(laneOf(), slot, stripFB + (size_t)r * PANEL_W, m);   // only its rows: a short copy
+      // Its change record without a hash: a spare pixel is a function of its drawn row's pixel alone and postT, so a pair
+      // can change only where the drawn row's tile marks it in this render, while postT stays (a new postT is a new
+      // shadeVer: that render's record is not valid, below).
+      if (hashOn) {
+        uint32_t *const bits = rec->bits[r / TILE_ROWS];
+        for (int j = 0; j < TILE_PAIR_WORDS; j++) bits[j] = 0;
+        for (int y = 0; y < H; y++) if (rc.postT[y] && rc.lensMap[y] >= r && rc.lensMap[y] < r + m) {
+          const uint32_t *const src = rec->bits[rc.lensSrc[y] / TILE_ROWS];
+          for (int j = 0; j < TILE_PAIR_WORDS; j++) bits[j] |= src[j];
+        }
+      }
+      spareNext += m; spareNeed = -1;
+      if (one) return;   // the band's own slot is next
+    }
+  };
+// done: the landed rows in whole 8-row blocks only (whole cache lines: a CPU read of a row next to one still being copied
+// would cache that one's stale bytes)
+#define TILE_BAND_SPARES(rb0, rb1) do { if (spareOn && (rb0) >= 8) { spareTiles((rb0) & ~7, tileSlot ^ 1, true); TU_MARK(TU_TOP); } } while (0)
 #define TILE_BAND_END(rb0, rb1) do { tile_put(laneOf(), tileSlot, stripFB + (rb0) * PANEL_W, (rb1) - (rb0)); TU_MARK(TU_TILE); \
                                      if (hashOn) tileHashes((const uint32_t *)tile_slot(laneOf(), tileSlot), (rb1) - (rb0), \
                                                             tileHash + (rb0) / TILE_ROWS * TILE_PAIRS, rec->bits[(rb0) / TILE_ROWS]); \
@@ -4342,7 +6250,16 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
 #define TILE_BAND_START(rb0) ((void)0)
 #define TILE_BAND_MARKS(rb0, rb1) ((void)0)
 #define TILE_BAND_END(rb0, rb1) ((void)0)
+#define TILE_BAND_SPARES(rb0, rb1) ((void)0)
 #endif
+  // The liquid body's solid span of row ry, [lo, hi): written at full body colour before its soft-edge ramps; in trace
+  // mode the partially covered pixels keep their underlay until the AA pass blends them.
+  auto solidSpan = [&](int ry, int &lo, int &hi) __attribute__((always_inline)) {
+    const float ex = edges[ry], exL = edgesL[ry];
+    const int x0 = capX0[ry], xi = (int)ffloor(ex), xiL = (int)ffloor(exL), xa = x0 > xiL + 1 ? x0 : xiL + 1;
+    lo = traceMode && softW > 0 ? (int)fmx(xa, fceil(exL + softW * 0.5f - 0.5f)) : xa;
+    hi = traceMode && softW > 0 ? (int)fmn(xi, ffloor(ex - softW * 0.5f - 0.5f) + 1) : xi;
+  };
 #ifndef TUBE_BAND_INLINE
   auto bandRows = [&](const int rb0, const int rb1) TUBE_IRAM {
 #else
@@ -4350,7 +6267,23 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
   const int rb1 = rb0 + TUBE_BAND < H ? rb0 + TUBE_BAND : H;
   TILE_BAND_START(rb0);
 #endif
-  for (int ry = rb0; ry < rb1; ry++) hspan(y0 + ry, 0, L, pal.tubeBackRows[ry]);   // the tube back
+  // The tube back, but not under the liquid body's solid span (solidSpan): the body's hspan below rewrites those pixels and
+  // nothing between reads them (the residue and the nose backing work outside the edges' ramps), so they were dead stores.
+  for (int ry = rb0; ry < rb1; ry++) {
+    int sa = L, sb = L;   // the back over [0, sa) and [sb, L): the whole row unless a body span lies inside it
+    if (hasLiquid) {
+      // the span clipped to [0, PANEL_W] as hspan clips it (so it fits int16_t for any accepted param, and the body's
+      // write is the same), the back's piece further to [0, L]
+      int lo, hi; solidSpan(ry, lo, hi);
+      lo = lo < 0 ? 0 : lo > PANEL_W ? PANEL_W : lo; hi = hi < 0 ? 0 : hi > PANEL_W ? PANEL_W : hi;
+      solidLoB[ry - rb0] = (int16_t)lo; solidHiB[ry - rb0] = (int16_t)hi;
+      if (hi > L) hi = L;
+#ifndef TUBE_VERIFY
+      if (hi > lo) { sa = lo; sb = hi; }   // (TUBE_VERIFY: the whole row, its residue check compares every word of it)
+#endif
+    }
+    backRow(FB + ry * PANEL_W, sa, sb, L, bBack[ry]);
+  }
   TU_MARK(TU_BACK);
   if (trRows) {
       const float hw = softW * 0.5f;
@@ -4364,11 +6297,11 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
         const uint32_t K = kRow >= 1024 ? 262144u : (uint32_t)(kRow * 256 + 0.5f);
         // the residue is the first layer over the tube back: B^(1-tau) C^tau from the two rows' logs
         int Br, Bg, Bb, Cr, Cg, Cb;
-        expand565(pal.tubeBackRows[ry], Br, Bg, Bb); expand565(pal.rows[ry], Cr, Cg, Cb);
+        expand565(pal.tubeBackRows[ry], Br, Bg, Bb); expand565(pal.rows[ry], Cr, Cg, Cb);   // unshaded: at() shades the tint
         ResidueTint tint;
         tint.lgB0 = FILM_LG[Br]; tint.lgB1 = FILM_LG[Bg]; tint.lgB2 = FILM_LG[Bb];
         tint.dl0 = FILM_LG[Cr] - tint.lgB0; tint.dl1 = FILM_LG[Cg] - tint.lgB1; tint.dl2 = FILM_LG[Cb] - tint.lgB2;
-        tint.ex = FILM_EX; tint.phi = FILM_PHI; tint.K = K; tint.G = G; tint.kq = K * (1.0f / 65536); tint.full = pal.rows[ry];
+        tint.ex = FILM_EX; tint.phi = FILM_PHI; tint.K = K; tint.G = G; tint.kq = K * (1.0f / 65536); tint.full = bRows[ry]; tint.shT = sp ? rc.shadeF[ry] : 0;
         const int xr = (int)jround(ex), xrL = (int)jround(exL);   // hard edge: liquid where xrL <= x < xr
         // this row's Delta per edge, where the smear is sheared at all
         const float shR = shearR && fabsf(ex - xe) >= 0.125f ? ex - xe : 0.0f, shL = shearL && fabsf(exL - xs) >= 0.125f ? exL - xs : 0.0f;
@@ -4475,10 +6408,10 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
     for (int ry = rb0; ry < rb1; ry++) {
       const int y = y0 + ry; const float d = (ry - yc) / yc, rowW = 0.4f + 0.6f * d * d;
       const int xr = (int)ffloor(edges[ry] + hw - 0.5f) + 1, xl = (int)fceil(edgesL[ry] - hw - 0.5f) - 1;
-      uint16_t bR = xr >= 0 && xr < L && inStrip(xr, y) ? rd(xr, y) : pal.tubeBackRows[ry];
-      uint16_t bL = xl >= capX0[ry] && xl < L && inStrip(xl, y) ? rd(xl, y) : pal.tubeBackRows[ry];
-      if (film3c && s.filmFree > 0.02f && jround(p.wetFilm * s.filmFree) > 0) bR = blend565(bR, pal.rows[ry], 0.35f * s.filmFree * rowW);
-      if (film3c && p.freeLiquid && s.filmHome > 0.02f && jround(p.wetFilm * s.filmHome) > 0) bL = blend565(bL, pal.rows[ry], 0.35f * s.filmHome * rowW);
+      uint16_t bR = xr >= 0 && xr < L && inStrip(xr, y) ? rd(xr, y) : bBack[ry];
+      uint16_t bL = xl >= capX0[ry] && xl < L && inStrip(xl, y) ? rd(xl, y) : bBack[ry];
+      if (film3c && s.filmFree > 0.02f && jround(p.wetFilm * s.filmFree) > 0) bR = blend565(bR, bRows[ry], 0.35f * s.filmFree * rowW);
+      if (film3c && p.freeLiquid && s.filmHome > 0.02f && jround(p.wetFilm * s.filmHome) > 0) bL = blend565(bL, bRows[ry], 0.35f * s.filmHome * rowW);
       backR[ry] = bR; backL[ry] = bL;
     }
   }
@@ -4491,11 +6424,8 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
     if (!hasLiquid) continue;
     int xi = (int)ffloor(ex); float frac = ex - xi;
     int xiL = (int)ffloor(exL); float fracL = exL - xiL;
-    int xa = x0 > xiL + 1 ? x0 : xiL + 1;
-    // Preserve the underlay in partially covered pixels until the AA pass blends them.
-    const int solidLo = traceMode && softW > 0 ? (int)fmx(xa, fceil(exL + softW * 0.5f - 0.5f)) : xa;
-    const int solidHi = traceMode && softW > 0 ? (int)fmn(xi, ffloor(ex - softW * 0.5f - 0.5f) + 1) : xi;
-    hspan(y0 + ry, solidLo, solidHi, pal.rows[ry]);
+    const int solidLo = solidLoB[ry - rb0], solidHi = solidHiB[ry - rb0];
+    hspan(y0 + ry, solidLo, solidHi, bRows[ry]);
     if (p.edgeSoft > 0) {  // soft edge: a coverage ramp `w` px wide centred on the geometric edge.
       // The glow (if any) folds into the same per-pixel alpha min(1, cov + g), anchored to the
       // sub-pixel edge: no integer snapping, so no seam before the glow and no 1-px stepping
@@ -4513,7 +6443,7 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
           const float ar = fmx(0, (ex + hw - x - 0.5f) * invW) + gr * gr * p.glowStrength * lightK;
           const float al = fmx(0, (x + 0.5f - exL + hw) * invW) + gl * gl * p.glowStrength * lightKL;
           const float a = fmn(1, fmn(ar, al));
-          if (a > 0) pxa(x, y0 + ry, pal.rows[ry], a);
+          if (a > 0) pxa(x, y0 + ry, bRows[ry], a);
         }
         continue;
       }
@@ -4524,25 +6454,25 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
 #ifdef TUBE_VERIFY
       memcpy(verifyRow, row, PANEL_W * 2);
       rampRowRScalar(verifyRow, a0, aEnd, ex, hw, invW, invGlow, glow, p.glowStrength, lightK, x0, solidLo, solidHi,
-                     traceMode, pal.tubeBackRows[ry], pal.rows[ry]);
+                     traceMode, bBack[ry], bRows[ry]);
 #endif
       rampRowR(row, a0, aEnd, ex, hw, invW, invGlow, glow, p.glowStrength, lightK, x0, solidLo, solidHi,
-               traceMode, pal.tubeBackRows[ry], pal.rows[ry], bandLo, bandHi);
+               traceMode, bBack[ry], bRows[ry], bandLo, bandHi);
       int b0 = (int)ffloor(exL - hw - 0.5f) + 1;
       int bEnd = glow ? (int)ffloor(exL - hw - 0.5f - p.edgeGlow) : b0;  // home edge: glow to the left
 #ifdef TUBE_VERIFY
       rampRowLScalar(verifyRow, (int)fceil(exL + hw - 0.5f) - 1, bEnd, exL, hw, invW, invGlow, glow, p.glowStrength, lightKL, x0, xi,
-                     solidLo, solidHi, traceMode, pal.tubeBackRows[ry], pal.rows[ry]);
+                     solidLo, solidHi, traceMode, bBack[ry], bRows[ry]);
 #endif
       rampRowL(row, (int)fceil(exL + hw - 0.5f) - 1, bEnd, exL, hw, invW, invGlow, glow, p.glowStrength, lightKL, x0, xi,
-               solidLo, solidHi, traceMode, pal.tubeBackRows[ry], pal.rows[ry], bandLo, bandHi);
+               solidLo, solidHi, traceMode, bBack[ry], bRows[ry], bandLo, bandHi);
 #ifdef TUBE_VERIFY
       { int bad = 0; for (int x = 0; x < PANEL_W; x++) bad += verifyRow[x] != row[x]; tubeVerify(TV_RAMP, 1, bad); }
 #endif
       TU_SUB(TU_RAMP, tuR);
     } else {
-      if (frac >= 0.5f) px(xi, y0 + ry, pal.rows[ry]);
-      if (fracL < 0.5f && xiL >= x0) px(xiL, y0 + ry, pal.rows[ry]);
+      if (frac >= 0.5f) px(xi, y0 + ry, bRows[ry]);
+      if (fracL < 0.5f && xiL >= x0) px(xiL, y0 + ry, bRows[ry]);
     }
   }
 
@@ -4550,9 +6480,9 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
   // 3a: front brightening, weighted by row luma
   if (hasLiquid && p.frontBright > 0) {
     const float invFront = 1 / p.frontBright;
-    const uint16_t hiC = rc.hiC;
     const uint16_t *fT = nullptr, *fTL = nullptr; const bool tab = false;
     for (int ry = rb0; ry < rb1; ry++) {
+      const uint16_t hiC = sp ? sp->hiC[ry] : rc.hiC;
       int xi = (int)ffloor(edges[ry]); float rowK = pal.rowK[ry];
       int xiL = (int)ffloor(edgesL[ry]);
       for (int k = 1; k <= p.frontBright; k++) {
@@ -4576,8 +6506,8 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
   // edge the glow is folded into the step-3 per-pixel alpha.
   if (hasLiquid && p.edgeSoft <= 0 && p.edgeGlow > 0 && p.glowStrength > 0) {
     const float invGlow = 1 / p.edgeGlow;
-    const uint16_t *gT = traceMode ? nullptr : effectTable(glowT[0], p, pal, gen, lightK, true);
-    const uint16_t *gTL = !traceMode && p.freeLiquid ? effectTable(glowT[1], p, pal, gen, lightKL, true) : nullptr;
+    const uint16_t *gT = traceMode ? nullptr : effectTable(glowT[0], p, bBack, bRows, gen, lightK, true);
+    const uint16_t *gTL = !traceMode && p.freeLiquid ? effectTable(glowT[1], p, bBack, bRows, gen, lightKL, true) : nullptr;
     const bool tab = gT && (!p.freeLiquid || gTL);
     for (int ry = rb0; ry < rb1; ry++) {
       // glow starts at the first px past the RENDERED hard edge (round(ex)), never leaving a
@@ -4586,16 +6516,16 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
       for (int k = 0; k < p.edgeGlow; k++) {
         int xr = xg + k, xl = xgL - k;
         if (xr < L) {
-          if (traceMode) { float t = 1 - k * invGlow; pxa(xr, y0 + ry, pal.rows[ry], fmn(1, t * t * p.glowStrength * lightK)); }
+          if (traceMode) { float t = 1 - k * invGlow; pxa(xr, y0 + ry, bRows[ry], fmn(1, t * t * p.glowStrength * lightK)); }
           else {
-            uint16_t c; if (tab) c = gT[ry * EFFECT_MAX + k]; else { float t = 1 - k * invGlow; c = blend565(pal.tubeBackRows[ry], pal.rows[ry], fmn(1, t * t * p.glowStrength * lightK)); }
+            uint16_t c; if (tab) c = gT[ry * EFFECT_MAX + k]; else { float t = 1 - k * invGlow; c = blend565(bBack[ry], bRows[ry], fmn(1, t * t * p.glowStrength * lightK)); }
             px(xr, y0 + ry, c);
           }
         }
         if (p.freeLiquid && xl >= capX0[ry]) {
-          if (traceMode) { float t = 1 - k * invGlow; pxa(xl, y0 + ry, pal.rows[ry], fmn(1, t * t * p.glowStrength * lightKL)); }
+          if (traceMode) { float t = 1 - k * invGlow; pxa(xl, y0 + ry, bRows[ry], fmn(1, t * t * p.glowStrength * lightKL)); }
           else {
-            uint16_t c; if (tab) c = gTL[ry * EFFECT_MAX + k]; else { float t = 1 - k * invGlow; c = blend565(pal.tubeBackRows[ry], pal.rows[ry], fmn(1, t * t * p.glowStrength * lightKL)); }
+            uint16_t c; if (tab) c = gTL[ry * EFFECT_MAX + k]; else { float t = 1 - k * invGlow; c = blend565(bBack[ry], bRows[ry], fmn(1, t * t * p.glowStrength * lightKL)); }
             px(xl, y0 + ry, c);
           }
         }
@@ -4613,8 +6543,8 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
       int nR = (int)jround(p.wetFilm * s.filmFree), nL = p.freeLiquid ? (int)jround(p.wetFilm * s.filmHome) : 0;
       int xg = softW > 0 ? (int)fceil(edges[ry] + softW * 0.5f - 0.5f) : (int)fceil(edges[ry]);
       int xgL = softW > 0 ? (int)ffloor(edgesL[ry] - softW * 0.5f - 0.5f) : (int)ffloor(edgesL[ry]);
-      for (int k = 0; k < nR; k++) if (xg + k < L) pxa(xg + k, y0 + ry, pal.rows[ry], 0.35f * s.filmFree * rowW * (1 - (float)k / nR));
-      for (int k = 0; k < nL; k++) if (xgL - k >= capX0[ry]) pxa(xgL - k, y0 + ry, pal.rows[ry], 0.35f * s.filmHome * rowW * (1 - (float)k / nL));
+      for (int k = 0; k < nR; k++) if (xg + k < L) pxa(xg + k, y0 + ry, bRows[ry], 0.35f * s.filmFree * rowW * (1 - (float)k / nR));
+      for (int k = 0; k < nL; k++) if (xgL - k >= capX0[ry]) pxa(xgL - k, y0 + ry, bRows[ry], 0.35f * s.filmHome * rowW * (1 - (float)k / nL));
     }
   }
 
@@ -4626,16 +6556,16 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
       if (ry < 0) continue;
       float ex = edges[ry];
       int bi = hiTop + (int)p.highlightH + 1; if (bi > H - 1) bi = H - 1;
-      uint16_t bodyRow = pal.rows[bi];
+      uint16_t bodyRow = sp ? shade565(pal.rows[bi], rc.shadeF[ry]) : pal.rows[bi];   // the other row's colour, in this row's shade
       int xl = (int)fmx(0, ffloor(edgesL[ry]));   // home edge (0 unless the liquid is free)
       for (int x = (int)ffloor(ex - p.highlightInset); x < (int)ffloor(ex); x++) {
         if (x < xl) continue;   // never outside the column
         float t = (x - (ex - p.highlightInset)) / p.highlightInset;
-        px(x, y0 + ry, blend565(pal.rows[ry], bodyRow, t));
+        px(x, y0 + ry, blend565(bRows[ry], bodyRow, t));
       }
       for (int x = xl; x < xl + p.highlightInset && x < ex; x++) {
         float t = 1 - (float)(x - xl) / p.highlightInset;
-        px(x, y0 + ry, blend565(pal.rows[ry], bodyRow, t));
+        px(x, y0 + ry, blend565(bRows[ry], bodyRow, t));
       }
     }
   }
@@ -4648,8 +6578,10 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
   // per row (strokes, layer weights) come from before the band loop (step 9; concave() there and here).
   if (band3e) {
     const float hw = softW * 0.5f, transK = clampf(p.liquidTransparency, 0, 1);
-    const uint16_t hiC = rc.hiC;
+    const uint16_t blickN = rc.blickN;   // the blick reflects the room light: neutral, at liquidHi's luma (buildRowCache)
     auto tone = [&](uint16_t c) -> uint16_t { return rc.toneT > 0 ? blend565T(c, rc.toneC, rc.toneT) : c; };
+    // the same toward the row's shaded tone colour (the convex nose mixes shaded colours)
+    auto toneS = [&](uint16_t c, int ry) -> uint16_t { return rc.toneT > 0 ? blend565T(c, sp ? sp->toneC[ry] : rc.toneC, rc.toneT) : c; };
     auto surface = [&](int ry, float xm, float xw, int dir, float lk, int xlo, int xhi) TUBE_IRAM {
       const int y = y0 + ry; const float tw = dir * (xw - xm);   // ring lead in the edge's own outward sense
       if (tw == 0) return;
@@ -4661,20 +6593,21 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
         if (!concave(ry, tw, dir, lk, a, wEff, blickK, rimK)) return;   // below visible opacity
         const float shade = 0.6f * (1 - fmn(1, lk));   // unlit edge: toward the deep liquid colour
         const PalCache &pc = *palCache;   // per-row colours (buildBandRows)
-        const uint16_t inner = pc.bandInner[ry];
-        const uint16_t outer = tone(blend565(pc.bandLensMix[ry], rc.darkC, shade));
+        const uint16_t blickC = sp ? shade565(blickN, rc.shadeF[ry]) : blickN;   // the blick: neutral room light, row shaded (sim)
+        const uint16_t inner = sp ? sp->bandInner[ry] : pc.bandInner[ry];
+        const uint16_t outer = sp ? shade565(tone(blend565(pc.bandLensMix[ry], rc.darkC, shade)), rc.shadeF[ry]) : tone(blend565(pc.bandLensMix[ry], rc.darkC, shade));
         const float invWidth = 1 / (wEff + hw);
         const float pull = dir > 0 ? pullR : pullL;
         // Float mixes once per row, like the sim's blend565.
-        const uint16_t rimC = pc.bandRimC[ry];
+        const uint16_t rimC = sp ? sp->bandRimC[ry] : pc.bandRimC[ry];
 #ifdef TUBE_VERIFY
         {
           const float backK = pc.bandBackK[ry];
           const float backK0 = fmn(1, luma(to888(pal.tubeBackRows[ry])) / 255.0f);
           const uint16_t inner0 = tone(blend565(pal.rows[ry], rc.darkC, 0.3f));
           const uint16_t outer0 = tone(blend565(blend565(rc.lensC, pal.rows[ry], 0.2f), rc.darkC, shade));
-          const uint16_t rimC0 = q(mix(to888(hiC), to888(q(mix(to888(pal.rows[ry]), to888(rc.darkC), 0.75f))), backK0));
-          tubeVerify(TV_BAND, 4, (inner0 != inner) + (outer0 != outer) + (rimC0 != rimC) + (memcmp(&backK0, &backK, 4) != 0));
+          const uint16_t rimC0 = q(mix(to888(rc.hiC), to888(q(mix(to888(pal.rows[ry]), to888(rc.darkC), 0.75f))), backK0));
+          tubeVerify(TV_BAND, 4, (inner0 != pc.bandInner[ry]) + (outer0 != tone(blend565(pc.bandLensMix[ry], rc.darkC, shade))) + (rimC0 != pc.bandRimC[ry]) + (memcmp(&backK0, &backK, 4) != 0));
         }
 #endif
         // Pixel-footprint coverage for the stroke and rim; no integer-column snapping. See sim.
@@ -4682,14 +6615,14 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
         int xa = (int)ffloor(cLo), xb = (int)fceil(cHi); if (xa < xlo) xa = xlo; if (xb > xhi) xb = xhi;
         TU_SUB0(tuB);
         TCLIP(FB + ry * PANEL_W, PANEL_W);
-        bandRow(FB + ry * PANEL_W, xa, xb, xm, dir, hw, wEff, invWidth, a, fill, blickK, pull, rimK, inner, outer, pal.rows[ry], hiC, rimC);
+        bandRow(FB + ry * PANEL_W, xa, xb, xm, dir, hw, wEff, invWidth, a, fill, blickK, pull, rimK, inner, outer, bRows[ry], blickC, rimC);
         TU_SUB(TU_BANDK, tuB);
       } else {   // convex: thin nose inside the profile back to the ring
         // The thin nose shows the local backing sampled before body and glow (bare back, or a receding
         // edge's liquid-coloured film / residue: no pale crescent). Motion never fades it. See sim.
         const float noseK = p.surfaceBand;
         const uint16_t back = dir > 0 ? backR[ry] : backL[ry];
-        const uint16_t c = tone(blend565(blend565(pal.rows[ry], back, 0.55f), hiC, 0.5f * transK));
+        const uint16_t c = toneS(blend565(blend565(bRows[ry], back, 0.55f), sp ? sp->hiC[ry] : rc.hiC, 0.5f * transK), ry);
         const float invTw = 1 / tw;
         for (int x = x0; x < x1; x++) {
           float t = dir * (x + 0.5f - xm); if (t > -hw) continue;
@@ -4698,9 +6631,53 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
         }
       }
     };
+    // the lid (desk view): per row its terms and colours, then lidRow (sim lid()). noinline: out of the IRAM band loop
+    // (flash; internal RAM is the BLE window's)
+    auto lidDraw = [&](int ry, int xlo, int xhi) __attribute__((noinline)) {
+      const float w = strokeR[ry], xm = edges[ry];
+      float a, blickK, rimK;
+      {   // the meniscus seen from below under the front line, on every row it reaches (sim lidUnder)
+        const float hU = lidK * lidLaw->uS[ry];
+        if (hU > 0) {
+          float kU = ((strokeA * LID_UNDER) * (fmn(1, lightK) * (1 - pullR))) * fmn(1, lidK);
+          if (look->rimGapAny && look->rimGap[ry] > 0) kU = kU * (1 - look->rimGap[ry]);   // the floating foam's gap (fizzRimGap)
+          if (kU >= 1 / 255.0f) {
+            const uint16_t gloss = lidLaw->gloss, cU = sp ? shade565(gloss, rc.shadeF[ry]) : gloss;
+            uint16_t *row = FB + ry * PANEL_W;
+            TCLIP(row, PANEL_W);
+            const float x0 = xm - hU;
+            const int xa0 = (int)ffloor(x0), xb0 = (int)fceil(xm);
+            for (int x = xa0 > xlo ? xa0 : xlo, xe = xb0 < xhi ? xb0 : xhi; x < xe; x++) {
+              const float cov = fmn((float)(x + 1), xm) - fmx((float)x, x0);
+              if (cov > 0) rowPxa(row, x, cU, fmn(1, kU * cov));
+            }
+          }
+        }
+      }
+      if (!(w > 0)) return;
+      if (!lidTerms(ry, w, lightK, a, blickK, rimK)) return;
+      if (look->rimGapAny && look->rimGap[ry] > 0) rimK = rimK * (1 - look->rimGap[ry]);   // the front rim breaks under a dome at the front line
+      const float shade = 0.6f * (1 - fmn(1, lightK));
+      const PalCache &pc = *palCache;
+      const uint16_t gloss = lidLaw->gloss, blickC = sp ? shade565(gloss, rc.shadeF[ry]) : gloss;   // the light (sim lidGlossN)
+      // the colours as the sim mixes them (its blend565: in 888, rounded once, half up), not by the band cache's 1/256
+      // steps (pc.bandInner / bandLensMix, the side view's band): the lid is near opaque on a dark liquid or at a steep
+      // pose, where a step's 1 LSB showed (check_meniscus lid-60--0.6-0-0.97: 17 / 255). The constant shares in integers
+      // (mix565Q: the sim's double rounds a tie of 0.3 up, a float 0.3f down); the shade's by a float mix. Flash, a lid row.
+      const uint16_t inner0 = tone(mix565Q(pal.rows[ry], rc.darkC, 3, 10));
+      const uint16_t outer0 = tone(q(mix(to888(mix565Q(rc.lensC, pal.rows[ry], 1, 5)), to888(rc.darkC), shade)));
+      const uint16_t inner = sp ? shade565(inner0, rc.shadeF[ry]) : inner0, outer = sp ? shade565(outer0, rc.shadeF[ry]) : outer0;
+      const uint16_t rimC = sp ? sp->bandRimC[ry] : pc.bandRimC[ry];
+      const uint16_t rimB0 = mix565Q(pal.rows[ry], rc.darkC, 3, 4), rimBC = sp ? shade565(rimB0, rc.shadeF[ry]) : rimB0;
+      int xa = (int)ffloor(xm - hw), xb = (int)fceil(xm + w); if (xa < xlo) xa = xlo; if (xb > xhi) xb = xhi;
+      TCLIP(FB + ry * PANEL_W, PANEL_W);
+      lidRow(FB + ry * PANEL_W, xa, xb, xm, hw, w, 1 / (w + hw), a, blickK, pullR, rimK, lidRimB * fmn(1, w / 2), inner, outer, bRows[ry], blickC, rimC, rimBC,
+             lidLaw->law, lidLaw->q[ry] * lidLaw->dens, lidLaw->pb, lidLaw->rimW, lidLaw->glR + ry * LID_GLR_N1);
+    };
     for (int ry = rb0; ry < rb1; ry++) {
       int xi = (int)ffloor(edges[ry]), xa = (int)ffloor(edgesL[ry]) + 1; if (xa < capX0[ry]) xa = capX0[ry];
-      surface(ry, edges[ry], wallX(ry, xe, tanR, capR), 1, lightK, xa, L);
+      if (lidT > 0) lidDraw(ry, xa, L);
+      else surface(ry, edges[ry], wallX(ry, xe, tanR, capR), 1, lightK, xa, L);
       if (p.freeLiquid) surface(ry, edgesL[ry], wallXL(ry, xs, tanL, capL), -1, lightKL, capX0[ry], xi);
     }
   }
@@ -4720,24 +6697,29 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
     TILE_BAND_START(rb0);
     bandRows(rb0, rb1);
     TILE_BAND_MARKS(rb0, rb1);
+    TILE_BAND_SPARES(rb0, rb1);
     TILE_BAND_END(rb0, rb1);
   }
 #else
   TILE_BAND_MARKS(rb0, rb1);
+  TILE_BAND_SPARES(rb0, rb1);
   TILE_BAND_END(rb0, rb1);
   }   // row bands
 #endif
 #undef TILE_BAND_START
 #undef TILE_BAND_MARKS
 #undef TILE_BAND_END
+#undef TILE_BAND_SPARES
 #if TILE_RENDER
   FB = stripFB; bandLo = FB; bandHi = FB + H * PANEL_W; rowLo = baseY; rowHi = baseY + H;
   TCLIP_SET(stripFB, stripFB + (size_t)H * PANEL_W);
   tile_end(laneOf());   // nothing touched the strip since tile_begin: every mark ran in the tiles
+  if (spareNext < spareEnd) { spareTiles(H, tileSlot, false); tile_end(laneOf()); }   // spare rows left: every drawn row landed
   TU_MARK(TU_TILE);
-  if (stripLens) {   // reads other rows: on the strip, then the digits printed over it (the push writes the lines back)
+  if (stripLens) {   // reads other rows: on the strip, the conflicts' edge shade, then the digits printed over it (the push writes the lines back)
     applyLens(p);
-    if (haveLabels && p.digitsOnTop) labelBand(y0, labels, digitWarp, digitMark, false, 0, H);
+    if (rc.shadeConf) postShade();
+    if (haveLabels && p.digitsOnTop) { digitMark.shade = rc.shadeOn ? rc.shadeT : nullptr; labelBand(y0, labels, digitWarp, digitMark, false, 0, H); digitMark.shade = shF; }
     TU_MARK(TU_TOP);
   }
   {
@@ -4745,8 +6727,8 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
     cleanStrip[e] = stripLens ? nullptr : stripFB;
   }
   rec->tube = (int8_t)idx; rec->seq = renderSeq; rec->rows = (int16_t)H;
-  rec->valid = hashOn && hashH == H;   // the table held the tube's last render (renderSeq - 1), the same rows
-  hashH = hashOn ? H : -1;
+  rec->valid = hashOn && hashH == H && hashShadeVer == rc.shadeVer;   // the table held the tube's last render (renderSeq - 1), the same rows and edge shade
+  hashH = hashOn ? H : -1; hashShadeVer = rc.shadeVer;
 #if defined(TILE_VERIFY) && !defined(TUBE_BAND_INLINE)
   {   // the whole render again straight into a PSRAM copy of the strip (the step-6 path: bands, then every mark over the
       // whole tube, the lens, the top digits), compared with what the tiles left
@@ -4754,11 +6736,16 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
     TCLIP_SET(tileVerifyStrip, tileVerifyStrip + (size_t)H * PANEL_W);
     for (int rb0 = 0; rb0 < H; rb0 += TUBE_BAND) bandRows(rb0, rb0 + TUBE_BAND < H ? rb0 + TUBE_BAND : H);
     marks(0, H, false);
-    if (stripLens) applyLens(p);
-    if (haveLabels && p.digitsOnTop) labelBand(y0, labels, digitWarp, digitMark, false, 0, H);
+    if (stripLens) { applyLens(p); if (rc.shadeConf) postShade(); }
+    if (haveLabels && p.digitsOnTop) { if (stripLens) digitMark.shade = rc.shadeOn ? rc.shadeT : nullptr; labelBand(y0, labels, digitWarp, digitMark, false, 0, H); digitMark.shade = shF; }
     uint32_t bad = 0;
     for (int i = 0; i < H * PANEL_W; i++) bad += tileVerifyStrip[i] != stripFB[i];
     tileVerify((uint32_t)H * PANEL_W, bad);
+    if (spareOn) {   // the spare rows the bands left, against the same copies of the re-render
+      spareRows(tileVerifyStrip, tileVerifyStrip, 0, H); bad = 0;
+      for (size_t i = (size_t)rc.spareS0 * PANEL_W, e = (size_t)(rc.spareS0 + rc.spareN) * PANEL_W; i < e; i++) bad += tileVerifyStrip[i] != stripFB[i];
+      tileVerify((uint32_t)rc.spareN * PANEL_W, bad);
+    }
     FB = stripFB; bandLo = FB; bandHi = FB + H * PANEL_W;
     TCLIP_SET(stripFB, stripFB + (size_t)H * PANEL_W);
     TU_MARK(TU_TILE);
@@ -4766,11 +6753,18 @@ void Tube::drawTube(int y0, const TubeState &st, const Params &p, uint32_t gen, 
 #endif
 #else
   marks(0, H, false);   // the strip path: every mark stage over the whole tube
-  if (stripLens) applyLens(p);
-  if (haveLabels && p.digitsOnTop) labelBand(y0, labels, digitWarp, digitMark, false, 0, H);
+  if (stripLens) { applyLens(p); if (rc.shadeConf) postShade(); }   // the conflicts' shown rows take their own edge shade
+  if (haveLabels && p.digitsOnTop) { if (stripLens) digitMark.shade = rc.shadeOn ? rc.shadeT : nullptr; labelBand(y0, labels, digitWarp, digitMark, false, 0, H); }
+  if (spareOn) {   // the push applies the lens: the conflicts' darker shown rows as copies (RowCache lensMap)
+    spareRows(FB, FB, 0, H);
+#if defined(BOARD_LCD316) && defined(__XTENSA__)
+    // past the rows the push writes back (strip_to_psram): its DMA reads PSRAM (whole lines of their own, RowCache spareS0)
+    esp_cache_msync(FB + (size_t)rc.spareS0 * PANEL_W, (size_t)rc.spareN * PANEL_W * 2, ESP_CACHE_MSYNC_FLAG_DIR_C2M | ESP_CACHE_MSYNC_FLAG_UNALIGNED);
+#endif
+  }
   TU_MARK(TU_TOP);
 #endif
-  if (lensOut) *lensRowsOut = rc.lensOn ? rc.lensSrc : nullptr;   // the push applies it
+  if (lensOut) *lensRowsOut = rc.lensOn ? rc.shadeConf ? rc.lensMap : rc.lensSrc : nullptr;   // the push applies it
 }
 
 // A class's mask geometry for a radius r (dyl |dy| rows of xw |dx| steps, plus a byte a row): its bytes.
@@ -4878,10 +6872,241 @@ static int fizzMaskWorst() {
   }
   return worst;
 }
+// The render-time endpoint clamp of a vertical bubble (planBubble; docs/tilted-fizz-plan.md point 5): its centre u = s x
+// at most its own endpoint target on each edge, the whole-disc support of L + P (fizzEndSupportE) against this frame's
+// profiles and bands (the stepper ran on an older frame's), over the footprint it is drawn with: r along the tube, r / m
+// across (m = fizzMag: the lens magnifies the rows, so the sprite is pre-squashed). Once per bubble; an edge farther
+// than r from every row of the footprint (u <= min s S - r + min(0, P) <= every row's L + P - h; fizzEndNegP) skips its roots.
+// kR / kL: its endpoint coefficients (the body, the band at its row; the veil's front exemption). See sim fizzEndClampX.
+// Pinned like the stepper (no fused multiply-add; its helpers inline into it): the drawn endpoint the host computes.
+// tgt, cap: side `need`'s target and capture boundary (its zone's start, uc - FOAM_CATCH) in outward u = s x, by the
+// stepper's own support (where it parks and catches the bubble: the floating foam's activation; its roots always taken;
+// need 0: none, NaN).
+static float __attribute__((noinline, optimize("fp-contract=off"))) fizzEndClampX(const Tube &t, const Params &p, const Fizz &f, const FizzBody &bd, const float *mag, float &kR, float &kL,
+                                                                                 int need = 0, float *tgt = nullptr, float *cap = nullptr) {
+  const int H = t.H; const float r = fizzR(p, f.v), a = boreR(p) - r, m = fizzMag(mag, H, f.y, r), ry = r / m;
+  FizzLid lt; const FizzLid *const lid = fizzLidV(t.lid.on ? &t.lid : nullptr, f.v, lt);   // its size class's pf (fizzFloat)
+  kR = fizzEndKS(lid, 1, bd.y, bd.z, a, r, t.strokeR, H, f.y); kL = fizzEndK(bd.y, bd.z, a, r, rowLerp(t.strokeL, H, f.y));
+  const int a0 = (int)fmx(0, fceil(f.y - ry)), b0 = (int)fmn(H - 1, ffloor(f.y + ry));
+  float x = f.x; if (tgt) *tgt = *cap = NAN;
+  for (int s = 1; s >= -1; s -= 2) {   // the time edge, then the home edge (the last word, as before)
+    const float *const S = s > 0 ? t.fizzSurf : t.fizzSurfL, *const B = s > 0 ? t.strokeR : t.strokeL; const float u = s * x;
+    if (s != need && a0 <= b0) {
+      float lo = INFINITY; for (int iy = a0; iy <= b0; iy++) lo = fmn(lo, s * S[iy]);
+      if (!(u > lo - r - fizzEndNegP(lid, s, r))) {
+#ifdef FIZZ_BOUND_CHECK
+        float ec, et; fizzEndSupportE(S, B, H, s, f.y, r, ry, m, s > 0 ? kR : kL, ec, et, fizzEndLp(lid, s)); fbcCheck(!(u > et), "render clamp skipped", u, et);
+#endif
+        continue;
+      }
+    }
+    float uc, ut; fizzEndSupportE(S, B, H, s, f.y, r, ry, m, s > 0 ? kR : kL, uc, ut, fizzEndLp(lid, s));
+    if (s == need && tgt) {   // the stepper's own support (its footprint: r across, no lens), where it captures and parks
+      float ucS, utS; fizzEndSupport(S, B, H, s, f.y, r, s > 0 ? kR : kL, ucS, utS, fizzEndLp(lid, s)); *tgt = utS; *cap = ucS - FOAM_CATCH;
+    }
+    if (u > ut) x = s * ut;
+  }
+  if (lid) kR = 1;   // the veil's exemption: under the lid the foam is seen from above through the surface, no wedge in front (veil x 0)
+  return x;
+}
+// The b_draw over which a masked bubble hands over to its dome (planDome, domeRowT; the sim has no masks: its limit is
+// today's analytic disc).
+#define FIZZ_DOME_HANDOFF_B 0.02f
+// The floating cavity's contrast x (1 - this q): the dome's lower contour (sim FIZZ_CAVITY_FADE).
+#define FIZZ_CAVITY_FADE 0.8f
+// Floating foam (fizzFloat; docs/fizz-meniscus/brief-impl2.md; Astra astra-model3.md; sim step 5's floating block): a
+// parked bubble's activation act = smoothstep(clamp(t x 1.1))^2 (t: the stepped body from its capture boundary to its target) (stateless; 0 far from its endpoint
+// target; 1 within 0.09 r of it: the render's target and the stepper's differ by the lens), its size class's b x act its
+// shape (the class's at act 1, else lidFloatShape: per morphing bubble), and with b_draw > 0 its pieces in one sprite
+// (DomePlan; b.cls -2, b.qt its index; b.fx the cavity's drawn centre). Under the lid (the time edge) the cavity's route
+// lerps by sF from the wall (Jw, Kw) to the surface (Js, K), scaled to today's squash sqQ, its centre today's pivot; the
+// dome and the ring take the dry-air chart (Ja, K, 1 / cos delta). No lid (or the home edge): the side view (J 1, K 0),
+// the waterline pinned to today's disc top. b_draw 0: the bubble stays today's (byte for byte). -DFIZZ_FLOAT_DRAW_OFF
+// (test_compare_device's limit check): parked at pf(b), drawn as today.
+static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f, BubblePlan &b, MarkPlan &mp, float fx, float tgt, float cap, float r, float m,
+                                               float sF, int sqQ, float popD, uint16_t blickC, bool lidOn, const Params &p) {
+#ifdef FIZZ_FLOAT_DRAW_OFF
+  return;
+#endif
+  // the stepped body (f.x) from the capture boundary (0) to its target (1), both the stepper's; x 1.1: act exactly 1
+  // within 9 % of that run below the target
+  const int sd = f.life > 0 ? 1 : -1;
+  const float t = clampf(((sd * f.x - cap) / fmx(tgt - cap, 1e-3f)) * 1.1f, 0, 1), ss = (t * t) * (3 - 2 * t), act = ss * ss;   // s^2: a slow start (the capture step)
+  const LidFloat &shK = fl.flCls[fizzClass(f.v)];
+  const float bD = shK.b * act;
+  if (!(bD > 0)) return;
+  // today's bubble drawn by its mask (a class bubble, masks built: planBubble left b.cls / b.qt): handed over to the
+  // dome over b_draw 0 .. FIZZ_DOME_HANDOFF_B, both drawn in one write (domeRowT); else the dome's limit is today's disc
+  const bool masked = b.cls >= 0 && fl.masks;
+  const float hb = clampf(bD * (1 / FIZZ_DOME_HANDOFF_B), 0, 1);
+  LidFloat shM; const LidFloat &sh = act >= 1 ? shK : (shM = lidFloatShape(bD));
+  const bool onLid = lidOn && sd > 0;
+  const LidFoam &lf = fl.lfF;
+  const float Jr = onLid ? lf.Jw + (lf.Js - lf.Jw) * sF : 1.0f, Kr = onLid ? lf.Kw + (lf.K - lf.Kw) * sF : 0.0f;
+  const float Ja = onLid ? lf.Ja : 1.0f, Kd = onLid ? lf.K : 0.0f, icd = onLid ? lf.icd : 1.0f;
+  const float gR = (sqQ * (1.0f / 16384)) * rsqrtApprox(Jr * Jr + Kr * Kr), Je = Jr * gR, Ke = Kr * gR;
+  const float jv = Je * sh.v, km = Ke * sh.m, axC = sqrtApprox(jv * jv + km * km);
+  const float cC = onLid ? fx + (sd * ((1 - axC) * r)) * 0.5f : fx + sd * ((1 + sh.C) * r);
+  DomePlan &dp = mp.dome[mp.nDome];
+  dp.act = act; dp.hand = masked ? (hb * hb) * (3 - 2 * hb) : 1.0f; dp.mq = masked ? b.qt : 0; dp.mCls = (int8_t)(masked ? b.cls : -1);
+  dp.mIyA = b.iyA; dp.mIyB = b.iyB;
+  dp.sd = (float)sd; dp.axC = axC; dp.sxC = 1 / axC; dp.syC = 1 / sh.m;
+  const float oL = (-Je * sh.C) * r;
+  dp.oL = oL;
+  dp.Xc = Je > 1e-4f ? ((-sh.C * r) * (axC * axC)) / (Je * (sh.v * sh.v)) : 1e30f;
+  const float Aw = (Kd * sh.rho) * r, Bw = sh.rho * r;
+  dp.Aw = Aw; dp.Bw = Bw; dp.Lh = fmx(0, Bw - Aw);
+  const float s0 = clampf((Aw - 0.5f) * (1 / 0.75f), 0, 1), k0 = fmn(1, Bw);
+  dp.sW = (s0 * s0) * (3 - 2 * s0); dp.kW = (k0 * k0) * (3 - 2 * k0);
+  dp.iW = dp.sW > 0 ? 1 / (Aw * Aw) : 0; dp.jW = 1 / fmx(Bw * Bw, 1e-12f);
+  const float AwC = (Ke * sh.rho) * r, c0 = clampf((AwC - 0.5f) * (1 / 0.75f), 0, 1);   // the cavity's closing disc: its route's Ke
+  dp.AwC = AwC; dp.LhC = fmx(0, Bw - AwC); dp.sWC = (c0 * c0) * (3 - 2 * c0); dp.iWC = dp.sWC > 0 ? 1 / (AwC * AwC) : 0;
+  const float oA = oL + (Ja * (sh.F - sh.Rf)) * r, axA = (sh.Rf * r) * icd, ayA = sh.Rf * r;
+  dp.oA = oA; dp.axA = axA; dp.ayA = ayA; dp.iA = 1 / (axA * axA); dp.jA = 1 / (ayA * ayA);
+  dp.Xa = oL + ((((sh.Rf - sh.F) * (Kd * Kd)) / Ja) * r);
+  dp.oH = oL + ((0.7f * (Ja * sh.F)) * r);
+  const float hx = (0.2f * (Ja * sh.F)) * r, hy = (0.25f * sh.rho) * r, ex2 = hx * hx + 0.25f, ey2 = hy * hy + 0.25f;
+  dp.iex2 = 1 / ex2; dp.iey2 = 1 / ey2; dp.hAmp = 0.3f * (sh.q * fmn(1, (2 * (hx * hy)) * rsqrtApprox(ex2 * ey2)));
+  dp.tR = fmn(0.45f, (0.18f * sh.rho) * r); dp.qW = sh.q; dp.cavK = 1 - FIZZ_CAVITY_FADE * sh.q; dp.popD = popD; dp.cLight = blickC;
+  dp.oIn = 0.5f - clampf(p.fizzDomeWidth, 1, 2); dp.tDark = (int16_t)(int)(clampf(p.fizzDomeDark, 0, 1) * 256 + 0.5f);   // (inside the cap: no wider support)
+  // the support: every piece's reach (the cavity's AA 1 px, the waterline's and the dome's first-order distance 2 px)
+  const float AwM = fmx(Aw, AwC), mk = masked ? 1.0f : 0.0f;   // (today's masked disc: within 1 px of the cavity's)
+  const float oMax = fmx(fmx(axC * r + 1 + mk, oL + AwM + 2), oA + axA + 2), oMin = fmn(-axC * r - 1 - mk, oL - AwM - 2);
+  const float latR = fmx(fmx(sh.m * r + 1, Bw + 2), ayA + 2);
+  const float xa = sd > 0 ? cC + oMin : cC - oMax, xb = sd > 0 ? cC + oMax : cC - oMin;
+  b.fx = cC; b.cls = -2; b.qt = (int16_t)mp.nDome++;
+  b.ixa = (int16_t)(int)ffloor(xa); b.ixb = (int16_t)(int)fceil(xb);
+  const int iyA = (int)ffloor(f.y - latR / m), iyB = (int)fceil(f.y + latR / m);
+  b.iyA = (int16_t)(masked && dp.mIyA < iyA ? dp.mIyA : iyA); b.iyB = (int16_t)(masked && dp.mIyB > iyB ? dp.mIyB : iyB);   // (and today's rows)
+}
+// The dome's outline weight x q (bubble rim colour; a thin film reflects most near grazing: its silhouette is the film's
+// strongest feature; sim FIZZ_DOME_OUTLINE).
+#define FIZZ_DOME_OUTLINE 0.85f
+// The signed distance px of (u, w) to the ellipse u^2 iA + w^2 iB = 1, first order: (n^2 - 1) / |grad n^2|.
+static inline float domeDist(float u, float w, float iA, float iB) {
+  const float n2 = u * u * iA + w * w * iB, gx = u * iA, gy = w * iB, g2 = gx * gx + gy * gy;
+  return g2 > 1e-12f ? (n2 - 1) * 0.5f * rsqrtApprox(g2) : -1e9f;
+}
+// A band of half-width h at distance c from the pixel's centre: its share of the pixel (box filter).
+static inline float domeCover(float c, float h) { return fmx(0, fmn(0.5f, c + h) - fmx(-0.5f, c - h)); }
+static inline float domeRecip(float x) { const float q = rsqrtApprox(x); return q * q; }   // 1 / x, x > 0 (no division)
+// Today's masked bubble on one row (domeRows: maskRows's row set-up), for the dome's handoff: its mask row m (null: none
+// on this row) up to |FIZZ_MQ ix + base| <= xm, the wall's W256, the core's chord [c0, c1], the pinpoint's reach [p0, p1]
+// (its pixels and the veiled ones take maskPx's float tint, the rest maskRow's integer one) and its geometry at the
+// mask's anchor mfx.
+struct DomeMask { const uint8_t *m; int base, xm, W256, tint256, c0, c1, p0, p1; float mfx, bdy2, bRem, bIn2, rbOut; };
+// One row of a floating foam bubble (domeRows; sim step 5's floating block): every piece composed, one write a pixel;
+// the row visits the union of its pieces' chords only. d: the cavity's disc (discOf, discRowOf's per-row fields: wallT
+// the cavity's, x the surface's transmission and cavK), wallT0 the dry pieces' fade, cRim / cLight this row's colours,
+// dm today's masked bubble (null: none; its contribution x (1 - hand), the dome's cavity x hand). A pixel whose dry
+// pieces are all under 1e-3: the cavity's write alone, as discRowT. No division, no exact root per pixel (the core by its
+// chord, per row). Flash (few bubbles), noinline.
+static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, const DiscRow &d, const DomePlan &dp, float wallT0, uint16_t cLight, uint16_t cOut,
+                                               const DomeMask *dm) {
+  const float dy = d.dy, ady = fabsf(dy), Y = dy * dp.syC, Y2 = Y * Y, r = d.r, wallT = d.wallT, qW = dp.qW, hand = dp.hand;
+  // the row's reach in o: the cavity's chord (today's masked disc: 1 px more), the waterline's box, the dome's box past Xa
+  float lo = 1e30f, hi = -1e30f;
+  if (Y2 < d.out2 || dm) { const float w = dp.axC * sqrtApprox(fmx(0, d.out2 - Y2)) + (dm ? 1.01f : 0.01f); lo = -w; hi = w; }
+  const float AwM = fmx(dp.Aw, dp.AwC);
+  if (ady < dp.Bw + 2) { lo = fmn(lo, dp.oL - AwM - 2); hi = fmx(hi, dp.oL + AwM + 2); }
+  if (ady < dp.ayA + 2) { lo = fmn(lo, fmx(dp.oA - dp.axA - 2, dp.Xa - 1)); hi = fmx(hi, dp.oA + dp.axA + 2); }
+  if (!(lo <= hi)) return;
+  { const float xl = dp.sd > 0 ? d.fx + lo : d.fx - hi, xh = dp.sd > 0 ? d.fx + hi : d.fx - lo;   // o = sd (ix + 0.5 - fx)
+    const int a = (int)ffloor(xl - 0.5f), b = (int)fceil(xh - 0.5f);
+    if (a > ixa) ixa = a; if (b < ixb) ixb = b; }
+  const int x0 = d.mirror ? d.L - 1 - d.xsI : d.xsI, step = d.mirror ? -1 : 1;
+  { const int plo = d.mirror ? x0 - (PANEL_W - 1) : -x0, phi = d.mirror ? x0 : PANEL_W - 1 - x0;
+    if (plo > ixa) ixa = plo; if (phi < ixb) ixb = phi; }
+  const float bdy = d.blick ? Y - d.bY : 0, hR = dp.tR * 0.5f;
+  const float dyL = fmx(0, ady - dp.Lh), dyL2 = dyL * dyL, dyC = fmx(0, ady - dp.LhC), dyC2 = dyC * dyC;
+  // the core: dc^2 < kc^2 (discRowT's sqrt(dc^2) < kc without the root; per row its cy^2 and kc^2)
+  const float cyq = Y - d.offY, cy2 = cyq * cyq, kc2 = d.core ? d.kc * d.kc : -1.0f;
+  for (int ix = ixa; ix <= ixb; ix++) {
+    const float xr = ix + 0.5f - d.fx, o = dp.sd * xr, dx = xr * dp.sxC, d2 = dx * dx + Y2;
+    // the waterline: its disc and its ring's stroke (the capsule's below a px of minor semi-axis); the cavity's own disc
+    const float u = o - dp.oL, dS = sqrtApprox(u * u + dyL2);
+    float covW = domeCover(dS, dp.Aw), sR = domeCover(dS, hR);
+    if (dp.sW > 0) { const float dW = domeDist(u, dy, dp.iW, dp.jW); covW += (clampf(0.5f - dW, 0, 1) - covW) * dp.sW; sR += (domeCover(dW, hR) - sR) * dp.sW; }
+    float covWC = domeCover(sqrtApprox(u * u + dyC2), dp.AwC);
+    if (dp.sWC > 0) covWC += (clampf(0.5f - domeDist(u, dy, dp.iWC, dp.jW), 0, 1) - covWC) * dp.sWC;
+    const float covE = d2 >= d.out2 ? 0.0f : d2 <= d.in2 ? 1.0f : clampf(r + 0.5f - sqrtApprox(d2), 0, 1);
+    float cov = fmx(covE * (1 - dp.kW * (1 - clampf(dp.Xc - o + 0.5f, 0, 1))), covWC * dp.kW) * wallT, a1 = 0; uint16_t c1 = 0;   // (the clip and the disc fade in with the waterline)
+    const bool veiled = ix >= d.veilLo || ix < d.veilHi;
+    if (cov > 0) {   // the cavity: as discRowT
+      if (veiled) cov = bandVeil(ix, d.v, cov);
+      float g = 0;
+      if (d.blick) { const float bdx = dx - d.bX, db2 = bdx * bdx + bdy * bdy; if (db2 < d.bOut2) g = d.blickK * (db2 <= d.bIn2 ? 1.0f : clampf(d.rbOut - sqrtApprox(db2), 0, 1)); }
+      const float cxq = dx - d.offX;
+      if (cxq * cxq + cy2 < kc2) {
+        if (g > 0) { const float w = g + d.tintA * (1 - g); c1 = d.tintA > 0 ? blend565(0, d.cBlick, g * domeRecip(w)) : d.cBlick; a1 = cov * w; }
+        else if (d.tintA > 0) { c1 = 0; a1 = cov * d.tintA; }
+      } else { c1 = g > 0 ? blend565(d.cRim, d.cBlick, g) : d.cRim; a1 = cov; }
+    }
+    if (dm) {   // today's masked bubble (maskRow / maskPx), handed over: (1 - hand) of it, hand of the dome's cavity
+      float am = 0; uint16_t cm = 0;
+      int v = FIZZ_MQ * ix + dm->base; v = v < 0 ? -v : v;
+      const int t8 = dm->m && v <= dm->xm ? dm->m[v] : 0, T0 = t8 ? maskT(t8, dm->W256) : 0;
+      if (T0 > 0) {
+        float cv = T0 * (1.0f / 256);
+        if (veiled) cv = bandVeil(ix, d.v, cv);
+        if (cv > 0) {
+          float g = 0;
+          if (dm->bRem > 0) { const float bdx = ix + 0.5f - dm->mfx - d.bX, bdx2 = bdx * bdx;
+            if (bdx2 < dm->bRem) { const float db2 = bdx2 + dm->bdy2; g = d.blickK * (db2 <= dm->bIn2 ? 1.0f : clampf(dm->rbOut - sqrtApprox(db2), 0, 1)); } }
+          if (ix >= dm->c0 && ix <= dm->c1) {
+            if (g > 0) { const float w = g + d.tintA * (1 - g); cm = d.tintA > 0 ? blend565(0, d.cBlick, g * domeRecip(w)) : d.cBlick; am = cv * w; }
+            else if (d.tintA > 0) am = veiled || (ix >= dm->p0 && ix <= dm->p1) ? cv * d.tintA : ((T0 * dm->tint256 + 128) >> 8) * (1.0f / 256);
+          } else { cm = g > 0 ? blend565(d.cRim, d.cBlick, g) : d.cRim; am = cv; }
+        }
+      }
+      const float aD = a1 * hand, aM = am * (1 - hand), aS = aM + aD;
+      c1 = aD > 0 && aM > 0 ? blend565(cm, c1, aD * domeRecip(aS)) : aD > 0 ? c1 : cm; a1 = aS;
+    }
+    // the dome (its outline, film, highlight) and the waterline ring, through dry air
+    const float dA = domeDist(o - dp.oA, dy, dp.iA, dp.jA), clipA = clampf(o - dp.Xa + 0.5f, 0, 1), inA = clampf(0.5f - dA, 0, 1);
+    const float covD = fmx(inA * clipA, covW);
+    const float aO = FIZZ_DOME_OUTLINE * qW * (inA - clampf(dp.oIn - dA, 0, 1)) * clipA * wallT0;
+    const float uh = o - dp.oH, nh = uh * uh * dp.iex2 + dy * dy * dp.iey2;
+    const float aF = 0.025f * qW * covD * wallT0, aH = dp.hAmp * fmx(0, 1 - nh) * covD * wallT0;
+    const float aR = qW * (0.35f + 0.35f * clampf(0.5f - u, 0, 1)) * sR * wallT0;
+    const float aL = 1 - (1 - aF) * (1 - aH) * (1 - aR);
+    uint16_t *const px = row + (x0 + step * ix);
+    if (!(aO >= 1e-3f) && !(aL >= 1e-3f)) { if (a1 > 0) rowPxa(px, 0, c1, a1); continue; }   // the cavity alone: discRowT's write
+    const float wC = a1 * (1 - aO) * (1 - aL), wO = aO * (1 - aL), A = wC + wO + aL;
+    const uint16_t cX = wO > 0 ? (wC > 0 ? blend565(c1, cOut, wO * domeRecip(wC + wO)) : cOut) : c1;
+    rowPxa(px, 0, aL > 0 ? blend565(cX, cLight, aL * domeRecip(A)) : cX, A);
+  }
+}
+// The floating foam's gap in the front contact line (planFizz, after the bubbles are planned; sim fizzRimGap32): per row
+// 0..1, the max over the time edge's domes of q x their pop fade x their waterline's closeness to the front line, 1 -
+// smoothstep(clamp((L - Aw) - S, 0, 1)) (L the waterline's centre, Aw the dry ring's axial semi-axis, S the front line
+// on its row: 1 while the ring reaches S, 0 a px behind it) x the rows' coverage clamp(rho r + 0.5 - |dy|, 0, 1).
+static void __attribute__((noinline)) fizzRimGap(FizzLook &fl, const MarkPlan &mp, int H, const float *S) {
+  bool any = false;
+#ifdef FIZZ_RIM_GAP_OFF   // test_compare_device's control: the rim drawn whole
+  fl.rimGapAny = false; return;
+#endif
+  for (int i = 0; i < mp.nBub; i++) {
+    const BubblePlan &b = mp.bub[i];
+    if (b.cls != -2) continue;
+    const DomePlan &dp = mp.dome[b.qt];
+    if (!(dp.sd > 0)) continue;
+    const int fy = (int)clampf(jround(b.y), 0, H - 1);
+    const float L = b.fx + dp.oL, c0 = clampf((L - dp.Aw) - S[fy], 0, 1), w = ((1 - (c0 * c0) * (3 - 2 * c0)) * dp.qW) * dp.popD;
+    if (!(w > 0)) continue;
+    const float m = b.m, Bw = dp.Bw;
+    const int a = (int)fmx(0, ffloor(b.y - (Bw + 1) / m)), e = (int)fmn(H - 1, fceil(b.y + (Bw + 1) / m));
+    for (int iy = a; iy <= e; iy++) {
+      const float k = w * clampf((Bw + 0.5f) - fabsf((iy + 0.5f - b.y) * m), 0, 1);
+      if (k > 0) { if (!any) { for (int j = 0; j < H; j++) fl.rimGap[j] = 0; any = true; } if (k > fl.rimGap[iy]) fl.rimGap[iy] = k; }
+    }
+  }
+  fl.rimGapAny = any;
+}
 // Step 5, one bubble (drawTube): its disc setup (planBubble, once a frame), then its rows (bubbleRows, discRow; step 9:
 // band by band). Out of drawTube (noinline, in IRAM on the LCD): inside it the setup spilled and its code competed for
 // the instruction cache with the other core's render.
-FIZZ_IRAM void __attribute__((noinline)) Tube::planBubble(const Fizz &f, const Params &p, const FizzFrame &ff, BubblePlan &b) {
+FIZZ_IRAM float __attribute__((noinline)) Tube::planBubble(const Fizz &f, const Params &p, const FizzFrame &ff, BubblePlan &b, const FizzBody *bd) {
   const float *mag = ff.mag; const float yHi = ff.yHi, invHalfH = ff.invHalfH, lxSign = ff.lxSign;
   const float lxS = -0.7f;   // light from screen-left (a constant, as it was in drawTube: lxS * lxS folds)
   const FizzLook &fl = *look;
@@ -4889,33 +7114,127 @@ FIZZ_IRAM void __attribute__((noinline)) Tube::planBubble(const Fizz &f, const P
   int fy = (int)clampf(jround(f.y), 0, H - 1);
   // Centres stay inside this frame's surfaces (the stepper ran on an older one, so a receding surface pushes
   // them back here): whatever touches a surface floats at most half out of it, like the foam.
-  const float fx = fmx(-foamFront(fizzSurfL, H, f.y, -1), fmn(foamFront(fizzSurf, H, f.y, 1), f.x));
+  // Vertical (bd: its body; tilted-fizz point 5): its own endpoint targets instead, the whole drawn disc against this
+  // frame's profiles (fizzEndClampX; k per edge from its body and this frame's bands).
+  // Its continuous depth zc, 0 on the front glass .. 1 on the back (the body's (a - z) / 2a; else the level's f.z).
+  float fx, kR = 0, kL = 0, zc = f.z, tgt = NAN, cap = NAN;
+  if (bd) {
+    fx = fizzEndClampX(*this, p, f, *bd, mag, kR, kL, fl.flOn && f.life != 0 ? (f.life > 0 ? 1 : -1) : 0, &tgt, &cap);   // a parked bubble's target: floating foam
+    const float a0 = boreR(p) - fizzR(p, f.v);
+    if (a0 > 0) zc = clampf((a0 - bd->z) / (2 * a0), 0, 1);   // a division per bubble
+  } else fx = fmx(-foamFront(fizzSurfL, H, f.y, -1), fmn(foamFront(fizzSurf, H, f.y, 1), f.x));
   // A parked bubble in its last FOAM_POP_T s pops: swells and fades out, breaking the surface (no size class then).
+  // Vertical (tilted-fizz point 8): no swell, a smoothstep fade a, and toward the composed band where the band covers
+  // it (bandVeil: x [1 - C_B (1 - a)]), the veil's front exemption k a (fizzVeilK). See sim. Point 7: every vertical
+  // bubble's veil opacity x (1 - k), popping or not; the pinpoint fades toward the back by its continuous depth zc.
   const float pop = f.life != 0 && fabsf(f.life) < FOAM_POP_T ? fabsf(f.life) / FOAM_POP_T : 1;
+  const bool vPop = p.vertical && pop < 1;
+  const float popA = vPop ? pop * pop * (3 - 2 * pop) : 1;
   const int cls = fizzClass(f.v), lvl = fizzLevel(f.z);
   const FizzClass &c = fl.k[cls];
-  const float r = pop < 1 ? fizzR(p, f.v) * (1 + 0.6f * (1 - pop)) : c.r;
+  const float r = pop < 1 ? (vPop ? fizzR(p, f.v) : fizzR(p, f.v) * (1 + 0.6f * (1 - pop))) : c.r;
   const float m = fizzMag(mag, H, f.y, r), ry = r / m, off = pop < 1 ? fmn(r * p.fizzShadeOff, r - 1) : c.off;   // core shift, centre kept in the disc (sim)
+  // Desk view (docs/fizz-meniscus/model.md; sim step 5): the share sF of the drawn disc above its row's front line is its
+  // image through the surface: squashed along the tube toward lfSq about r / 2 above the drawn centre, its contrast
+  // x (1 - sF R). Such a bubble is drawn analytically (its qt: the squash x 16384); sF 0: as before.
+  float sF = 0; int sqQ = 16384;
+  if (bd && lid.on && fx > fizzSurf[fy] - r) {
+    sF = fizzLidF(fx, fizzSurf[fy], r);
+    if (sF > 0) sqQ = fizzLidSqQ(fl.lfSq, sF);
+  }
   // Light direction in unsquashed disc space (liquid frame): x fixed toward screen-left, y toward the highlight row.
   const float ly = clampf((yHi - f.y) * invHalfH, -1, 1), nrm = rsqrtApprox(lxS * lxS + ly * ly);   // sim: exact 1/sqrt; <= 2.1e-7 rel.
   const float dirX = lxSign * lxS * nrm, dirY = ly * nrm;
   b.fx = fx; b.r = r; b.offX = -dirX * off; b.offY = -dirY * off;   // dark core shifted away from the light
-  // Specular pinpoint on the lit side (r >= 2.5, fizzBlick > 0), depth-tinted (sim cBlickD).
-  b.blick = pop < 1 ? r >= 2.5f && p.fizzBlick > 0 : c.blick;
+  // Specular pinpoint on the lit side (r >= 2.5, fizzBlick > 0), depth-tinted (sim cBlickD); vertical: its weight
+  // fizzBlick (1 - zc)^2, none on the back glass (sim blickK).
+  b.blickK = p.vertical ? p.fizzBlick * ((1 - zc) * (1 - zc)) : p.fizzBlick;
+  b.blick = (pop < 1 ? r >= 2.5f && p.fizzBlick > 0 : c.blick) && b.blickK > 0;
   if (b.blick) { const float bk = pop < 1 ? 0.4f * (r - 1) : c.bk; b.bX = dirX * bk; b.bY = dirY * bk; b.cBlick = fl.cBlick[lvl][fy]; }
   else { b.bX = b.bY = 0; b.cBlick = 0; }
   b.tintA = fl.tintA[lvl];   // sim tintA
-  b.cls = (int8_t)(pop < 1 ? -1 : cls); b.lvl = (uint8_t)lvl;
+  b.cls = (int8_t)(pop < 1 || sF > 0 ? -1 : cls); b.lvl = (uint8_t)lvl;
   if (b.cls >= 0 && fl.masks) {   // by its mask: x rounded to the mask's steps
     const int qt = (int)ffloor(fx * FIZZ_MQ + 0.5f);
     b.qt = (int16_t)qt; b.fx = qt * (1.0f / FIZZ_MQ);
-  } else b.qt = 0;
+  } else {
+    b.qt = (int16_t)sqQ;   // analytic: the squash (discOf)
+    if (sF > 0) b.fx = fx + ((1 - sqQ * (1.0f / 16384)) * r) * 0.5f;   // about r / 2 above the drawn centre (sim fxD)
+  }
   b.ixa = (int16_t)(int)ffloor(b.fx - r - 1); b.ixb = (int16_t)(int)fceil(b.fx + r);
   b.iyA = (int16_t)(int)ffloor(f.y - ry - 1); b.iyB = (int16_t)(int)fceil(f.y + ry);
-  b.y = f.y; b.m = m; b.pop = pop;
+  b.y = f.y; b.m = m; b.pop = vPop ? popA : pop;
+  if (sF > 0) b.pop = b.pop * (1 - sF * fl.lfRefl);   // the surface's transmission (sim popW)
+  if (bd && fl.flOn && f.life != 0 && tgt == tgt) planDome(fl, f, b, *plan, fx, tgt, cap, r, m, sF, sqQ, vPop ? popA : pop, ff.blickC, lid.on, p);   // floating foam
+  b.vPop = vPop; b.kV = p.vertical ? fizzVeilK(f, kR, kL, fx, fizzSurf[fy], fizzSurfL[fy]) * popA : 0;
 #ifdef FIZZ_PROF
   fizzProf[FZ_BUBBLES]++; FZ_ADD(fizzProf, FZ_CYC_SETUP, fb0);
 #endif
+  return fx;   // its centre before the mask's rounding (fizzPhys: planFizz -> planBubbleLit)
+}
+// fizzPhys > 0 (planFizz, after planBubble; fx its centre before the mask rounded b.fx): the bubble's own light (fizz_light.h fizzLit) at its place in
+// the bore (vertical: its body; else its row and depth level), blended with the explicit values by fizzPhys (sim step 5):
+// the ring's mix weight K, one of FIZZ_LIGHTS levels (b.lvl, planFizz's light levels), toward the lit rim; the core's shift
+// along the ring's thick side, at most FIZZ_RING_KEEP; the pinpoint where the bubble mirrors the key, its weight by the
+// key's path in and the view path out (white, blickC: the weight carries the depth); the tint by the view path, gone in
+// foam at an open surface. The explicit side is the old per-bubble look: depthK from the level's z, the offsets and the
+// pinpoint's place (also when the old pinpoint was off) by planBubble's expressions. Plain flash (not FIZZ_IRAM), called
+// from planFizz (flash): the phys 0 path in IRAM pays planBubble's return value only. fp-contract off: fizzLit keeps the
+// sim's roundings (a fused multiply-add rounds once; tools/check_fizz_light.py holds the kernel to the sim bit for bit).
+FIZZ_IRAM void __attribute__((noinline, optimize("fp-contract=off"))) Tube::planBubbleLit(const Fizz &f, const Params &p, const FizzFrame &ff, BubblePlan &b, const FizzBody *bd, float fx, int slot) {
+  const FizzLook &fl = *look; const FizzLight &lit = fl.lit; const float phys = fl.phys;
+  const float lxS = -0.7f;
+  const int fy = (int)clampf(jround(f.y), 0, H - 1);
+  const float pop = f.life != 0 && fabsf(f.life) < FOAM_POP_T ? fabsf(f.life) / FOAM_POP_T : 1;
+  const FizzClass &c = fl.k[fizzClass(f.v)];
+  const float r = b.r;   // fx: the drawn centre before the mask's rounding (b.fx)
+  const float off = pop < 1 ? fmn(r * p.fizzShadeOff, r - 1) : c.off;
+  const float ly = clampf((ff.yHi - f.y) * ff.invHalfH, -1, 1), nrm = rsqrtApprox(lxS * lxS + ly * ly);
+  const float dirX = ff.lxSign * lxS * nrm, dirY = ly * nrm;
+  const float bk = pop < 1 ? 0.4f * (r - 1) : c.bk;
+  const float depthK = 1 - p.fizzDepth * f.z * (1 - p.liquidTransparency), tint0 = p.bubbleDark * depthK;   // the explicit look's (sim depthK, tintA)
+  // its light: this slot's turn (one frame in FIZZ_LIT_EVERY), or its memo is older than that or from another place
+  FizzLitMemo &mm = fl.litMemo[slot];
+  const uint32_t age = fl.litFrame - mm.frame;
+  const float my = bd ? bd->y : f.y, mz = bd ? bd->z : f.z * (2 * lit.R);   // its place across the bore and in depth, px
+  const float dx = fx - mm.x, dy = my - mm.y, dz = mz - mm.z;
+  // (a NaN place fails every <= below: retaken every frame)
+  const bool here = dx <= FIZZ_LIT_JUMP && dx >= -FIZZ_LIT_JUMP && dy <= FIZZ_LIT_SIDE && dy >= -FIZZ_LIT_SIDE && dz <= FIZZ_LIT_SIDE && dz >= -FIZZ_LIT_SIDE;
+  if (mm.frame == 0 || age >= FIZZ_LIT_EVERY || ((fl.litFrame + (uint32_t)slot) & (FIZZ_LIT_EVERY - 1)) == 0 || !here || !(mm.r == r)) {
+    float yb, zb;
+    if (bd) { yb = bd->y; zb = bd->z; }
+    else {
+      const float a = fmx(0, lit.R - r); yb = clampf(f.y - (H - 1) * 0.5f, -a, a);
+      const float zm = sqrtExact(fmx(0, a * a - yb * yb)); zb = clampf(a * (1 - 2 * f.z), -zm, zm);
+    }
+    fizzLit(lit, fx, yb, zb, r, fizzSurf[fy], fizzSurfL[fy], fzLid ? strokeR[fy] : 0.0f, mm.o);
+    mm.x = fx; mm.y = my; mm.z = mz; mm.r = r; mm.frame = fl.litFrame;
+  }
+  const FizzLit &o = mm.o;
+  const float K = depthK + (o.K - depthK) * phys;
+  const int lvl = (int)(K * (FIZZ_LIGHTS - 1) + 0.5f);
+  b.lvl = (uint8_t)(lvl < 0 ? 0 : lvl > FIZZ_LIGHTS - 1 ? FIZZ_LIGHTS - 1 : lvl);   // (K in [0, 1]: a guard)
+  const float offP = fmn(off, FIZZ_RING_KEEP);   // the ring thins, never opens
+  // the surface image (its share sF, planBubble's): the overhead key cannot reach its ring through the surface (total
+  // reflection there): no lit side; its pinpoint at hz r toward the back line, weight wb x the view path's (sim step 5)
+  float lcx = o.cx, lcy = o.cy, lhx = r * lit.hx, lhy = r * lit.hy, lwl = o.wl;
+  if (bd && lid.on && fx > fizzSurf[fy] - r) {
+    const float sF = fizzLidF(fx, fizzSurf[fy], r);
+    if (sF > 0) {
+      const float k1 = 1 - sF;
+      lcx = lcx * k1; lcy = lcy * k1;
+      lhx = lhx + ((r * fl.lfHz) - lhx) * sF; lhy = lhy - lhy * sF;
+      lwl = lwl + ((fl.lfWb * o.tv) - lwl) * sF;
+    }
+  }
+  b.offX = b.offX + ((-offP * lcx) - b.offX) * phys; b.offY = b.offY + ((-offP * lcy) - b.offY) * phys;
+  const float bX0 = dirX * bk, bY0 = dirY * bk;
+  const float bk0 = b.blickK * depthK;
+  b.blickK = bk0 + (p.fizzBlick * lwl - bk0) * phys;
+  b.tintA = tint0 + ((p.bubbleDark * o.tv) * o.sk - tint0) * phys;
+  b.blick = (pop < 1 ? r >= 2.5f && p.fizzBlick > 0 : c.blick) && b.blickK > 0;
+  if (b.blick) { b.bX = bX0 + (lhx - bX0) * phys; b.bY = bY0 + (lhy - bY0) * phys; b.cBlick = ff.blickC; }
+  else { b.bX = b.bY = 0; b.cBlick = 0; }
 }
 // A planned bubble's rows in [r0, r1): its DiscRow on the stack, the disc set-up derived from the plan as planBubble
 // derived it before (the same expressions, so the same values), then each row's fields.
@@ -4923,6 +7242,8 @@ FIZZ_IRAM void __attribute__((noinline)) Tube::planBubble(const Fizz &f, const P
 // its own radius as planBubble derived it before (the same expressions, so the same values).
 void Tube::discOf(const BubblePlan &b, DiscRow &d) const {
   d.fx = b.fx; d.offX = b.offX; d.offY = b.offY;
+  d.sq = 1; d.sx = 1;   // an analytic bubble's qt: its squash x 16384 (planBubble; 16384 none)
+  if (b.cls == -1 && b.qt != 16384) { d.sq = b.qt * (1.0f / 16384); d.sx = 1 / d.sq; }   // (cls -2: its DomePlan's)
   d.blick = b.blick;
   if (b.cls >= 0) {
     const FizzClass &c = look->k[b.cls];
@@ -4936,9 +7257,9 @@ void Tube::discOf(const BubblePlan &b, DiscRow &d) const {
     d.core = r >= 1.5f && kc > 0; d.core2Lo = kc * kc * (1 - 1e-4f); d.core2Hi = kc * kc * (1 + 1e-4f);
     d.rbOut = rb + 0.5f; d.bIn2 = rbIn * rbIn * (1 - 1e-4f); d.bOut2 = d.rbOut * d.rbOut * (1 + 1e-4f);
   }
-  if (b.blick) { d.blickK = fzBlickK; d.bX = b.bX; d.bY = b.bY; } else { d.blickK = d.bX = d.bY = d.rbOut = d.bIn2 = d.bOut2 = 0; }
+  if (b.blick) { d.blickK = b.blickK; d.bX = b.bX; d.bY = b.bY; } else { d.blickK = d.bX = d.bY = d.rbOut = d.bIn2 = d.bOut2 = 0; }
   d.cBlick = b.cBlick;
-  d.veilA = fzVeilA; d.pullR = fzPullR; d.pullL = fzPullL;
+  d.v.popA = b.vPop ? b.pop : 1; d.v.kV = b.kV;
   d.mirror = fzMir; d.xsI = fzXsI; d.L = fzL; d.tintA = b.tintA;
 #ifdef FIZZ_PROF
   d.prof = const_cast<uint32_t *>(fizzProf);
@@ -4949,11 +7270,26 @@ inline void Tube::discRowOf(const BubblePlan &b, DiscRow &d, int iy, float wallT
   d.wallT = wallT; d.dy = dy;
   // Past the profile a bubble is seen through the concave band's front-glass wedge, thickest at the
   // profile and gone at the band's outer rim.
-  d.sR = fizzSurf[iy]; d.sL = fizzSurfL[iy]; d.bR = strokeR[iy]; d.bL = strokeL[iy];   // stroke widths: 0 where no band is drawn
+  veilRow(d.v, iy);
   d.veilLo = look->veilLo[iy]; d.veilHi = look->veilHi[iy];
+  if (b.vPop && b.pop < 1) {   // a vertical pop fades over the band's whole footprint, hw into the body too (bandVeil)
+    if (d.v.bR > 0) { const int lo = (int)ffloor(d.v.pR - d.v.hw); if (lo < d.veilLo) d.veilLo = lo; }
+    if (d.v.bL > 0) { const int hi = (int)fceil(d.v.pL + d.v.hw); if (hi > d.veilHi) d.veilHi = hi; }
+  }
   d.cRim = look->cRim[b.lvl][iy];
+  d.cBlick = shF ? shade565(b.cBlick, shF[iy]) : b.cBlick;   // the centre row's pinpoint in this row's edge shade
   TCLIP(FB + iy * PANEL_W, PANEL_W);
   discRow(FB + iy * PANEL_W, b.ixa, b.ixb, d);
+}
+// The surface band over bubble row iy (BandVeil), all but the bubble's own popA / kV.
+inline void Tube::veilRow(BandVeil &v, int iy) const {
+  v.sR = fizzSurf[iy]; v.sL = fizzSurfL[iy]; v.bR = strokeR[iy]; v.bL = strokeL[iy];   // stroke widths: 0 where no band is drawn
+  v.veilA = fzVeilA; v.pullR = fzPullR; v.pullL = fzPullL;
+  v.pR = v.sR + fzBandDx; v.pL = v.sL + fzBandDx; v.hw = fzBandHw;
+  v.bkR = bandBlick[0][iy]; v.bkL = bandBlick[1][iy]; v.rmR = bandRim[0][iy]; v.rmL = bandRim[1][iy];
+  v.lidR = fzLid ? lidLaw : nullptr; v.iyR = iy; v.lbR = fzLid ? bandFill[0][iy] * fmn(1, v.bR / 2) * fzLidRimB : 0;
+  v.ivR = v.bR > 0 && (v.lidR || v.bkR > 0 || v.rmR > 0) ? 1 / (v.bR + v.hw) : 0;   // a division per veiled bubble row, not per pixel
+  v.ivL = v.bL > 0 && (v.bkL > 0 || v.rmL > 0) ? 1 / (v.bL + v.hw) : 0;
 }
 // A planned bubble's rows in [r0, r1). A size class's (masks built) by its mask: the coverage by index, the core and the
 // pinpoint by their chords on each row, analytic (discRowT) on a row a surface band veils; a popping one analytic.
@@ -4961,6 +7297,7 @@ FIZZ_IRAM void __attribute__((noinline)) Tube::bubbleRows(const BubblePlan &b, i
   FZ_T0(fp0);
   const int iy0 = b.iyA > r0 ? b.iyA : r0, iy1 = b.iyB < r1 - 1 ? b.iyB : r1 - 1;
   DiscRow d;
+  if (b.cls == -2) { domeRows(b, r0, r1); return; }   // floating foam (planDome)
   if (b.cls >= 0 && look->masks) { maskRows(b, iy0, iy1); return; }
   {
     discOf(b, d);
@@ -4978,6 +7315,47 @@ FIZZ_IRAM void __attribute__((noinline)) Tube::bubbleRows(const BubblePlan &b, i
       fizzProf[FZ_ROWS]++;
 #endif
     }
+  }
+}
+// A floating foam bubble's rows in [r0, r1) (b.cls -2: its DomePlan): the round disc's DiscRow (discOf) for the cavity,
+// each row's veil and colours (discRowOf's), then domeRowT.
+void Tube::domeRows(const BubblePlan &b, int r0, int r1) {
+  const DomePlan &dp = plan->dome[b.qt];
+  const int iy0 = b.iyA > r0 ? b.iyA : r0, iy1 = b.iyB < r1 - 1 ? b.iyB : r1 - 1;
+  DiscRow d; discOf(b, d);
+  for (int iy = iy0; iy <= iy1; iy++) {
+    if (iy < 0 || iy >= H) continue;
+    const float dry = pal.dryT[iy] / 256.0f, wallT0 = dry * dp.popD;
+    if (wallT0 <= 0) continue;
+    d.wallT = dry * b.pop * dp.cavK; d.dy = (iy + 0.5f - b.y) * b.m;
+    veilRow(d.v, iy);
+    d.veilLo = look->veilLo[iy]; d.veilHi = look->veilHi[iy];
+    if (b.vPop && b.pop < 1) {   // as discRowOf
+      if (d.v.bR > 0) { const int lo = (int)ffloor(d.v.pR - d.v.hw); if (lo < d.veilLo) d.veilLo = lo; }
+      if (d.v.bL > 0) { const int hi = (int)fceil(d.v.pL + d.v.hw); if (hi > d.veilHi) d.veilHi = hi; }
+    }
+    d.cRim = look->cRim[b.lvl][iy];
+    d.cBlick = shF ? shade565(b.cBlick, shF[iy]) : b.cBlick;
+    DomeMask dm, *dmp = nullptr;
+    if (dp.mCls >= 0 && dp.hand < 1 && iy >= dp.mIyA && iy <= dp.mIyB) {   // today's masked bubble on this row (maskRows's set-up), for the handoff
+      const FizzClass &c = look->k[dp.mCls];
+      const uint8_t *const mk = look->mask + c.maskOff, *const wide = mk + c.dyl * c.xw;
+      const float dyr = d.dy;
+      const int dq = (int)(fabsf(dyr) * FIZZ_MDY + 0.5f), xm = dq < c.dyl ? wide[dq] : 255;
+      dm.m = xm != 255 ? mk + dq * c.xw : nullptr; dm.xm = xm; dm.base = FIZZ_MQ / 2 - dp.mq; dm.mfx = dp.mq * (1.0f / FIZZ_MQ);
+      dm.W256 = pal.dryT[iy]; dm.tint256 = (int)(b.tintA * 256 + 0.5f); dm.bIn2 = c.bIn2; dm.rbOut = c.rbOut;
+      dm.c0 = 1; dm.c1 = 0;
+      if (c.core) { const float cy = dyr - b.offY, rem = c.kc * c.kc - cy * cy;
+        if (rem > 0) { const float hw = sqrtApprox(rem), cxc = dm.mfx + b.offX - 0.5f; dm.c0 = (int)ffloor(cxc - hw) + 1; dm.c1 = (int)fceil(cxc + hw) - 1; } }
+      dm.p0 = 1; dm.p1 = 0; dm.bdy2 = 0; dm.bRem = 0;
+      if (b.blick) { const float bdy = dyr - b.bY; dm.bdy2 = bdy * bdy; dm.bRem = c.bOut2 - dm.bdy2;
+        if (dm.bRem > 0) { const float bw = sqrtApprox(dm.bRem) + 0.01f; dm.p0 = (int)ffloor(dm.mfx + b.bX - bw - 0.5f); dm.p1 = (int)fceil(dm.mfx + b.bX + bw - 0.5f); }
+        else dm.bRem = 0; }
+      dmp = &dm;
+    }
+    TCLIP(FB + iy * PANEL_W, PANEL_W);
+    domeRowT(FB + iy * PANEL_W, b.ixa, b.ixb, d, dp, wallT0, shF ? shade565(dp.cLight, shF[iy]) : dp.cLight,
+             dp.tDark > 0 ? blend565T(d.cRim, 0, dp.tDark) : d.cRim, dmp);   // the outline's colour (fizzDomeDark)
   }
 }
 static inline int ifloor(float x) { const int i = (int)x; return i - (x < i); }   // floor for |x| < 2^31
@@ -5037,8 +7415,9 @@ FIZZ_IRAM void __attribute__((noinline)) Tube::maskRows(const BubblePlan &b, int
     FZ_T0(fr1);
     if (!pin && lo == a && hi == e) maskRow(row, a, e, k);   // the common row: nothing veiled, out of the pinpoint's reach
     else {
-      MaskPxK q{b.fx, b.bX, bdy2, bRem, c.bIn2, c.rbOut, fzBlickK, b.tintA,
-                fizzSurf[iy], fizzSurfL[iy], strokeR[iy], strokeL[iy], fzVeilA, fzPullR, fzPullL, veilLo, veilHi, cRim[iy], b.cBlick};
+      BandVeil v; veilRow(v, iy); v.popA = 1; v.kV = b.kV;   // a class bubble does not pop
+      MaskPxK q{b.fx, b.bX, bdy2, bRem, c.bIn2, c.rbOut, b.blickK, b.tintA,
+                &v, veilLo, veilHi, cRim[iy], shF ? shade565(b.cBlick, shF[iy]) : b.cBlick};
       if (lo > hi) maskPx(row, a, e, k, q);
       else {
         if (a < lo) maskPx(row, a, lo - 1, k, q);
@@ -5050,29 +7429,91 @@ FIZZ_IRAM void __attribute__((noinline)) Tube::maskRows(const BubblePlan &b, int
     FZ_ADD(fizzProf, FZ_CYC_DISC, fr1);
   }
 }
+// blend565T out of line for fizzPhys's per-frame tables: one call site of blend565T, so GCC's inlining of it into the
+// pixel kernels (maskPx, tickPx, traceZoneRow) stays as it was (three more sites moved those out of line, into flash).
+static uint16_t __attribute__((noinline)) blend565TCold(uint16_t a, uint16_t b, int T) { return blend565T(a, b, T); }
 // The frame's bubbles, planned in slot order (idle slots: v 0), and (tiled) each band's list of them.
-void Tube::planFizz(const Params &p, const FizzFrame &ff) {
+void Tube::planFizz(const Params &p, const FizzFrame &ff, float light) {
   MarkPlan &mp = *plan;
-  fzVeilA = ff.veilA; fzPullR = ff.pullR; fzPullL = ff.pullL; fzBlickK = p.fizzBlick; fzXsI = ff.xsI; fzL = ff.L; fzMir = ff.mir;
+  fzVeilA = ff.veilA; fzPullR = ff.pullR; fzPullL = ff.pullL; fzXsI = ff.xsI; fzL = ff.L; fzMir = ff.mir;
   FizzLook &fl = *look;
   if (!fl.valid || fl.key[0] != p.fizzSize || fl.key[1] != p.fizzSizeVar || fl.key[2] != p.fizzShadeOff || fl.key[3] != p.fizzBlick) buildFizzClasses(fl, p);
   takeFizzMasks(fl, p);
-  for (int l = 0; l < FIZZ_DEPTHS; l++) {   // a depth level's colours: as planBubble / bubbleRows mixed them per bubble (sim cRimD / cBlickD)
+  // fizzPhys > 0: each bubble lit where it is (fizz_light.h; docs/fizz-light/model.md). The key light: world-up along the
+  // tube (the pose the fizz was stepped with, liquid frame), the palette's light in the cross-section. 0: the explicit look.
+  const bool physWas0 = !(fl.phys > 0);
+  fl.phys = clampf(p.fizzPhys, 0, 1);
+  if (fl.phys > 0) {
+    // the memos' clock: 0 marks a memo never taken (after the wrap every memo reads as old); switched on again, every memo is old
+    fl.litFrame += physWas0 ? FIZZ_LIT_EVERY + 1 : 1;
+    if (fl.litFrame <= FIZZ_LIT_EVERY) fl.litFrame = 2 * FIZZ_LIT_EVERY + 1;
+    fl.physT = (int)jround(fl.phys * 256);
+    fl.rimLit = blend565TCold(0, pal.bubbleRim, 205);   // the lit rim, 0.8 of the scalar rim so the pinpoint reads above it
+    const float lk[7] = {p.liquidTransparency, boreR(p), ff.mir ? -fl.fizzUp.x : fl.fizzUp.x, light, fizzLidTau, fizzLidDelta,
+                         fizzTone(fl.rimLit, pal.rows[H >> 2], pal.rows[H - 1 - (H >> 2)])};
+    const int lkI = (fzLid ? 1 : 0) | (fizzExposed << 1);
+    bool same = fl.litValid && fl.litKeyI == lkI;
+    for (int i = 0; same && i < 7; i++) same = fl.litKey[i] == lk[i];   // (a NaN never matches: rebuilt every frame)
+    if (!same) {
+      // not the pose or the light moving but the scene changing (the liquid, the bore, the ring's tone, a lid or an end
+      // opening): every memo is old at once (planBubbleLit), not up to FIZZ_LIT_EVERY - 1 frames later
+      if (fl.litValid && !(fl.litKeyI == lkI && fl.litKey[0] == lk[0] && fl.litKey[1] == lk[1] && fl.litKey[6] == lk[6])) fl.litFrame += FIZZ_LIT_EVERY;
+      fizzLightFrame(fl.lit, lk[0], lk[1], lk[2], lk[3], fzLid, lk[4], lk[5], fizzExposed, lk[6]);
+      for (int i = 0; i < 7; i++) fl.litKey[i] = lk[i];
+      fl.litKeyI = lkI; fl.litValid = true;
+    }
+  }
+  const int physKey = fl.phys > 0 ? fl.physT : -1;   // the ring's levels: depth (-1) or light at physT
+  // A depth level's colours: functions of the palette rows, the edge shade, the params below and blickC only (no bubble or
+  // fill state), so rebuilt when one of those changes, not every frame (perf-cheap B2).
+  const uint32_t shadeKey = shF ? rc.shadeVer : 0;
+  if (!(fl.depthValid && fl.depthPalVer == pal.ver && fl.depthShaded == (shF != nullptr) && fl.depthShadeVer == shadeKey && fl.depthH == H
+        && fl.depthKey[0] == p.fizzDepth && fl.depthKey[1] == p.liquidTransparency && fl.depthKey[2] == p.bubbleDark && fl.depthBlickC == ff.blickC
+        && fl.depthPhysT == physKey)) {
+  fl.depthValid = true; fl.depthPalVer = pal.ver; fl.depthShaded = shF != nullptr; fl.depthShadeVer = shadeKey; fl.depthH = H;
+  fl.depthKey[0] = p.fizzDepth; fl.depthKey[1] = p.liquidTransparency; fl.depthKey[2] = p.bubbleDark; fl.depthBlickC = ff.blickC;
+  fl.depthPhysT = physKey;
+  // fizzPhys > 0: the ring's FIZZ_LIGHTS light levels, liquid .. the rim mixed toward the lit rim by phys (sim KT, cRimD);
+  // the pinpoint (blickC) and the tint are per bubble then (planBubbleLit): cBlick / tintA are not read
+  if (physKey >= 0) for (int l = 0; l < FIZZ_LIGHTS; l++) {
+    const int KT = (512 * l + FIZZ_LIGHTS - 1) / (2 * (FIZZ_LIGHTS - 1));   // round(l 256 / (FIZZ_LIGHTS - 1)), half up (sim Math.round)
+    for (int iy = 0; iy < H; iy++) {
+      fl.cRim[l][iy] = blend565TCold(pal.rows[iy], blend565TCold(pal.bubbleRimRows[iy], fl.rimLit, fl.physT), KT);
+      if (shF) fl.cRim[l][iy] = shade565(fl.cRim[l][iy], shF[iy]);
+    }
+  }
+  else for (int l = 0; l < FIZZ_DEPTHS; l++) {   // a depth level's colours: as planBubble / bubbleRows mixed them per bubble (sim cRimD / cBlickD)
     const float z = (l + 0.5f) * (1.0f / FIZZ_DEPTHS), depthK = 1 - p.fizzDepth * z * (1 - p.liquidTransparency);   // fizzZ's values
     const int depthT = depthK < 1 ? (int)(depthK * 256 + 0.5f) : 256;
     fl.tintA[l] = p.bubbleDark * depthK;
     for (int iy = 0; iy < H; iy++) {
       fl.cRim[l][iy] = blend565T(pal.rows[iy], pal.bubbleRimRows[iy], depthT);
+      if (shF) fl.cRim[l][iy] = shade565(fl.cRim[l][iy], shF[iy]);   // edge shade: the row's (the pinpoint per row where drawn)
       fl.cBlick[l][iy] = depthK < 1 ? blend565(pal.rows[iy], ff.blickC, depthK) : ff.blickC;
     }
   }
+  }
   for (int iy = 0; iy < H; iy++) {   // ix + 1 > sR  <=>  ix >= floor(sR); ix < sL  <=>  ix < ceil(sL); no band: never (|ix| < PANEL_W)
-    const float lo = ffloor(fizzSurf[iy]), hi = fceil(fizzSurfL[iy]);   // clamped to int16: the same answers for |ix| < PANEL_W
+    float lo = ffloor(fizzSurf[iy]), hi = fceil(fizzSurfL[iy]);   // clamped to int16: the same answers for |ix| < PANEL_W
+    // a blick or a rim veils over the band's whole footprint, hw into the body too (bandVeil)
+    if (bandBlick[0][iy] > 0 || bandRim[0][iy] > 0 || fzLid) lo = fmn(lo, ffloor(fizzSurf[iy] + fzBandDx - fzBandHw));   // the lid's fill too
+    if (bandBlick[1][iy] > 0 || bandRim[1][iy] > 0) hi = fmx(hi, fceil(fizzSurfL[iy] + fzBandDx + fzBandHw));
     look->veilLo[iy] = strokeR[iy] > 0 ? (int16_t)(int)clampf(lo, -32767, 32767) : INT16_MAX;
     look->veilHi[iy] = strokeL[iy] > 0 ? (int16_t)(int)clampf(hi, -32767, 32767) : INT16_MIN;
   }
-  mp.nBub = 0;
-  for (int k = 0; k < fizzN; k++) if (fizz[k].v != 0) planBubble(fizz[k], p, ff, mp.bub[mp.nBub++]);
+  mp.nBub = 0; mp.nDome = 0;
+  const bool vb = p.vertical && bodyH == H;   // the bodies describe these rows (the render-time endpoint clamp)
+  // Vertical (tilted-fizz point 7): back to front without a sort, two passes over the pool: the back half (tint levels
+  // FIZZ_DEPTHS / 2 and deeper, physical z <= 0) first, then the front half, slot order within each; the band lists
+  // below keep the plan's order. Landscape: one pass, slot order.
+  for (int pass = p.vertical ? 0 : 1; pass < 2; pass++)
+    for (int k = 0; k < fizzN; k++)
+      if (fizz[k].v != 0 && (!p.vertical || (fizzLevel(fizz[k].z) >= FIZZ_DEPTHS / 2) == (pass == 0))) {
+        BubblePlan &b = mp.bub[mp.nBub++]; const FizzBody *const bd = vb ? &body[k] : nullptr;
+        const float fx = planBubble(fizz[k], p, ff, b, bd);
+        if (fl.phys > 0) planBubbleLit(fizz[k], p, ff, b, bd, fx, k);   // fizzPhys: lit where it is
+      }
+  if (mp.nDome && lid.on) fizzRimGap(fl, mp, H, fizzSurf);   // the domes at the front line break its rim (lidDraw)
 #if TILE_RENDER
   const int nb = (H + TUBE_BAND - 1) / TUBE_BAND;
   int16_t *const start = mp.bandStart;
@@ -5105,7 +7546,9 @@ bool render_init(bool fast) {
   if (FIZZ_MASK_INTL && fast) fizzMasks.intl = (uint8_t *)heap_caps_malloc(FIZZ_MASK_INTL, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   EXP565 = (uint32_t *)heap_caps_malloc(512 * sizeof(uint32_t), MALLOC_CAP_SPIRAM);
   buildLuts();
-  bool ok = EXP565 != nullptr && fizzMasks.ps && (!FIZZ_MASK_INTL || !fast || fizzMasks.intl);
+  SHADE_LUT = (uint16_t *)heap_caps_malloc(257 * 128 * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+  if (SHADE_LUT) buildShadeLut();
+  bool ok = EXP565 != nullptr && SHADE_LUT && fizzMasks.ps && (!FIZZ_MASK_INTL || !fast || fizzMasks.intl);
 #if TUBE_COUNT == 3
 #ifdef BOARD_LCD316
   const uint32_t tubeSCaps = fast ? MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT : MALLOC_CAP_SPIRAM;   // fast: hot per-row arrays internal
@@ -5124,10 +7567,33 @@ bool render_init(bool fast) {
     tb.set.poolS = (uint8_t *)heap_caps_malloc(GLYPH_SPAN_BYTES, MALLOC_CAP_SPIRAM);
     tb.wetShare = (uint16_t *)heap_caps_malloc(PANEL_W * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     tb.wetRun = (int16_t *)heap_caps_malloc((PANEL_W + 1) * sizeof(int16_t), MALLOC_CAP_SPIRAM);
+    tb.wetKey = (int16_t *)heap_caps_malloc(2 * TUBE_HEIGHT_MAX * sizeof(int16_t), MALLOC_CAP_SPIRAM); tb.wetKeyH = -1;
     tb.digitOff = (float *)heap_caps_malloc(2 * TUBE_HEIGHT_MAX * sizeof(float), MALLOC_CAP_SPIRAM);
     tb.traceLut = (uint16_t *)heap_caps_malloc(2 * TRACE_LUT * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
     tb.fizz = (Fizz *)heap_caps_malloc(FIZZ_POOL * sizeof(Fizz), MALLOC_CAP_SPIRAM);
+    tb.body = (FizzBody *)heap_caps_malloc(FIZZ_POOL * sizeof(FizzBody), MALLOC_CAP_SPIRAM);   // 5,760 B a tube
+    ok = ok && tb.body;
     tb.palCache = (PalCache *)heap_caps_malloc(sizeof(PalCache), MALLOC_CAP_SPIRAM);
+    tb.palS = (ShadePal *)heap_caps_malloc(sizeof(ShadePal), MALLOC_CAP_SPIRAM);   // ~1.7 KB
+    tb.rod = (RodCache *)heap_caps_malloc(sizeof(RodCache), MALLOC_CAP_SPIRAM);   // ~2.4 KB
+    if (tb.rod) { tb.rod->y0 = -1; tb.rod->H = 0; tb.rod->k = -1; tb.rod->end = tb.rod->endW = -1; tb.rod->cutFold = -1; }
+    tb.rodR = TUBE_ROD_MM(i) / 2; rodFold(tb.rodR, ROD_GAP_MM, ROD_N, tb.rodSF, tb.rodST);
+#ifdef ROD_RAYS_GEN
+    // the build's tables (flash): the generator's rod and pitch must be this build's, else the face does not start
+    tb.rays = ROD_GEN_R[ROD_GEN_OF[i]] == tb.rodR && ROD_GEN_PITCH == shadePitch() ? &ROD_GEN[ROD_GEN_OF[i]] : nullptr;
+#else
+    // one immutable table per distinct rod (128 KB PSRAM, ROD_RAYS x 16 B), built by the first tube with it
+    for (int k = 0; k < i && !tb.rays; k++) if (tubeAt(k).rodR == tb.rodR) tb.rays = tubeAt(k).rays;
+    if (!tb.rays) {
+      if (RodRays *r = (RodRays *)heap_caps_malloc(sizeof(RodRays), MALLOC_CAP_SPIRAM)) {
+        const int64_t t0 = SHADE_NOW(); rodRays(tb.rodR, ROD_GAP_MM, ROD_N, shadePitch(), *r); shadeRaysUs[i] = (uint32_t)(SHADE_NOW() - t0);
+        tb.rays = r;
+      }
+    }
+#endif
+    ok = ok && tb.rod && tb.rays;
+    if (tb.palS) tb.palS->valid = false;
+    ok = ok && tb.palS;
     {   // step 9; bubble plans one 64-B cache line each: aligned by hand (never freed)
       const uintptr_t raw = (uintptr_t)heap_caps_malloc(sizeof(MarkPlan) + 63, MALLOC_CAP_SPIRAM);
       tb.plan = raw ? (MarkPlan *)((raw + 63) & ~(uintptr_t)63) : nullptr;
@@ -5152,8 +7618,12 @@ bool render_init(bool fast) {
     tb.look = (FizzLook *)heap_caps_malloc(sizeof(FizzLook), MALLOC_CAP_SPIRAM);   // ~5 KB
     if (tb.look) {
       FizzLook &fl = *tb.look;
-      fl.valid = fl.masks = false; fl.mask = nullptr;
+      fl.valid = fl.masks = fl.depthValid = fl.litValid = fl.flValid = fl.flOn = fl.rimGapAny = false; fl.mask = nullptr; fl.phys = 0; fl.depthPhysT = -1; fl.fizzUp = POSE_DEFAULT;
+      fl.litFrame = 0;
+      fl.litMemo = (FizzLitMemo *)heap_caps_malloc(FIZZ_POOL * sizeof(FizzLitMemo), MALLOC_CAP_SPIRAM);   // 21,120 B a tube
+      if (fl.litMemo) memset(fl.litMemo, 0, FIZZ_POOL * sizeof(FizzLitMemo));   // frame 0: never taken
     }
+    ok = ok && tb.look && tb.look->litMemo;
     ok = ok && tb.look;
     tb.foam = (FoamWork *)heap_caps_malloc(sizeof(FoamWork), MALLOC_CAP_SPIRAM);   // ~12 KB
     if (tb.foam) memset(tb.foam, 0, sizeof(FoamWork));
@@ -5184,11 +7654,16 @@ bool render_init(bool fast) {
     tb.traceMemo = (TraceMemo *)heap_caps_malloc(sizeof(TraceMemo), MALLOC_CAP_SPIRAM);
     if (tb.traceMemo) tb.traceMemo->valid = false;
     tb.traceStreakTab = (float *)heap_caps_malloc(TUBE_LENGTH_PX * sizeof(float), MALLOC_CAP_SPIRAM);
+    if ((tb.lidLaw = (LidLawState *)heap_caps_malloc(sizeof(LidLawState), MALLOC_CAP_SPIRAM))) {   // < 12 KB a tube (glR: 9.2 KB of it)
+      for (float &k : tb.lidLaw->key) k = NAN;   // no law yet: the first build keys afresh (sim lidLawKey NaN)
+      for (float &k : tb.lidLaw->keyG) k = NAN;
+    }
+    ok = ok && tb.lidLaw;
     if (tb.traceStreakTab) for (int x = 0; x < TUBE_LENGTH_PX; x++) tb.traceStreakTab[x] = traceStreak(x + (uint32_t)i * 6151u);
     ok = ok && tb.traceStreakTab;
     if (uint8_t *rows = (uint8_t *)heap_caps_malloc(TUBE_HEIGHT_MAX * sizeof(DigitRow) + 63, MALLOC_CAP_SPIRAM))   // one row per cache line
       tb.digitRows = (DigitRow *)(((uintptr_t)rows + 63) & ~(uintptr_t)63);
-    ok = ok && tb.fizz && tb.set.poolC && tb.set.poolA && tb.set.poolS && tb.wetShare && tb.wetRun && tb.digitOff
+    ok = ok && tb.fizz && tb.set.poolC && tb.set.poolA && tb.set.poolS && tb.wetShare && tb.wetRun && tb.wetKey && tb.digitOff
          && tb.digitRows && tb.traceLut && tb.palCache && tb.traceMemo;
   }
   FILM_PHI = (uint16_t *)heap_caps_malloc(257 * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
@@ -5199,6 +7674,7 @@ bool render_init(bool fast) {
 #if TILE_RENDER
   ok = tiles_init() && ok;   // the tile slots and their copy engine (tiles.h)
 #endif
+  renderOk = ok;
   return ok;
 }
 
@@ -5280,6 +7756,10 @@ TUBE_IRAM void __attribute__((noinline)) Tube::traceBlur(const uint16_t *trace, 
   traceBlockMax(traceA, a0, a1, tm.blkMax);
 }
 
+uint32_t render_palette_builds(int idx) { return tubeAt(idx).pal.ver; }
+float render_light_key(int idx) { const Tube &t = tubeAt(idx); return t.lightKeyOk ? t.lightKey : NAN; }
+int render_hi_top(int idx) { const Tube &t = tubeAt(idx); return t.pal.valid ? t.pal.hiTop : INT_MIN; }
+void render_set_light_key(int idx, float key) { Tube &t = tubeAt(idx); t.lightKey = key; t.lightKeyOk = key == key; }
 // Safe to call for tubes on different lanes (hours and minutes / seconds) concurrently from different tasks: each touches
 // only tubeAt(idx), its lane's scratch and its own strip; params / state are read-only for the duration of the call.
 void renderTube(int idx, const TubeState &s, const Params &p, uint32_t gen, uint16_t *strip, const int16_t **lensRows, int y0) {
@@ -5297,12 +7777,17 @@ void renderTube(int idx, const TubeState &s, const Params &p, uint32_t gen, uint
   t.lensRowsOut = lensRows; if (lensRows) *lensRows = nullptr;
   t.buildRowCache(p, gen);
   Palette &pal = t.pal;
-  if (!(pal.valid && pal.gen == gen && pal.H == t.H && pal.light == s.light)) {
+  // perf-cheap A': the colours from the light in LIGHT_KEY_Q steps with hysteresis (a still watch's sensor noise no longer
+  // rebuilds the palette every frame: a held key moves a palette entry by <= 2 RGB565 LSB, sampled max, STATUS); every decision the
+  // light takes stays on the exact light (the highlight row here, highlightTop; blickY, the fizz's highlight row, the inset)
+  if (!t.lightKeyOk || fabsf(s.light - t.lightKey) > LIGHT_KEY_HYST) { t.lightKey = floorf(s.light / LIGHT_KEY_Q + 0.5f) * LIGHT_KEY_Q; t.lightKeyOk = true; }
+  const float lightKey = t.lightKey; const int hiTop = t.highlightTop(p, s.light);
+  if (!(pal.valid && pal.gen == gen && pal.H == t.H && pal.light == lightKey && pal.hiTop == hiTop)) {
     t.buildPalCache(p, gen, *t.palCache);
 #ifdef TUBE_PROF
     const uint32_t tp0 = esp_cpu_get_cycle_count();
 #endif
-    t.buildPalette(p, s.light, pal, *t.palCache);
+    t.buildPalette(p, lightKey, hiTop, pal, *t.palCache);
 #ifdef TUBE_PROF
     const uint32_t tp1 = esp_cpu_get_cycle_count(); t.tubeProf[TU_PALP] += tp1 - tp0;
 #endif
@@ -5312,7 +7797,7 @@ void renderTube(int idx, const TubeState &s, const Params &p, uint32_t gen, uint
 #endif
 #ifdef TUBE_VERIFY
     {
-      Palette &r = *t.verifyPal; t.buildPaletteRef(p, s.light, r); int bad = 0;
+      Palette &r = *t.verifyPal; t.buildPaletteRef(p, lightKey, hiTop, r); int bad = 0;
       for (int y = 0; y < t.H; y++)
         bad += (r.rows[y] != pal.rows[y]) + (r.bubbleIn[y] != pal.bubbleIn[y]) + (r.tubeBackRows[y] != pal.tubeBackRows[y])
                + (r.bubbleRimRows[y] != pal.bubbleRimRows[y]) + (memcmp(&r.rowK[y], &pal.rowK[y], 4) != 0) + (r.dryT[y] != pal.dryT[y]);
@@ -5320,8 +7805,9 @@ void renderTube(int idx, const TubeState &s, const Params &p, uint32_t gen, uint
       tubeVerify(TV_PAL, 6 * t.H + 3, bad);
     }
 #endif
-    pal.valid = true; pal.gen = gen; pal.H = t.H; pal.light = s.light;
+    pal.valid = true; pal.gen = gen; pal.H = t.H; pal.light = lightKey; pal.hiTop = hiTop; pal.ver++;
   }
+  if (t.rc.shadeOn && !(t.palS->valid && t.palS->palVer == pal.ver && t.palS->shadeVer == t.rc.shadeVer)) t.buildShadePal();
 #ifdef TUBE_PROF
   t.tubeProf[TU_PAL] += esp_cpu_get_cycle_count() - tu0;
 #endif
@@ -5337,15 +7823,18 @@ void renderTube(int idx, const TubeState &s, const Params &p, uint32_t gen, uint
 #ifdef FIZZ_PROF
 const uint32_t *render_fizz_profile(int idx) { return tubeAt(idx).fizzProf; }
 const uint32_t *render_fizz_step_profile() { for (int i = 0; i < FS_N; i++) fizzStepProf[i] = fizzStepProfCore[0][i] + fizzStepProfCore[1][i]; return fizzStepProf; }
-void render_fizz_profile_reset() { for (int i = 0; i < TUBE_COUNT; i++) memset(tubeAt(i).fizzProf, 0, sizeof(tubeAt(i).fizzProf)); memset(fizzStepProfCore, 0, sizeof(fizzStepProfCore)); }
+void render_fizz_profile_reset() { if (!renderOk) return; for (int i = 0; i < TUBE_COUNT; i++) memset(tubeAt(i).fizzProf, 0, sizeof(tubeAt(i).fizzProf)); memset(fizzStepProfCore, 0, sizeof(fizzStepProfCore)); }
 #endif
+void render_shade_build(int idx, uint32_t &last, uint32_t &max, uint32_t &n, uint32_t &rays) {
+  last = shadeBuildUs[idx]; max = shadeBuildMaxUs[idx]; n = shadeBuilds[idx]; rays = shadeRaysUs[idx];
+}
 #ifdef TUBE_PROF
 const uint32_t *render_tube_profile(int idx) { return tubeAt(idx).tubeProf; }
-void render_tube_profile_reset() { for (int i = 0; i < TUBE_COUNT; i++) memset(tubeAt(i).tubeProf, 0, sizeof(tubeAt(i).tubeProf)); }
+void render_tube_profile_reset() { if (!renderOk) return; for (int i = 0; i < TUBE_COUNT; i++) memset(tubeAt(i).tubeProf, 0, sizeof(tubeAt(i).tubeProf)); }
 #endif
 #ifdef TICK_PROF
 const uint32_t *render_tick_profile(int idx) { return tubeAt(idx).tickProf; }
-void render_tick_profile_reset() { for (int i = 0; i < TUBE_COUNT; i++) memset(tubeAt(i).tickProf, 0, sizeof(tubeAt(i).tickProf)); }
+void render_tick_profile_reset() { if (!renderOk) return; for (int i = 0; i < TUBE_COUNT; i++) memset(tubeAt(i).tickProf, 0, sizeof(tubeAt(i).tickProf)); }
 #endif
 #if TILE_RENDER
 const TileDirty *tile_dirty(const uint16_t *strip) {
@@ -5359,8 +7848,17 @@ bool tile_strip_clean(const uint16_t *strip) {
   return false;
 }
 #endif
+#ifdef SHADE_ROWS_DUMP
+// Host check (tools/check_shade_rows.py): the edge shade factors of tube idx's shown rows as its last render built them.
+const uint16_t *render_shade_rows(int idx, int &H) { Tube &t = tubeAt(idx); H = t.H; return t.rc.shadeOn ? t.rc.shadeT : nullptr; }
+const int16_t *render_lens_rows(int idx) { Tube &t = tubeAt(idx); return t.rc.lensOn ? t.rc.lensSrc : nullptr; }   // its lens map
+int render_spare_rows(int idx) { return tubeAt(idx).rc.spareN; }   // the spare rows its edge shade asked for (taken or not)
+#endif
 bool render_seq_reset(uint32_t seed) {
-  for (int i = 0; i < TUBE_COUNT; i++) { Tube &t = tubeAt(i); t.fizzN = 0; t.fizzLen = 0; t.springScatter = 0; t.springClock = 0; if (t.foam) t.foam->nOrder = 0; }
+  for (int i = 0; i < TUBE_COUNT; i++) { Tube &t = tubeAt(i); t.fizzN = 0; t.fizzLen = 0; t.springScatter = 0; t.springClock = 0; t.bodyH = 0; if (t.foam) t.foam->nOrder = 0;
+    t.lightKeyOk = false;   // perf-cheap A': a sequence keys its palette afresh (`X` frame hashes repeatable)
+    // fizzPhys: the pose before the first step and the light memos start over too
+    if (t.look) { FizzLook &fl = *t.look; fl.fizzUp = POSE_DEFAULT; fl.phys = 0; fl.litFrame = 0; if (fl.litMemo) memset(fl.litMemo, 0, FIZZ_POOL * sizeof(FizzLitMemo)); } }
   return fizzReseed(seed);
 }
 #ifdef DIGIT_PROF

@@ -24,12 +24,12 @@ export interface ViewState {
   sweep: boolean;
   sweepPeriod: number;
   setClock: { h: number; m: number; s?: number };   // s: the frozen seconds (three tubes; 0 when unset)
-  manual: { along: number; across: number };
+  manual: { along: number; across: number; face: 1 | -1 };   // face: +1 face up, -1 face down (signed normal)
   overlay: OverlayOpts;
 }
 export const DEFAULT_VIEW: ViewState = {
   scale: 0.5, showGrid: false, paused: false, timeMode: 'real', demoSpeed: 60, sweep: false, sweepPeriod: 10,
-  setClock: { h: 10, m: 9, s: 0 }, manual: { along: 0, across: 0 }, overlay: { ...DEFAULT_OVERLAY },
+  setClock: { h: 10, m: 9, s: 0 }, manual: { along: 0, across: 0, face: 1 }, overlay: { ...DEFAULT_OVERLAY },
 };
 /** Physical-material mode (material/ui.ts): in 'material' mode `params` is derive(material, design).
  *  `name` / `provenance` are the envelope metadata of the loaded material (a preset's or an imported
@@ -48,8 +48,11 @@ function loadMaterialState(raw: unknown): MaterialState {
   try {
     if (o.mode !== 'legacy' && o.mode !== 'material') throw new Error(`mode ${String(o.mode)}`);
     const has = (k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
+    // stored states carry the material version since v3 (flush); an untagged one is older: migrated from version 1 (its
+    // steps only touch keys that version had, so a version-2 state passes through them)
+    const version = has('version') ? o.version : 1;   // a malformed tag is the envelope validator's to reject
     const env = parseMaterialEnvelope({
-      kind: MATERIAL_ENVELOPE_KIND, version: MATERIAL_VERSION, material: o.material, design: o.design,
+      kind: MATERIAL_ENVELOPE_KIND, version, material: o.material, design: o.design,
       ...(has('name') ? { name: o.name } : {}), ...(has('provenance') ? { provenance: o.provenance } : {}),
     });
     return {
@@ -86,6 +89,7 @@ export function loadSession(fresh = false): Session {
     delete (view.overlay as any).lensCurve;
     view.setClock = { ...DEFAULT_VIEW.setClock, ...v.setClock };
     view.manual = { ...DEFAULT_VIEW.manual, ...v.manual };
+    view.manual.face = view.manual.face === -1 ? -1 : 1;
   }
   return { params, view, material: loadMaterialState(stored?.material) };
 }
@@ -96,7 +100,7 @@ function flush(): void {
   timer = 0;
   if (!pending) return;
   // `pending` holds the live objects, so this serialises the newest state, not the state at call time.
-  try { localStorage.setItem(KEY, JSON.stringify(pending)); localStorage.removeItem(LEGACY_PARAMS); }
+  try { localStorage.setItem(KEY, JSON.stringify({ ...pending, material: { ...pending.material, version: MATERIAL_VERSION } })); localStorage.removeItem(LEGACY_PARAMS); }
   catch { /* quota exceeded / private mode: keep the sim running, just unsaved */ }
   pending = null;
 }

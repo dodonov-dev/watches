@@ -17,6 +17,7 @@
 // No tiles (tiles.h) for this renderer: the tile slots, their GDMA channels and tile_dma.cpp are the native renderer's
 // (sized for its canvas, one channel per tube), so the comparison tube draws on its strip as in step 6.
 #define TILE_RENDER 0
+#undef ROD_RAYS_GEN   // its own canvas (pitch): the ray tables built at init, not the primary build's generated ones
 namespace ab {
 #define clampf physics_clampf   // file-local helpers of both files, now in one translation unit
 #include "physics.cpp"
@@ -39,12 +40,12 @@ bool init() {
 int width() { return PANEL_W; }
 int height() { return PANEL_H; }
 void layout(const Params &design, uint32_t gen, int &H, int &y) { scaled(design, gen); const ab::TubeLayout l = ab::tubeLayout(eff); H = l.H; y = l.yM; }
-void step(float along, float across, float gyroAlong, float gyroAcross, float fillTarget, const Params &design, uint32_t gen, float dt) {
+void step(float along, float across, float gyroAlong, float gyroAcross, float poseX, float poseY, float poseZ, float fillTarget, const Params &design, uint32_t gen, float dt) {
   scaled(design, gen);
   const ab::TiltInput t = {along, across, gyroAlong, gyroAcross};
   tube.fillTarget = fillTarget;   // the native minutes tube's shown fill (a share, the same on every canvas)
   ab::stepTube(tube, t, eff, dt, TUBE_PX_SCALE(1));
-  ab::stepFizz(eff, eff, dt, along, across, tube.agitation);
+  ab::stepFizz(eff, eff, dt, along, across, tube.agitation, ab::Pose{poseX, poseY, poseZ});
 }
 void render(uint16_t *strip, const Params &design, uint32_t gen, const int16_t **lensRows) {
   scaled(design, gen);

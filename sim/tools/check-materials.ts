@@ -370,6 +370,29 @@ accepts('design: tubeBack #AbCdEf (hex any case)', () => validateDesign({ tubeBa
     m1.version === MATERIAL_VERSION && !('digitParallax' in m1.design) && m1.design.rearParallax === DEFAULT_PARAMS.rearParallax && m1.design.tubeHeight === 40
       && 'digitParallax' in v1.design ? [] : [JSON.stringify(m1)], []);
   accepts('migrate v1 without digitParallax: imports', () => parseMaterialEnvelope({ kind: 'liquid-watch-material', version: 1, material: DEFAULT_MATERIAL, design: { tubeHeight: 40 } }));
+  // version 2 → 3: the edge shade's edgeShadeFrom / edgeShadeTo are dropped, its strength kept, edgeShadePow takes its
+  // default (a saved sim design of the smoothstep era still restores)
+  {
+    let got: string[] = [];
+    try {
+      const env = parseMaterialEnvelope({ kind: 'liquid-watch-material', version: 2, material: DEFAULT_MATERIAL, design: { tubeHeight: 40, edgeShade: 0.67, edgeShadeFrom: 1.15, edgeShadeTo: 2.85 } });
+      const d = env.design as Record<string, unknown>;
+      if ('edgeShadeFrom' in d || 'edgeShadeTo' in d || 'edgeShadePow' in d || d.edgeShade !== 0.67 || d.edgeShadeShape !== DEFAULT_PARAMS.edgeShadeShape || d.tubeHeight !== 40) got = [JSON.stringify(d)];
+    } catch (error) { got = [(error as Error).message]; }
+    report('migrate v2 → current: edgeShadeFrom / To / Pow dropped, edgeShade kept, edgeShadeShape default', got, []);
+  }
+  // version 3 → 4: edgeShadePow gives way to the perceptual profile's edgeShadeShape (its default); strength and cover kept
+  {
+    let got: string[] = [];
+    try {
+      const env = parseMaterialEnvelope({ kind: 'liquid-watch-material', version: 3, material: DEFAULT_MATERIAL, design: { tubeHeight: 40, edgeShade: 0.42, edgeShadePow: 2.5, edgeShadeFold: 0.7 } });
+      const d = env.design as Record<string, unknown>;
+      if ('edgeShadePow' in d || d.edgeShade !== 0.42 || d.edgeShadeFold !== 0.7 || d.edgeShadeShape !== DEFAULT_PARAMS.edgeShadeShape || d.tubeHeight !== 40) got = [JSON.stringify(d)];
+    } catch (error) { got = [(error as Error).message]; }
+    report('migrate v3 → current: edgeShadePow dropped, edgeShade / Fold kept, edgeShadeShape default', got, []);
+  }
+  accepts('migrate v3 design without edge shade: imports untouched', () => parseMaterialEnvelope({ kind: 'liquid-watch-material', version: 3, material: DEFAULT_MATERIAL, design: { tubeHeight: 40 } }));
+  accepts('migrate v2 design without edge shade: imports untouched', () => parseMaterialEnvelope({ kind: 'liquid-watch-material', version: 2, material: DEFAULT_MATERIAL, design: { tubeHeight: 40 } }));
   {
     const fs = require('fs'), path = require('path');
     const text = fs.readFileSync(path.join(process.cwd(), 'tools', 'fixtures', 'material-v1-alpine.json'), 'utf8');
@@ -428,7 +451,7 @@ const FIXTURES: Fixture[] = [
       ['capLength', '1.51', 'd'], ['angleTiltGain', '3.64', 'd'], ['angleGyroGain', '0.20', 'd'],
       ['wetFilm', '18.8', 'd'], ['traces', true, 'x'], ['traceAmount', '0.57', 'd'], ['traceStain', '0.24', 'd'], ['traceDrain', '17.4', 'd'], ['glowStrength', '0.04', 'd'],
     ] },
-  { name: 'honey', m: mat({ viscosity: 10000, density: 1420, surfaceTension: 70, ior: 1.49, absorptionR: 0.06, absorptionG: 0.18, absorptionB: 0.7, contactAngle: 25, contactHysteresis: 20, solidsFraction: 0.8, dryingTime: 2, gasMode: 3, gasLevel: 0.04, bubbleRadius: 0.12, foamStability: 20 }),
+  { name: 'honey', m: mat({ viscosity: 10000, density: 1420, surfaceTension: 70, ior: 1.49, absorptionR: 0.06, absorptionG: 0.18, absorptionB: 0.7, contactAngle: 25, contactHysteresis: 20, solidsFraction: 0.8, dryingTime: 2, gasMode: 3, gasLevel: 0.04, bubbleRadius: 0.12, foamStability: 2.3 }),
     d: fdesign('#0c0703', REAR24), want: [
       ['viscosity', 'viscous', 'x'], ['opacity', 'translucent', 'x'], ['T', '0.27', 'T'],
       ['liquid', [44, 21, 0], 'c'], ['liquidLo', [9, 2, 0], 'c'], ['liquidHi', [199, 184, 161], 'c'], ['residual', '0.6', 'c'],
@@ -436,7 +459,7 @@ const FIXTURES: Fixture[] = [
       ['freeDamp', '8.65', 'd'], ['freeBounce', 0, 'x'], ['meniscusK', '79', 'd'], ['meniscusDamp', '33', 'd'], ['contactDyn', 90, 'x'],
       ['capLength', '1.79', 'd'], ['angleTiltGain', '1.62', 'd'], ['angleGyroGain', '0.07', 'd'],
       ['wetFilm', '28.3', 'd'], ['traces', true, 'x'], ['traceAmount', '1.32', 'd'], ['traceStain', '0.57', 'd'], ['traceDrain', '0.23', 'd'],
-      ['fizz', true, 'x'], ['fizzSize', '2.31', 'd'], ['fizzSpeed', 0, 'x'], ['fizzCount', 5, 'x'],
+      ['fizz', true, 'x'], ['fizzSize', '2.31', 'd'], ['fizzSpeed', 0, 'x'], ['fizzCount', 5, 'x'], ['fizzFoamLife', 20, 'x'],
     ] },
   { name: 'mercury', m: mat({ metallic: 1, metalReflectance: 0.75, viscosity: 1.55, density: 13546, surfaceTension: 485, contactAngle: 140, contactHysteresis: 15 }),
     d: fdesign('#000000'), want: [
@@ -645,7 +668,7 @@ for (const f of FIXTURES) {
   tube.fillTarget = 0.5;
   for (let i = 0; i < 250; i++) {
     const t = i / 50;
-    stepTube(tube, { along: 0.8 * Math.sin(2.1 * t), across: 0.5 * Math.cos(1.3 * t), gyroAlong: 60 * Math.sin(5 * t), gyroAcross: 120 * Math.cos(4 * t) }, r.params, PHYS_DT, 1);
+    stepTube(tube, { along: 0.8 * Math.sin(2.1 * t), across: 0.5 * Math.cos(1.3 * t), gyroAlong: 60 * Math.sin(5 * t), gyroAcross: 120 * Math.cos(4 * t), normal: 0 }, r.params, PHYS_DT, 1);
   }
   for (const [k, v] of Object.entries(tube)) {
     if (typeof v === 'number' && !Number.isFinite(v)) bad.push(`${k} = ${v}`);

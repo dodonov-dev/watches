@@ -190,6 +190,13 @@ export const mmPerPxAt = (k: number): number => DESIGN_MM_PER_PX / k;
  *  (tubeGap) are placed with it, whatever the tubes' px scales (layout.h, float32). */
 export const PX_PER_MM = Math.fround((BOARD === 'lcd316' ? PX_SCALE_NARROW : 1) / Math.fround(DESIGN_MM_PER_PX));
 
+/** The edge shade's rod (layout.h ROD_GAP_MM / ROD_N / TUBE_ROD_MM): the half-cylinder over each tube, its diameter the
+ *  tube's build width in mm (from its float32 px scale, in double), its flat base ROD_GAP_MM of air above the pixels
+ *  (fitted from a photo, central magnification M ~ 1.77 at 8 mm; verify with the `m` ruler face), PMMA index ROD_N. */
+export const ROD_GAP_MM = 0.87, ROD_N = 1.49;
+export const TUBE_ROD_MM: readonly number[] = BOARD === 'lcd316'
+  ? TUBE_PX_SCALE.map((k) => 6 * Math.fround(k) / PX_SCALE_NARROW) : Array(TUBE_COUNT).fill(6);
+
 export function rgb565(r: number, g: number, b: number): number {
   return ((r & 0xf8) << 8) | ((g & 0xfc) << 3) | (b >> 3);
 }
@@ -207,3 +214,5 @@ export const IMU_AXIS_ALONG_TUBE = 1;   // 0=x 1=y 2=z
 export const IMU_ALONG_TUBE_SIGN = -1;  // tilt_along = sign * ay → positive = right end down
 export const IMU_AXIS_ACROSS_TUBE = 0;
 export const IMU_ACROSS_TUBE_SIGN = -1; // positive = top (far) edge up
+export const IMU_AXIS_NORMAL = 2;       // out of the screen (physics.ts TiltInput.normal)
+export const IMU_NORMAL_SIGN = 1;       // normal = sign * az → positive = face up (flat, screen up: az ≈ +0.94)

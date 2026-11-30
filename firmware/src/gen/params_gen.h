@@ -30,9 +30,15 @@ struct Params {
   float glassOverLiquid;
   float lens;
   float lensCurve;
+  float edgeShade;
+  float edgeShadeShape;
+  float edgeShadeFold;
+  float edgeShadeEnd;
+  float edgeShadeEndWidth;
   uint32_t bubbleRim;
   bool remaining;
   bool vertical;
+  float viewElevation;
   float highlightH;
   float highlightInset;
   float highlightBright;
@@ -88,6 +94,10 @@ struct Params {
   float fizzFoamLife;
   float fizzDepth;
   float fizzBlick;
+  float fizzPhys;
+  float fizzFloat;
+  float fizzDomeDark;
+  float fizzDomeWidth;
   float fizzSource;
   float fizzSourceX;
   float fizzSourceY;
@@ -186,8 +196,8 @@ struct Params {
   float ambientLight;
 };
 
-#define PARAMS_NUM_FIELDS 180
-#define PARAMS_SCHEMA_CRC 0x44dafcf8u  // field names+types; guards the NVS blob
+#define PARAMS_NUM_FIELDS 190
+#define PARAMS_SCHEMA_CRC 0x6b6667f0u  // field names+types; guards the NVS blob
 
 // Field table for serial/GATT/JSON access: name, type code (i/f/b/c), byte offset, px = a design-px
 // dimension scaled to the board's canvas: 1 by the tube's px scale, 2 by it and rounded, 3 by the liquid's
@@ -220,9 +230,15 @@ static const ParamField PARAM_FIELDS[PARAMS_NUM_FIELDS] = {
   {"glassOverLiquid", 'f', (uint16_t)offsetof(Params, glassOverLiquid), 0},
   {"lens", 'f', (uint16_t)offsetof(Params, lens), 0},
   {"lensCurve", 'f', (uint16_t)offsetof(Params, lensCurve), 0},
+  {"edgeShade", 'f', (uint16_t)offsetof(Params, edgeShade), 0},
+  {"edgeShadeShape", 'f', (uint16_t)offsetof(Params, edgeShadeShape), 0},
+  {"edgeShadeFold", 'f', (uint16_t)offsetof(Params, edgeShadeFold), 0},
+  {"edgeShadeEnd", 'f', (uint16_t)offsetof(Params, edgeShadeEnd), 0},
+  {"edgeShadeEndWidth", 'f', (uint16_t)offsetof(Params, edgeShadeEndWidth), 0},
   {"bubbleRim", 'c', (uint16_t)offsetof(Params, bubbleRim), 0},
   {"remaining", 'b', (uint16_t)offsetof(Params, remaining), 0},
   {"vertical", 'b', (uint16_t)offsetof(Params, vertical), 0},
+  {"viewElevation", 'f', (uint16_t)offsetof(Params, viewElevation), 0},
   {"highlightH", 'f', (uint16_t)offsetof(Params, highlightH), 2},
   {"highlightInset", 'f', (uint16_t)offsetof(Params, highlightInset), 2},
   {"highlightBright", 'f', (uint16_t)offsetof(Params, highlightBright), 0},
@@ -278,6 +294,10 @@ static const ParamField PARAM_FIELDS[PARAMS_NUM_FIELDS] = {
   {"fizzFoamLife", 'f', (uint16_t)offsetof(Params, fizzFoamLife), 0},
   {"fizzDepth", 'f', (uint16_t)offsetof(Params, fizzDepth), 0},
   {"fizzBlick", 'f', (uint16_t)offsetof(Params, fizzBlick), 0},
+  {"fizzPhys", 'f', (uint16_t)offsetof(Params, fizzPhys), 0},
+  {"fizzFloat", 'f', (uint16_t)offsetof(Params, fizzFloat), 0},
+  {"fizzDomeDark", 'f', (uint16_t)offsetof(Params, fizzDomeDark), 0},
+  {"fizzDomeWidth", 'f', (uint16_t)offsetof(Params, fizzDomeWidth), 0},
   {"fizzSource", 'f', (uint16_t)offsetof(Params, fizzSource), 0},
   {"fizzSourceX", 'f', (uint16_t)offsetof(Params, fizzSourceX), 0},
   {"fizzSourceY", 'f', (uint16_t)offsetof(Params, fizzSourceY), 0},
@@ -378,7 +398,7 @@ static const ParamField PARAM_FIELDS[PARAMS_NUM_FIELDS] = {
 
 // from presets/1.json
 static const Params PRESET_1 = {
-  28, // v
+  38, // v
   72.0f, // tubeHeight
   0.0f, // hoursY
   168.0f, // minutesY
@@ -404,9 +424,15 @@ static const Params PRESET_1 = {
   0.4f, // glassOverLiquid
   0.6f, // lens
   1.0f, // lensCurve
+  0.0f, // edgeShade
+  1.5f, // edgeShadeShape
+  0.4f, // edgeShadeFold
+  0.0f, // edgeShadeEnd
+  1.0f, // edgeShadeEndWidth
   0xB0C7A9, // bubbleRim
   false, // remaining
   false, // vertical
+  0.0f, // viewElevation
   11.0f, // highlightH
   0.0f, // highlightInset
   1.0f, // highlightBright
@@ -462,6 +488,10 @@ static const Params PRESET_1 = {
   6.0f, // fizzFoamLife
   0.7f, // fizzDepth
   0.6f, // fizzBlick
+  0.0f, // fizzPhys
+  0.0f, // fizzFloat
+  0.0f, // fizzDomeDark
+  1.0f, // fizzDomeWidth
   0.0f, // fizzSource
   0.2f, // fizzSourceX
   1.0f, // fizzSourceY

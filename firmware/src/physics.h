@@ -40,7 +40,23 @@
 #define FILM_ETA_MAX 0.1f         // thin-film limit of the film thickness eta = h / R
 #define GYRO_LP_HZ 12.0f          // smooths both gyro outputs (sensor noise twitches fizz/agitation)
 
-struct TiltInput { float along, across, gyroAlong, gyroAcross; };
+// normal (g): the measured out-of-plane component, + = face up (IMU +Z out of the screen, layout.h IMU_AXIS_NORMAL);
+// signed, never reconstructed from along / across. Last so the {along, across, gyroAlong, gyroAcross} initialisers
+// keep their meaning (normal 0 there: no information). stepTube does not read it. See sim TiltInput.
+struct TiltInput { float along, across, gyroAlong, gyroAcross, normal; };
+
+// Physical pose: the unit buoyancy direction b = normalize(-along, -across, +normal) in tube coordinates (x along the
+// tube toward its top, y across, z toward the viewer; docs/tilted-fizz-plan.md), from the filtered gravity without
+// inputGain. updatePose leaves it as it was (the last valid one) and returns false below POSE_MIN_G g or non-finite.
+struct Pose { float x, y, z; };
+#define POSE_MIN_G 0.3f
+#define POSE_DEFAULT Pose{0, 0, 1}   // before any valid sample: face up (the legacy zero along / across: flat)
+bool updatePose(Pose &pose, float along, float across, float normal);
+// Desk view: the stand's back tilt tau = atan2(z, x) of the pose (the top end leaning away from the viewer), rad,
+// signed: < 0 tipped forward (the screen toward the viewer); clamped to +-BACK_TILT_MAX_DEG (face up / down, turned over:
+// the caps). See sim poseBackTilt.
+#define BACK_TILT_MAX_DEG 45.0f
+float poseBackTilt(const Pose &pose);
 
 struct TubeState {
   // fillTarget: 0..1 from time, as shown (followClock): clockPrev = the clock's fill at the previous call (wrap
@@ -52,9 +68,8 @@ struct TubeState {
   // `x` dump take these integers.
   float rearLpAlong = 0, rearLpAcross = 0;
   float rearSmAlong = 0, rearSmAcross = 0, rearAct = 0, rearSx = 0, rearSy = 0;   // the gate (sim TubeState, physics.cpp REAR_*)
-  float rearQuiet = 0; bool rearLatch = false;   // latched shut by a swing, until REAR_QUIET_S of quiet
+  float rearQuiet = 0;   // with rearLatch (below): latched shut by a swing, until REAR_QUIET_S of quiet
   int rearX16 = 0, rearY16 = 0, rearX16w = 0, rearY16w = 0;
-  bool rearInit = false;
   // meniscus dynamics: surface centre leading the pinned contact lines (px, panel +x); trailing wet films 0..1
   float cap = 0, capVel = 0, filmFree = 0, filmHome = 0;
   // pinned contact lines per meniscus end (free = time edge, home = free slug's home edge), each in its
@@ -69,13 +84,17 @@ struct TubeState {
   // occupied residue columns [traceLo, traceHi): deposits widen, decay shrinks; lo >= hi = empty
   // (physics and render skip the buffer entirely then)
   int16_t traceLo = TUBE_LENGTH_PX, traceHi = 0;
-  float xtPrev = 0, xhPrev = 0;   // panel-frame edge positions at the previous tick
-  bool traceInit = false;
+  float xtPrev = 0, xhPrev = 0;   // panel-frame edge positions at the previous tick (traceInit: primed, below)
   // free liquid: slug home-edge position (px from the left end), reading 1 = parked home showing the time
   float slugPos = 0, slugVel = 0, reading = 1;
   float playTimer = 0, playWindow = 0;
   float playAnchorAlong = 0, playAnchorAcross = 0, playDirAlong = 0, playDirAcross = 0;
-  bool playInit = false;
+  // desk view (render only): the stand's back tilt tau, rad, from the pose (poseBackTilt; set per physics step by main,
+  // 0 = upright). The render's lid height follows it with params viewElevation. See sim TubeState.backTilt.
+  float backTilt = 0;
+  // the flags together (no padding after each): rear gate latched, rear parallax primed, trace prev positions primed,
+  // play anchor primed
+  bool rearLatch = false, rearInit = false, traceInit = false, playInit = false;
 };
 
 // Params as a tube's physics and render take them: p (design px, as presets, `p` writes and NVS hold them) with the
@@ -138,9 +157,21 @@ struct GravityNorm {
 };
 
 // accel: two cascaded one-pole LPs; gyro: one-pole HP + deadzone + clamp.
+// pose: the physical pose of the last step (updatePose of the filtered gravity, no inputGain); kept over a reset.
+// The lid's tau follows the stand's through the contact line's pinning (sim lidTauStep): a hysteresis of LID_TAU_HYST
+// degrees, then a one-pole slide at LID_TAU_HZ.
+#define LID_TAU_HYST 0.75f
+#define LID_TAU_HZ 4.0f
+float lidTauStep(float cur, float target, float dt);
 struct ImuFilter {
   float lpAlong = 0, lpAcross = 0, lpAlong2 = 0, lpAcross2 = 0, hpPrevIn = 0, hpPrevOut = 0, lpGyroAcross = 0, lpGyroAlong = 0;
+  float lpNormal = 0, lpNormal2 = 0;
+  Pose pose = POSE_DEFAULT;
+  bool poseValid = false;   // a valid sample has set pose (before it: POSE_DEFAULT, face up; the lid's tau stays 0, backTilt())
   bool init = false;
+  // desk view: the stand's back tilt for the lid, 0 before a valid sample: through the contact line's pinning (sim)
+  float backTilt() const { return poseValid ? lidTau : 0.0f; }
+  float lidTau = 0; bool lidTauInit = false;
   void reset() { init = false; hpPrevIn = hpPrevOut = lpGyroAcross = lpGyroAlong = 0; }
   TiltInput step(const TiltInput &raw, const Params &p, float dt = PHYS_DT);
 };

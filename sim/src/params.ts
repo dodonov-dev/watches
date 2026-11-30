@@ -27,6 +27,11 @@ export interface Params {
   glassOverLiquid: number; // 0..1 how much of the glass specular is laid over the liquid too
   lens: number;          // -1..1 vertical distortion; negative compresses, positive magnifies
   lensCurve: number;     // -3..3 profile; negative reverses the distortion direction
+  edgeShade: number;     // 0..1 darkening toward the tube's long edges in the shown rows (after the lens), hue kept: colour × (1 − edgeShade) at full depth; 0 = off
+  edgeShadeFold: number; // 0..1 how much of the rod's fold-back zone (past the fold, toward total internal reflection) is covered at full depth
+  edgeShadeEnd: number;  // 0..1 darkness at the very edge (outermost panel row: the grey band's L* x (1 - 0.75 e), never black), fading inward in L* over edgeShadeEndWidth (render.ts edgeShadeRows); 0 = off
+  edgeShadeEndWidth: number; // 0.05..1 how far in the edge end's darkness fades, as a share of the grey band (render.ts edgeShadeRows)
+  edgeShadeShape: number; // 0.5..3 in steps of 0.5: shape q of the perceptual profile (render.ts edgeShadeRows): target lightness falls as (x / x_e)^q along the apparent offset; 1 = evenly, > 1 keeps the shoulder lighter
   bubbleRim: string;
   // --- layout (px) ---
   tubeHeight: number;    // across-tube size, ≤ TUBE_HEIGHT_MAX
@@ -36,6 +41,7 @@ export interface Params {
   tubeGap: number;       // mm of glass between two stacked tubes (0 = touching); a real distance on every board, not design px
   // --- shape ---
   remaining: boolean;    // true = liquid at the right end, draining as time passes; false = fills from the left
+  viewElevation: number; // deg, vertical watch on a desk: the viewer's eye above the horizontal (0 = off: the surface seen side-on as before); draws the surface as a lid between its front and back contact lines
   vertical: boolean;     // watch worn upright, USB end down: liquid always at the bottom (left end), digits rotated to read upright; `remaining` then only flips the scale (1 at the top, the liquid shows what is left)
   highlightH: number;    // px, height of highlight strip at top of column
   highlightInset: number;
@@ -94,6 +100,10 @@ export interface Params {
   fizzFoamLife: number;   // s, mean time a bubble sits parked under the surface before it pops (0 = never parks, the old respawn)
   fizzDepth: number;      // 0..1 how much a bubble deeper in the bore fades toward the liquid (scaled by 1 − liquidTransparency)
   fizzBlick: number;      // 0..1 specular pinpoint on bubbles ≥ 2.5 px radius, on the lit side
+  fizzPhys: number;       // 0..1 how much each bubble's shade, pinpoint and rim follow the light it gets where it is (surface, walls, front glass, lid) instead of the explicit fizzShadeOff / fizzBlick / fizzDepth look; 0 = the explicit look everywhere (as before)
+  fizzFloat: number;      // 0..1000 gain G of the foam's effective Bond number b = G (r / capLength)²: the bigger parked bubbles float as thin domes on the surface (docs/fizz-meniscus/brief-impl2.md); 0 = every bubble hangs round under it (as before)
+  fizzDomeDark: number;   // 0..1 the floating dome's outline darker than the bubble rim colour: rgb x (1 - this); 0 = the rim colour (as before)
+  fizzDomeWidth: number;  // px 1..2 the floating dome's outline band just inside its arc; 1 = the 1 px band (as before)
   fizzSource: number;     // 0 scattered (born anywhere in the liquid), 1 spring (born at one point, like an aquarium airstone)
   fizzSourceX: number;    // 0..1 spring position along the liquid column (0 = home end, 1 = surface)
   fizzSourceY: number;    // 0..1 spring position across the bore (0 = top wall, 1 = bottom wall)
@@ -201,7 +211,7 @@ export interface Params {
   ambientLight: number;  // 0..1: liquid colours brighter than the diffuse body desaturate toward neutral — reflections of white room light instead of the liquid glowing in its own colour
 }
 
-export const PARAMS_VERSION = 28;
+export const PARAMS_VERSION = 38;
 
 export const DEFAULT_PARAMS: Params = {
   v: PARAMS_VERSION,
@@ -212,6 +222,7 @@ export const DEFAULT_PARAMS: Params = {
   tubeGap: 0,
   remaining: false,
   vertical: false,
+  viewElevation: 0,
   liquid: '#346a2a',
   liquidHi: '#b6ffa0',
   liquidLo: '#1e7515',
@@ -232,6 +243,11 @@ export const DEFAULT_PARAMS: Params = {
   glassOverLiquid: 0.4,
   lens: 0.6,
   lensCurve: 1,
+  edgeShade: 0,
+  edgeShadeShape: 1.5,
+  edgeShadeFold: 0.4,
+  edgeShadeEnd: 0,
+  edgeShadeEndWidth: 1,
   bubbleRim: '#b0c7a9',
   highlightH: 11,
   highlightBright: 1,
@@ -287,6 +303,10 @@ export const DEFAULT_PARAMS: Params = {
   fizzFoamLife: 6,
   fizzDepth: 0.7,
   fizzBlick: 0.6,
+  fizzPhys: 0,
+  fizzFloat: 0,
+  fizzDomeDark: 0,
+  fizzDomeWidth: 1,
   fizzSource: 0,
   fizzSourceX: 0.2,
   fizzSourceY: 1,
@@ -940,7 +960,7 @@ const PRESET_TIDE: Partial<Params> = {
  *  swaps between them. A model sets every GAS_KEYS key (unset ones take DEFAULT_PARAMS). */
 export const GAS_KEYS = [
   'fizz', 'fizzCount', 'fizzSize', 'fizzSizeVar', 'fizzShadeOff', 'fizzSpeed', 'fizzDriftGain', 'fizzAcrossGain',
-  'fizzFlatRise', 'fizzSquash', 'fizzEdgeRise', 'fizzFoamLife', 'fizzDepth', 'fizzBlick',
+  'fizzFlatRise', 'fizzSquash', 'fizzEdgeRise', 'fizzFoamLife', 'fizzDepth', 'fizzBlick', 'fizzPhys', 'fizzFloat', 'fizzDomeDark', 'fizzDomeWidth',
   'fizzSource', 'fizzSourceX', 'fizzSourceY', 'fizzSourceSpread', 'fizzSourceRate',
 ] as const satisfies readonly (keyof Params)[];
 export type GasKey = (typeof GAS_KEYS)[number];
@@ -1639,6 +1659,16 @@ export function migrateParams(o: Record<string, unknown>): Partial<Params> {
   // here from the preset's own contact params (legacyTraceDrain)
   if (from < 27 && !('traceDrain' in r)) r.traceDrain = legacyTraceDrain({ ...DEFAULT_PARAMS, ...r } as Params);
   if (from < 28) { r.tubeStack = DEFAULT_PARAMS.tubeStack; r.tubeGap = DEFAULT_PARAMS.tubeGap; }
+  if (from < 29) r.edgeShade = DEFAULT_PARAMS.edgeShade;
+  if (from < 31) r.edgeShadeFold = DEFAULT_PARAMS.edgeShadeFold;   // the plateau past the fold, at its default cover
+  if (from < 32) r.edgeShadeShape = DEFAULT_PARAMS.edgeShadeShape;   // the perceptual profile's shape; edgeShadeFrom / To (v30) and edgeShadePow (v32) go
+  if (from < 33) r.viewElevation = DEFAULT_PARAMS.viewElevation;   // the desk-view lid, off
+  if (from < 34) r.edgeShadeEnd = DEFAULT_PARAMS.edgeShadeEnd;   // the edge end darkness, off
+  if (from < 35) r.edgeShadeEndWidth = DEFAULT_PARAMS.edgeShadeEndWidth;   // its fade over the whole grey band
+  if (from < 36) r.fizzPhys = DEFAULT_PARAMS.fizzPhys;   // the bubbles' physical light, off (the explicit look)
+  if (from < 37 && typeof r.fizzFloat !== 'number') r.fizzFloat = DEFAULT_PARAMS.fizzFloat;   // floating foam domes, off (every bubble hangs round; an older look a tool sets it on keeps it)
+  if (from < 38 && typeof r.fizzDomeDark !== 'number') r.fizzDomeDark = DEFAULT_PARAMS.fizzDomeDark;   // the dome's outline in the rim colour
+  if (from < 38 && typeof r.fizzDomeWidth !== 'number') r.fizzDomeWidth = DEFAULT_PARAMS.fizzDomeWidth;   // its 1 px band
   for (const k of Object.keys(r)) if (!(k in DEFAULT_PARAMS)) delete r[k];
   r.v = PARAMS_VERSION;
   return r as Partial<Params>;
@@ -1667,6 +1697,11 @@ export const PARAM_META: Record<string, { group: string; label?: string; help?: 
   rimLight: { help: 'Side-lit rim of a tinted liquid on a dark ground: adds rimLight·u²·rimTint to the liquid rows toward the walls (a gain 0..4; the sum clamps at 255).', group: 'Glass', label: 'rim light', min: 0, max: 4, step: 0.01 },
   rimTint: { help: 'Side-lit rim of a tinted liquid on a dark ground: adds rimLight·u²·rimTint to the liquid rows toward the walls.', group: 'Glass', label: 'rim tint' },
   glassOverLiquid: { help: 'How much of the glass specular is laid over the liquid too (not the grazing rim: that stays full).', group: 'Glass', label: 'specular over liquid', min: 0, max: 1, step: 0.01 },
+  edgeShade: { help: 'Darkens everything drawn in the tube toward both long edges, hue kept (colour × (1 − edge shade) at full depth): the rod magnifies the pixel rows there, so their stripes and rainbow show less. Applied to the rows the panel shows (after the lens). 0 = off.', group: 'Glass', label: 'edge shade', min: 0, max: 1, step: 0.01 },
+  edgeShadeShape: { help: 'Edge shade profile: the target lightness through the rod falls from the centre (L* 100 − 12 × edge shade, a slight trim) to the edge (L* 100 × (1 − edge shade)) as (x / x_e)^shape along the apparent offset x, x_e where the fold cover\'s row is seen; converted per panel row through the rod\'s Fresnel transfer and the panel\'s gamma 2.2 (docs/edge-shade-session/astra-model.md). 1: lightness falls evenly; higher keeps the shoulder lighter and the centre flatter. Steps of 0.5.', group: 'Glass', label: '· shade shape', min: 0.5, max: 3, step: 0.5 },
+  edgeShadeFold: { help: 'Edge shade: how much of the rod\'s fold-back zone is held at full depth. Past its fold the rod shows rows from further in again, up to total internal reflection at the edge; full depth starts at the row seen at this share of that zone (0: at the fold itself; higher: wider, until the fold-back reaches through the centre and the whole tube is at full depth). The profile reaches full depth with a finite slope there, not a perfectly smooth join.', group: 'Glass', label: '· fold cover', min: 0, max: 1, step: 0.01 },
+  edgeShadeEnd: { help: 'Darkness at the very edge; 1 = a quarter of the grey band\'s lightness, never black. The outermost panel row takes the grey band\'s L* × (1 − 0.75 × edge end), fading inward to the grey band in lightness, fast at the edge then a gradual tail over edge end width. Never lighter than the edge shade alone; inward of the grey band nothing changes. Before the lens. 0 = off.', group: 'Glass', label: '· edge end', min: 0, max: 1, step: 0.01 },
+  edgeShadeEndWidth: { help: 'How far in the edge darkness fades, as a share of the grey band (1: over the whole band, reaching its grey at the band\'s inner end; smaller: a narrower fade). The fade: (1 − r / width)² of the lightness gap, r panel rows from the edge.', group: 'Glass', label: '· edge end width', min: 0.05, max: 1, step: 0.01 },
   brightness: { help: 'Global panel dimmer (emulates cmd 0x51).', group: 'Colour', label: 'brightness (panel)', min: 0.1, max: 1, step: 0.01 },
   liquidBright: { help: 'Per-layer trim on top of brightness: liquid body, highlight, shade, bubble, fizz.', group: 'Colour', label: '· liquid trim', min: 0, max: 2, step: 0.01 },
   tickBright: { help: 'Per-layer trim on top of brightness: tick ladder only.', group: 'Colour', label: '· ticks trim', min: 0, max: 2, step: 0.01 },
@@ -1678,6 +1713,7 @@ export const PARAM_META: Record<string, { group: string; label?: string; help?: 
   tubeStack: { help: 'Tubes next to each other: stacked tube gap apart, the stack centred on the face. Hours / minutes tube y are not read.', group: 'Layout', label: 'stack tubes' },
   tubeGap: { help: 'Stacked tubes: mm of glass between two tubes, 0 = touching (rods glued side by side). A real distance on every board; cut to the rows the face has left.', group: 'Layout', label: '· tube gap, mm', min: 0, max: 10, step: 0.1 },
   remaining: { help: 'On: liquid sits at the right end and drains as time passes. Off: fills from the left.', group: 'Shape', label: 'liquid = remaining' },
+  viewElevation: { help: 'Desk view (vertical watch only): the viewer\'s eye elevation above the horizontal, degrees; 0 = off (the surface seen side-on, as before). On, the surface is drawn as seen from slightly above: a thin lid between the front contact line (where the liquid body ends) and the back one (where the time is read, at the usual edge position), see-through liquid fading from the front line to the back line, a rim on the front line and a thinner liquid-tinted contour on the back one. Its height follows the stand\'s back tilt from the live pose and this angle (seated at a desk: 20-30). surfaceWidth does not apply to the lid; surfaceFill sets its wash.', group: 'Shape', label: 'desk view elevation', min: 0, max: 60, step: 1 },
   vertical: { help: 'Watch worn upright, USB end down (hours tube on the left). The liquid always rests at the bottom and the digits are rotated to read upright. "liquid = remaining" then only flips the scale: off = digits run bottom to top and the liquid shows the time passed, on = digits run top to bottom and the liquid shows what is left. Digits are centred across the tube (digit bottom offsets do not apply). Digit scale X / Y swap roles (X stays along the tube).', group: 'Shape', label: 'vertical watch' },
   highlightH: { help: 'Height of the specular strip at the top of the column, px.', group: 'Shape', min: 0, max: 30, step: 1 },
   highlightInset: { help: 'Inset of the highlight from the fill edge, px.', group: 'Shape', min: 0, max: 40, step: 1 },
@@ -1706,8 +1742,8 @@ export const PARAM_META: Record<string, { group: string; label?: string; help?: 
   surfaceRim: { help: 'Strength of the thin rim on the concave surface: the contact ring on the far glass, lit (liquidHi, light side only) over a dark tube back and a deep liquid-tinted contour, whatever the light, over a light one. Independent of surfaceFill, so it can draw the surface alone. Moves smoothly with the edge and fades with the surface band. Follows the edge light and row shading. No effect on a convex meniscus.', group: 'Shape', label: 'surface rim', min: 0, max: 1, step: 0.05 },
   surfaceWidth: { help: 'Thickness of the concave surface stroke, px, measured outward from the edge profile. It never extends past the wall contact ring (where the cap meets the glass), so it tapers to nothing at the walls.', group: 'Shape', label: 'surface width', min: 1, max: 16, step: 0.5 },
   surfaceTone: { help: 'Tone of the visible surface: 0 = the shaded shoulder and lit rim (concave) / the limb-darkened or pale nose (convex); negative darkens toward the deep liquid colour, positive lightens toward the highlight.', group: 'Shape', label: 'surface tone', min: -1, max: 1, step: 0.05 },
-  surfaceFill: { help: 'Opacity of the shaded interior of the concave surface (the dish between the edge profile and the wall contact ring). 1 = the classic filled, shaded band. Lower it and the dish turns see-through — what is behind shows through a tint — while the lit rim and the blick keep drawing it; at 0 only they define the surface, as on a real vial where the surface is nearly invisible and the contact ring on the far glass catches the light. Rear marks count the dish as liquid only where its opacity reaches 0.5; the foam veil scales with it too.', group: 'Shape', label: 'surface fill', min: 0, max: 1, step: 0.05 },
-  surfaceBlick: { help: 'Specular patch on the concave surface: the room light reflected in the dish. Centred on the highlight row for the light angle, about a third of the tube tall (independent of highlightH, so it works with the body strip off), peaks mid-dish and vanishes at the edge profile and at the rim, liquidHi coloured. Follows the edge light, so only the lit edge has one; gone while the edge recedes fast. 0 = off.', group: 'Shape', label: 'surface blick', min: 0, max: 1, step: 0.05 },
+  surfaceFill: { help: 'Opacity of the shaded interior of the concave surface (the dish between the edge profile and the wall contact ring). 1 = the classic filled, shaded band. Lower it and the dish turns see-through — what is behind shows through a tint — while the lit rim and the blick keep drawing it; at 0 only they define the surface, as on a real vial where the surface is nearly invisible and the contact ring on the far glass catches the light. Rear marks count the dish as liquid only where its opacity reaches 0.5; the foam veil scales with it too. On the desk-view lid it is the surface\'s body: 0 = the liquid\'s own absorption (a thin liquid thins out to the backing toward the back contact line), higher = denser, 1 = opaque to the rim.', group: 'Shape', label: 'surface fill', min: 0, max: 1, step: 0.05 },
+  surfaceBlick: { help: 'Specular patch on the concave surface: the room light reflected in the dish. Centred on the highlight row for the light angle, about a third of the tube tall (independent of highlightH, so it works with the body strip off), peaks mid-dish and vanishes at the edge profile and at the rim, liquidHi coloured. Follows the edge light, so only the lit edge has one; gone while the edge recedes fast. 0 = off. On the desk-view lid it is the light mirrored in the meniscus: it follows the dish\'s slope toward the viewer, so a strongly wetting liquid (low contact angle) shows a broad bright sweep, a flat surface (contact angle from ~82 deg) none.', group: 'Shape', label: 'surface blick', min: 0, max: 1, step: 0.05 },
   edgeGlow: { help: 'Dim glow fading out past the fill edge, px. 0 = off.', group: 'Shape', min: 0, max: 40, step: 1 },
   glowStrength: { help: 'Brightness of the glow at the edge.', group: 'Shape', min: 0, max: 1, step: 0.01 },
   cornerR: { help: 'Rounding of the column left end (tube end cap), px.', group: 'Shape', min: 0, max: 36, step: 1 },
@@ -1734,6 +1770,10 @@ export const PARAM_META: Record<string, { group: string; label?: string; help?: 
   fizzFoamLife: { help: 'Bubbles reaching the surface park under it (following the meniscus, sliding to its corners and packing into a foam ring) and pop after this many seconds on average (each ±50 %). Shaking pops them faster; tilting the surface down releases them. A spring\'s bubbles also stay on the glass they rise into for about this long (see fizz source). 0 = respawn at the far end as before.', group: 'Bubble', label: 'foam life s', min: 0, max: 30, step: 0.5 },
   fizzDepth: { help: 'Each bubble sits at a random depth in the bore; a deeper one is seen through more liquid and fades toward it by this much (at the back wall). Scaled by 1 − liquidTransparency: an opaque liquid shows only the front bubbles, a clear one shows all alike. 0 = every bubble at full strength.', group: 'Bubble', label: 'fizz depth fade', min: 0, max: 1, step: 0.05 },
   fizzBlick: { help: 'Specular pinpoint on the lit side of bubbles of 2.5 px radius and up: neutral white room light (dimmed by brightness only), placed where the lit rim meets the dark core. 0 = none.', group: 'Bubble', label: 'fizz blick', min: 0, max: 1, step: 0.05 },
+  fizzPhys: { help: 'How much each bubble is lit where it is: its rim brightens near the open surface, the lit wall and the front glass and dims in the depth of a dark liquid, the bright side of its ring and its pinpoint turn toward the light it actually gets (world-up), and foam under the desk-view lid is seen clear from above. 0 = the explicit look everywhere (fizzShadeOff / fizzBlick / fizzDepth as set).', group: 'Bubble', label: '· fizz physical light', min: 0, max: 1, step: 0.01 },
+  fizzFloat: { help: 'Foam floating on the surface: a parked bubble of radius r takes the effective Bond number b = gain x (r / capillary length)², and the bigger it is the more it rides up as a thin, mostly clear dome above the surface with a bright thin ring at the waterline, its cavity below fading; small ones hang under it, round. Size-dependent in absolute terms: fizz size var spreads the foam between the two. A bubble arriving at the surface morphs into its dome as it settles; a rising one stays round. 0 = every bubble hangs round under the surface (as before).', group: 'Bubble', label: '· foam float', min: 0, max: 1000, step: 1 },
+  fizzDomeDark: { help: 'Foam float: how much darker than the bubble rim colour the floating dome\'s upper contour (its outline) is drawn: rgb x (1 - this). 0 = the rim colour.', group: 'Bubble', label: '· dome contour dark', min: 0, max: 1, step: 0.01 },
+  fizzDomeWidth: { help: 'Foam float: the width in px of the floating dome\'s upper contour, a band just inside its arc. 1 = a 1 px line.', group: 'Bubble', label: '· dome contour px', min: 1, max: 2, step: 0.1 },
   fizzSource: { help: 'Where bubbles are born. Scattered: anywhere in the liquid, recycled at the side the flow comes from. Spring: every bubble is born at one point, so they rise as a stream, like an aquarium airstone or an underwater spring. The spring is fixed in the tube and works at any tilt while the liquid covers it, at a steady rate (spring rate): a tilt that shortens the path of the bubbles shows fewer of them rather than a faster stream. With foam life > 0 the glass holds the gas the stream carries into it: at the bore wall the bubbles slide along the glass (one arriving onto another joins it) and let go after about foam life s, so the stream bends along the wall instead of ending there; at a closed end they gather as foam. When a free slug slides off the spring, new bubbles are born scattered instead, and once the liquid is back over it the spring takes its births back over about 3 s. Bubbles already rising keep their paths.', group: 'Bubble', label: 'fizz source', min: 0, max: 1, step: 1, options: ['scattered', 'spring'] },
   fizzSourceX: { help: 'Spring: position along the liquid column as it sits at home, 0 = home end, 1 = the surface (a fraction of the liquid, so it stays submerged as the column changes; a free slug sliding away leaves it behind).', group: 'Bubble', label: '· spring along', min: 0, max: 1, step: 0.01 },
   fizzSourceY: { help: 'Spring: position across the bore, 0 = top wall, 1 = bottom wall (the whole bubble stays inside).', group: 'Bubble', label: '· spring across', min: 0, max: 1, step: 0.01 },
