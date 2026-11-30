@@ -1318,7 +1318,16 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
   Pre-existing on f102c80: check_board_render glycerol-dark 182 px > 12/255; check_board_render --res 320w10-8-6
   --tubes 3 does not compile (static asserts: SPRITE_CELL_H, MarkPlan; pio with boardtag's flags: tiles.h too) - how is
   the 10-8-6 board built?; test_compare_device at viewElevation 50 fails its "limit act -> 0+ (0 dome)" line.
+
+## 2026-11-22 pebble digit fonts 12/13 (cave-digits)
 - make-digit-sprites.py splits on empty columns only: overlapping-but-separate glyphs (cave-ochre 7|8) needed a manual connected-component repack; cut by components instead.
 - digit-sprites skill: paths say /home/andrey; codex image_gen returns ~3:1 even when asked 5:1 (harmless).
 - Sprite digits under liquid lose narrow counters/notches (3's notch, 6's opening fill in) — not the shadow (digitShadow=0 same); any sprite font, default preset @ lcd316 320w10-8-6 (2026-11-22). Check the wet-digit path.
 - `pio run -e lcd316` with `boardtag.py flags 320w10-8-6 3` + -DTUBE_COUNT=3 (the board's tag) fails static asserts at d471f2d, firmware = tilted_rise b5222ad: SPRITE_CELL_H vs widest tube (render.cpp:1018), MarkPlan int8 rows (render.cpp:3275), tiles.h:58 strip rows. Either flags differ from how the board was built, or the config broke since 11-04.
+
+## 2026-11-30 branch integration (Astra review of the merges)
+- `firmware/tools/check_render_frames.py` (~178): the every-font grid stops at font 11; fonts 12/13 (ochre pebble/stroke) are not in it.
+- `cad/desk/concept/rolypoly_seam_r9.py`: `--back-high` makes a directory named after the flag, then writes to another one that may not exist; parse flags before mkdir.
+- `mkplate_merge.py` STL:/ENF:/SET: names go into the 3mf XML unescaped (`E&H` gives invalid metadata); escape them.
+- `docs/edge-shade-session/scripts/*` (archived) hardcode the removed `watches-edge-shade` worktree path.
+- `cad/desk/make_plate.py`'s template `_7_plate_roly_poly_pebble.3mf` (round 7, untracked until this merge) could be replaced by the tracked `_7_..._ringE.3mf` if their print settings agree.

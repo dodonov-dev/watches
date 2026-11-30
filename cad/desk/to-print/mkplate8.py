@@ -4,9 +4,9 @@ meshes swapped; cup-flat, pebble parts, rings and test strip dropped; roly-poly 
 Cup-rock lies on its back as round 7, then tipped CUP_TILT (-35 deg) about the plate's x toward its rim: the near-flat top patch
 that printed topographic rings on round 7's front moves to the lower front by the keel (hidden, not a rocking contact),
 and the support area on the back drops (874 -> ~330 mm2). At -35 its centre of mass stays over its own contact strip (at -40 it hangs 2.5 past it, on the supports)."""
-import zipfile, re, sys, uuid, numpy as np, pyvista as pv
+import os, zipfile, re, sys, uuid, numpy as np, pyvista as pv
 
-BASE = "/home/andrey/_PROJECTS/watches-rolypoly/cad/desk/to-print/_7_plate_roly_poly_pebble_ringE.3mf"
+BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_7_plate_roly_poly_pebble_ringE.3mf")
 OUT, SRC = sys.argv[1], sys.argv[2].rstrip("/")
 import os
 CUP_TILT = float(os.environ.get("CUP_TILT", "-35"))

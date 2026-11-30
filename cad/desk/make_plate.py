@@ -9,10 +9,10 @@ so the slicer starts the outer wall of every loop that touches the strip on that
     PLATE_OUT=_N_name.3mf PLATE_OBJECTS='[["name","file.stl",{per-object settings},x,y,enf(,"route.csv")], ...]' \\
         ~/.venvs/cad/bin/python cad/desk/make_plate.py
 """
-import sys, uuid, zipfile, numpy as np, pyvista as pv
+import os, sys, uuid, zipfile, numpy as np, pyvista as pv
 from xml.sax.saxutils import escape
 TP = "/home/andrey/_PROJECTS/watches/cad/desk/to-print/"
-TPL = "/home/andrey/_PROJECTS/watches-rolypoly/cad/desk/to-print/_7_plate_roly_poly_pebble.3mf"
+TPL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "to-print", "_7_plate_roly_poly_pebble.3mf")
 SUP = {"enable_support": "1", "support_type": "tree(manual)", "support_on_build_plate_only": "1", "enable_overhang_speed": "0,0",
        "tree_support_branch_angle": "10", "support_object_xy_distance": "0.7"}   # 10 deg: trees cannot escape out of the front opening (face leans 15)
 NOSUP = {"enable_overhang_speed": "0,0"}

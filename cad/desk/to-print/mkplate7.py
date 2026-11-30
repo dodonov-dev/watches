@@ -1,8 +1,8 @@
 """Round-7 plate from the printed round-5/6 plate: body mesh swapped, door + arc gauge dropped, cups verbatim,
 optional pebble shell + lid swapped in.   python mkplate7.py OUT.3mf BODY.stl [SHELL.stl LID.stl] [k=v body settings]"""
-import zipfile, re, sys, numpy as np, pyvista as pv
+import os, zipfile, re, sys, numpy as np, pyvista as pv
 
-BASE = "/home/andrey/_PROJECTS/watches-rolypoly/cad/desk/to-print/_5_plate_roly_poly_pebble.3mf"
+BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_5_plate_roly_poly_pebble.3mf")
 args = [a for a in sys.argv[1:] if "=" not in a]
 extra = dict(a.split("=", 1) for a in sys.argv[1:] if "=" in a)
 OUT, BODY = args[0], args[1]
