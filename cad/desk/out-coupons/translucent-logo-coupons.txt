@@ -1,4 +1,4 @@
-TRANSLUCENT LOGO COUPONS (translucent_logo_coupons.py, 2026-11-30): AMS co-print test, X1E 0.4, plates _23a_plate_translucent_logo_pebble.3mf / _23b_plate_translucent_logo_rolypoly.3mf
+TRANSLUCENT LOGO COUPONS (translucent_logo_coupons.py, 2026-11-30): AMS co-print test, X1E 0.4, plate _23_plate_translucent_logo_coupons.3mf
 [d] designed, [m] measured on the exported meshes. Print frame = the housing's own (pebble rim on the bed, 15 deg leaning face; roly-poly seam ring on the bed = body z - 22); each coupon keeps it, its bottom a flat cut on the bed.
 sources      pebble to-print/pebble-E-shell-relief-N1.stl (on plate _22); roly-poly out-rolypoly/keeper/body.stl (= rolypoly-r8-body.stl on plate _22: same 148610 triangles, vertices within 3e-6 after the plate's centring; logo pocket closed)
 logos        [d] 14 x 8.83 box, seen from outside as drawn: E+H = housing.letters_mm(14); Schleiferbock simple wheel / gear = images/schleiferbock-logo/schleiferbock-simple-*.svg (1 unit = 1 mm, y down -> v up, NOT mirrored), centred on their bounding box
@@ -19,15 +19,14 @@ overhangs    [m] cut / own: the steepest face on a cut plane (sides vertical, to
 where thin   pebble eh: logo at (-0.3, -0.02), strip at (-2.13, -0.61); pebble wheel: logo at (0.16, 1.69), strip at (0.09, 2.47); pebble gear: logo at (0.16, 1.72), strip at (0.05, 2.45)
 
 slicer       [m] OrcaSlicer 2.5.0 CLI (Windows, from WSL: no Bambu Studio on this machine; --allow-newer-file for the 02.09 template),
-             0.08 layers, one plate per housing, two filaments each (1 = body matte, 2 = translucent logos): no layer swaps between
-             bodies. Both slice without errors (one warning: "ensure_vertical_shell_thickness = enabled" read as ensure_all); the
-             logos only in filament 2, the changes only in the logo band (one a layer: body -> logo, next layer logo -> body).
-  _23a pebble    233 layers, 4 h 34 min (model 4 h 24); filament [g] 1 white 28.6, 2 translucent 15.4 (44.0): model 3.3 (logos
-                 0.42), purge 29.7, prime tower 7.4; 111 changes. Flush white -> translucent 167, back 248 mm3 (~0.27 g a change).
-  _23b roly-poly 237 layers, 5 h 29 min (model 5 h 18); filament [g] 1 black 25.0, 2 translucent 48.5 (73.5): model 3.2 (logos
-                 0.56), purge 59.1, prime tower 7.5; 113 changes. Flush black -> translucent 637, back 197 mm3 (~0.51 g a change:
-                 black in the clear logo is what shows; Bambu's colour formula, its measured data may differ).
-layout       coupons in a row at y 195, x 50 / 90 / 130 (bounding-box centres), brims 5; prime tower at the template's (164.9,
-             214.9), 35 wide: ~16 mm right of the nearest brim, short travel per change.
+             0.08 layers, one plate, two filaments (user 2026-11-30: black + translucent only): 1 = PLA Matte black (all bodies),
+             2 = PLA Translucent (all logos). Slices without errors (one warning: "ensure_vertical_shell_thickness = enabled" read as
+             ensure_all); 237 layers. Filament 2 prints only the logos (0.99 g, z 4.12..13.16 on the plate); changes only in the
+             logo band, one a layer (body -> logo, next layer logo -> body).
+  _23            6 h 16 min (model 6 h 05); filament [g] 1 black 29.1, 2 translucent 48.9 (78.0): model 6.5, purge 59.1, prime
+                 tower 7.5; 113 changes. Flush black -> translucent 637, back 197 mm3 (~0.51 g a change: black in the clear logo is
+                 what shows; Bambu's colour formula, its measured data may differ).
+layout       roly-poly row at y 195, pebble row at y 165, x 50 / 90 / 130 (bounding-box centres), brims 5; prime tower at the
+             template's (164.9, 214.9), 35 wide: ~13 mm right of the nearest brim, ~5 mm in front of the roly-poly brims' back.
 brims        outer_only 5 mm on all six (per object: coupon height / thinnest bed-contact width > 4: ~19 / 1.9 pebble, ~19 / 2.4
              roly-poly); shapes unchanged.
