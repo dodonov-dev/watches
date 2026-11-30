@@ -1,0 +1,33 @@
+TRANSLUCENT LOGO COUPONS (translucent_logo_coupons.py, 2026-11-30): AMS co-print test, X1E 0.4, plate _23_plate_translucent_logo_coupons.3mf
+[d] designed, [m] measured on the exported meshes. Print frame = the housing's own (pebble rim on the bed, 15 deg leaning face; roly-poly seam ring on the bed = body z - 22); each coupon keeps it, its bottom a flat cut on the bed.
+sources      pebble to-print/pebble-E-shell-relief-N1.stl (on plate _22); roly-poly out-rolypoly/keeper/body.stl (= rolypoly-r8-body.stl on plate _22: same 148610 triangles, vertices within 3e-6 after the plate's centring; logo pocket closed)
+logos        [d] 14 x 8.83 box, seen from outside as drawn: E+H = housing.letters_mm(14); Schleiferbock simple wheel / gear = images/schleiferbock-logo/schleiferbock-simple-*.svg (1 unit = 1 mm, y down -> v up, NOT mirrored), centred on their bounding box
+frames       pebble [d] smooth.py PebbleModel: letters centred x 0, s 12.3101 (front_logo_wz), axis n = -t = (0, -cos15, sin15), u = x, v = up the face; [m] outer surface at the centre t 0.0019, pocket floor behind it t 1.6884 (design 1.6884), the 4 letter-box corners on the floor too
+             roly-poly [d] rolypoly.logo_axes(): centre (27.000, -14.175, 38.000) body frame, n (0.1380, -0.9807, 0.1387), u (0.9902, 0.1394, -0.0000)
+geometry     [d] prism from 1.0 outside the tangent plane to 4.392 (pebble: through the 1.3-1.69 skin into the glow pocket, which stays as the LEDs' room) / 6.4 (roly-poly: through the closed 2.4 wall) behind it; logo = slice & prism, body = slice - prism. Slice: |u| <= 13.0, v <= 10.41 (planes in the logo frame), bottom z = logo's lowest point - 4.0 (the rim is lower on both), back: pebble t <= 3.372 (0.02 inside the flat inner face: leaves out the pocket stops' bottom corners at |x| 10..13; near the bottom the inner face ramps towards the rim's thickening and is cut there too), roly-poly a plane 16.0 behind + the biggest piece (a loose sliver of the slot land at u -13, v > 8 dropped)
+
+coupon              body/logo mm3 [m]  overlap  sum err flush max|d| [m] logo thin [d]/[m]  strip [d]/[m] band on plate [m]      h overhang           foot
+pebble eh              966.4/ 169.62   -3e-15    3e-08    4.2e-07 ( 701)    2.387/2.387   0.717/0.717     4.00..12.97  18.77  15.1/79.5d  59.7mm2/1.86
+pebble wheel          1028.7/ 105.93    3e-16   -8e-10    3.8e-07 ( 757)    0.632/0.632   0.920/0.920     4.00..12.90  18.74  15.1/79.5d  59.9mm2/1.86
+pebble gear           1040.7/  93.86    3e-16   -3e-09    3.2e-07 ( 613)    0.632/0.632   0.920/0.920     4.00..12.90  18.74  15.1/79.5d  59.9mm2/1.86
+rolypoly eh            890.0/ 229.30    2e-14    9e-13    1.0e-06 ( 399)    2.387/2.387   0.717/0.717     4.00..13.15  19.08   0.0/39.6d  64.8mm2/2.41
+rolypoly wheel         974.0/ 142.28    2e-14    0e+00    1.0e-06 ( 934)    0.632/0.632   0.920/0.920     4.00..13.05  19.04   0.0/39.6d  64.8mm2/2.41
+rolypoly gear          990.2/ 125.99    3e-14    0e+00    1.0e-06 (1180)    0.632/0.632   0.920/0.920     4.00..13.05  19.04   0.0/39.6d  64.8mm2/2.41
+
+columns      every part closed (watertight, consistent winding, every edge in 2 faces, manifold3d NoError, 1 piece per body); overlap = vol(body & logo), sum err = vol(body) + vol(logo) - vol(slice) (mm3); flush = offset along n of the logo's outer vertices from the housing's own outer surface (ray along -n through the uncut housing; + proud, - sunk; vertices sampled); thin / strip = thinnest logo feature / body strip between the logo's islands and in its notches, in the tangent plane, [d] on the 2D design, [m] on the logo part's silhouette along n (a disc of that diameter reaches everywhere; corner slivers < 1.0 r^2 ignored: corners over ~50 deg); band = the logo's z range above the bed; h = coupon height; overhang = the steepest downward face of the coupon, deg from vertical (bed face excepted; limit 45); foot = bed contact area / its thinnest width
+overhangs    [m] cut / own: the steepest face on a cut plane (sides vertical, top facing up, back = the wall's lean) / on the housing's own surfaces in the coupon. Own: pebble eh 79.5 deg at (-8.26, 7.3, 16.38); rolypoly eh 39.6 deg at (32.94, -9.2, 22.92) (pebble: the glow pocket's top, a bridge in the housing too; roly-poly: its inner face). No new face steeper than the wall's own lean.
+where thin   pebble eh: logo at (-0.3, -0.02), strip at (-2.13, -0.61); pebble wheel: logo at (0.16, 1.69), strip at (0.09, 2.47); pebble gear: logo at (0.16, 1.72), strip at (0.05, 2.45)
+
+slicer       [m] OrcaSlicer 2.5.0 CLI (Windows, from WSL: no Bambu Studio on this machine; --allow-newer-file for the 02.09 template),
+             plate _23 as written, 0.08 layers: sliced without errors (one warning: "ensure_vertical_shell_thickness = enabled" read as
+             ensure_all), 237 layers, 3 filaments used, the logos only in filament 3 (its model extrusion 0.99 g = the logo parts'
+             0.87 cm3, z 4.12..13.16 on the plate). Estimated 14 h 14 min (model 14 h 04). Filament [g]: 1 white 87.0, 2 black 42.7,
+             3 translucent 64.1 (194 g); of it model 8.6, purge (flush to the chute) 157, prime tower 25. 347 filament changes:
+             every layer has white and black (1 change), the logo band 2 a layer.
+             The flush matrix is Bambu's colour formula: black -> translucent 637 mm3, white -> translucent 167, translucent -> white
+             248, translucent -> black 197, white <-> black 187 / 666.
+             ABSURD by the brief (> 60 g, > 4 h). Not changed. For comparison (temp plates, not kept): pebble coupons alone (white +
+             translucent) 4 h 35, 44 g (flush 30, tower 7), 111 changes; roly-poly coupons alone (black + translucent) 5 h 29, 73 g
+             (flush 59, tower 7.5), 113 changes.
+brims        outer_only 5 mm on all six (per object: coupon height / thinnest bed-contact width > 4: ~19 / 1.9 pebble, ~19 / 2.4
+             roly-poly); shapes unchanged.

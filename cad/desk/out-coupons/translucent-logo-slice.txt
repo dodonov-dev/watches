@@ -1,0 +1,13 @@
+slicer       [m] OrcaSlicer 2.5.0 CLI (Windows, from WSL: no Bambu Studio on this machine; --allow-newer-file for the 02.09 template),
+             plate _23 as written, 0.08 layers: sliced without errors (one warning: "ensure_vertical_shell_thickness = enabled" read as
+             ensure_all), 237 layers, 3 filaments used, the logos only in filament 3 (its model extrusion 0.99 g = the logo parts'
+             0.87 cm3, z 4.12..13.16 on the plate). Estimated 14 h 14 min (model 14 h 04). Filament [g]: 1 white 87.0, 2 black 42.7,
+             3 translucent 64.1 (194 g); of it model 8.6, purge (flush to the chute) 157, prime tower 25. 347 filament changes:
+             every layer has white and black (1 change), the logo band 2 a layer.
+             The flush matrix is Bambu's colour formula: black -> translucent 637 mm3, white -> translucent 167, translucent -> white
+             248, translucent -> black 197, white <-> black 187 / 666.
+             ABSURD by the brief (> 60 g, > 4 h). Not changed. For comparison (temp plates, not kept): pebble coupons alone (white +
+             translucent) 4 h 35, 44 g (flush 30, tower 7), 111 changes; roly-poly coupons alone (black + translucent) 5 h 29, 73 g
+             (flush 59, tower 7.5), 113 changes.
+brims        outer_only 5 mm on all six (per object: coupon height / thinnest bed-contact width > 4: ~19 / 1.9 pebble, ~19 / 2.4
+             roly-poly); shapes unchanged.
