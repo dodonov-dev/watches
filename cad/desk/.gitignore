@@ -1,0 +1,12 @@
+__pycache__/
+out/section-*
+out/dummy-*
+out/assembly.*
+out-smooth/*/section-*.stl
+out-smooth/*/dummy-*
+out-smooth/*/assembly.*
+out-smooth/*/focus.json
+concept/out-*/
+out-rolypoly/dummy-*
+out-rolypoly/keel-*.stl
+out-rolypoly/focus.json

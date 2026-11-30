@@ -843,3 +843,156 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - The stack is always centred; no offset (rods glued off-centre).
 - Stacked at 0 mm the sim's leather still leaves a 4 px seam between tubes (`slotPad` -2 per slot).
 - check_board_render lcd316 320w8-8-8+t3: malt 1 px at 16 > 12/255 on HEAD too.
+
+## Desk housing (2026-11-13)
+- LCD-3.16 mm/px: the Waveshare drawing gives AA 26.40 × 67.65 mm → 0.0825 mm/px, but `spec/layout.h` uses 0.0912
+  (nominal 3.16" diagonal). tubeGap mm and every "mm on the glass" are off by ~10%. Caliper-check, then fix
+  PX_SCALE_NARROW / PX_PER_MM. See docs/lcd316-mechanical.md. (Taken: LCD_MM_PER_PX 0.0825, confirmed with a ruler.)
+
+## LCD pitch 0.0825 (2026-11-13)
+- At 320 rows a tube wider than 9.3 mm no longer builds: render.cpp `SPRITE_CELL_H >= 64 * PX_SCALE_MAX` (100-row cut,
+  k <= 1.5625), then MarkPlan int8 rows (TUBE_HEIGHT_MAX <= 127) and tiles.h TILE_MAX <= 32. `320w10-8-6+t3` (the
+  board's build, README / flash.sh / e2e.sh examples, STATUS) is refused at compile. The sim, boardtag.py and
+  check:layout (MM_TAGS 10-6, 10-10, 10-8-6, 10-f-10, 6-6-9.5 at 320) still take 3 to 10 mm at every row count: a
+  per-rows mm max in parseRes / boardtag, or a taller sheet cut + int16 MarkPlan rows + 64-bit tile masks.
+- Today's px on the board (old "10-8-6") is ≈ `320w9-7.2-5.4` in true mm.
+- lcd316@320 narrow is now px scale 1.006 > 1, so it takes the 100-row digit sheets (~+1 MB flash) for 0.6 % upscaling.
+  A threshold with a margin (e.g. > 1.02) would keep the 64-row cut there.
+- glycerol-dark now misses parity on lcd316@320 narrow (182 px > 12/255, worst 124) exactly as on amoled191: its tube
+  is 54 rows again, the same known gap (Boards / native LCD canvas). The 1-2 px at 16-17/255 class moves between
+  presets with the scale (240: 1, malt-big, glycerine; 288: cryo; 256 lost bottle, mercury).
+- pio here: pioarduino 6.2.0.post1 is back in ~/.platformio/penv, so env lcd316 dies on `SCons.Tool.FortranCommon` (see
+  New-machine setup; the 6.1.19 pin did not stick).
+
+## Linux machine setup (2026-11-13)
+- Port 5190 is held here by the user's `hub` (node hub.mjs): run-sim's "curl 200 → reuse" would screenshot Hub, and
+  vite's strictPort start fails. The check should look for the sim (e.g. `window.sim` / page title), or move the port.
+- npm 11 `allowScripts`: esbuild's postinstall is not approved in sim/; vite works without it (platform binary found).
+- FreeCAD is gone from Ubuntu 26.04 apt: snap (tools/setup/linux-sudo.sh).
+- agy (print mode) for shopping links: in `--mode plan` it stopped after its progress notes. When resumed, most URLs
+  were 404 or the wrong product, and it presented "verified specs" it had invented. Always re-verify its links
+  (WebFetch) before passing them on.
+
+## WSL CAD setup (2026-11-14)
+- `cad/desk/housing.py` test-strip labels use `Text()` with the system default font (here fc-match Arial → Nimbus
+  Sans): teststrip.stl/.step differ per machine (volume 23670.89 vs 23670.55). Pin a font file in the repo.
+- Every rebuild rewrites the STEP header timestamp → 4 spurious diffs. Strip / fix the FILE_NAME date on export.
+
+## Desk housing v2 concept (2026-11-14)
+- Rod ends: the flat-cut half-rounds will read as cut bars, not as tubes (the renders draw domed test tubes). Try a
+  polished 30–45° bevel on a scrap piece, or clear SLA lenses with domed ends.
+- Concept renders: codex follows a clay massing view (`cad/desk/concept/`) for the shape, but drifts on the tube
+  position, the tube ends and the digits. Check every render against the clay.
+- Tilted housings (wedge 20–30°, yoke): fizz keeps rising along the tube when the face lies back (user, 2026-11-14).
+  Try `fizzEdgeRise` / `fizzFlatRise` at 30° and face-up before touching code; then a fizz pass if they don't cover it.
+
+## Desk housing smooth shells (2026-11-15)
+- tilt15 USB: cable through a rim notch for now. Later (user): a USB-C breakout or panel socket in the back wall.
+- tilt15 board height is set by the MOGOOD adapter's box (12 × 7 × 21). Set it from the real right-angle plug head.
+- Rear magnets: 0.51 of wall round the holes. Steel discs or local bosses would allow R7 cavity corners (~0.5 less depth).
+- Rod ends have 0.1 play per end; 0.11 off already collides in the model. Jig or more end play if prints come short.
+- Upright USB hole (15 × 8.5 R4.2) leaves ~0 for a square 12 × 6.5 overmould. Check the real plug, or R3 corners.
+- Ceiling joins (R2, R3) pass 45° over ~1.4 mm. Sharp joins if the print sags there.
+- `smooth.py` rebuild takes ~50 s and rewrites STEP timestamps, as v1 does.
+- Logo light: addressable RGB (SK6812 / WS2812, 2–3 behind the letters) instead of warm white: match the liquid
+  colour, time of day, charge state. One free GPIO + a small firmware addition; ~1 mA each when dark. Pin not checked.
+- Oval shell: only 2.88 of face between the slot openings (thick centre wall × 45°). Steeper inner bevels widen it.
+- Oval ceiling bridge is 14.45; a taller taper shortens it.
+- Preview STLs facet the R6 edge; a finer tessellation for renders only.
+- Small front logo: only 2.2 between the wall and the adapter on upright; rods sweep past at |x| ≥ 6.2. LEDs beside the adapter.
+- A slot coupon for upright / tilt15 printed standing like the shell (the v3 strip prints face up).
+
+## Desk housing roly-poly (2026-11-15)
+- Magnetic breakaway USB-C tip in the back socket: the cable snaps off when the clock is rocked. Data not guaranteed.
+- Wireless charging: the coil's place is taken by steel ballast on a curved underside. A coil in the back wall?
+- Staggered tubes (one lower, both shorter) need a per-tube offset along the axis + a shorter tube in firmware. Dropped.
+- Study's alcove flare: its ~1 mm shoulder and the crease at the upper sides force a wider inner flare in CAD (thick wall under the logo's left end). Smooth the flare in the study.
+- Belly logo at x 32: its right end is turned 51° from the front. 12 mm letters at x ~31.5 keep it at ~46°.
+- `ThruSections` default degree → invalid face after a STEP round trip; `SetMaxDegree(3)` fixes it. A pole vertex closes cleanly.
+- Pole-vertex loft leaves a ±0.25° closing cone; a degree-2 cap would remove it.
+- OCC's integrated volume is unreliable on lofted faces (track A's checks and `housing.volume_common` use it).
+- Fore-aft limit needs the crest seen from the rest angle, not the first decrease from upright.
+- `rolypoly.py` takes ~8 min; cache the lofts.
+- Trim: tungsten putty instead of the high segment on the bulkhead; or cure the cast with the cup tilted so its centre sits right.
+- Stick-on segments standing on edge pack denser than flat (not tried).
+- Flat-cup tip crests are broad and faceted (ranges in the report); a finer support-function method would tighten them.
+- Service loops as a CAD sweep once the plugged board and the leads are measured.
+- Fore-aft crests move ±0.2° with tiny mass changes (faceted mesh): read the limits to ±0.3°.
+- `report.txt`'s first line still says "round 2".
+- OCC booleans on near-coincident faces (logo roofs): a roof starting exactly at the skin leaked the STL; a fuzzy cut (1e-4) works. Reuse for pocket features.
+- Slicer check as a repo tool: OrcaSlicer CLI + generic profile + G-code reader (recipe in `docs/desk-housing-reviews/6-rolypoly-slicer.md`; scripts were scratch).
+- Door opening's top edge (29.5 mm) is held by trees leaning in over the alcove; an arched or 45° top inside would print without them.
+- Orca prints `Not precalculated Placeable areas requested` on the body's tree supports; not looked into.
+
+## 2026-11-17 setup audit
+- `sim/` locked dependencies: `npm ci` reports two high-severity advisories; review separately from workstation setup.
+- pioarduino debug registry ZIPs are metadata; resolve with the platform installer and register its binary package to preserve the documented canonical paths.
+- Smooth shells' STLs (upright, tilt15) carry two zero-volume specks each near the top (x ±22, z ~101 / ~97): mesh export artefacts; slicers ignore or "repair" them.
+- Bambu Studio flatpak: blank web dialogs, WebKitWebProcess at 100 % CPU. Cause: `cache-12` fontconfig files in `~/.cache/fontconfig` (written by Chrome / Playwright Chromium) loop the runtime's WebKit (OrcaSlicer #16576, BambuStudio #12414). Fix: move the dir aside (done 2026-11-17, backup `~/.cache/fontconfig.bak-2026-11-17`); returns after the next Chromium run. Durable: a FONTCONFIG_FILE override for the flatpak without `/run/host/user-fonts-cache`. The WEBKIT_DISABLE_* overrides set first did not help.
+
+## 2026-11-19 smooth shells: slot land, flared logo pocket
+- Oval report still prints the cut-style `recess` and `bow ... inlay` lines; in stencil style the recess lies inside the pocket (no-op).
+- Oval pocket is 3.36 deep, stencils 1.9: the stencil sits 1.46 inside the mouth; an oval-specific thicker stencil would fill it.
+- (`to-print/oval-teststrip.stl` refreshed by the parent.)
+- tilt15 side pocket's mouth (30) is longer than the inner side flat (~24): it runs into both cavity corner rounds (short straight notches, 2.88 wall by the R5). A smaller side logo would keep it in the flat.
+- Desk A2: a 15° printed shoe under the existing oval print would show the leaning look and tipping in hand within an hour, before CAD (Fable).
+- Desk A2: steel lid / low ballast (roly-poly's steel shot) would give the leaning shells stone-like heft and ~5° more tipping margin.
+- Desk A2 pebble: a lip over the rods' outer sides against moiré (the other chat's moiré work) — user unsure, parked; the round lip (A) could grow into it.
+- `images/schleiferbock-logo/r.sh` hardcodes another session's scratchpad path for its temp HTML; use `mktemp`.
+- `logo-stencils-pebble.txt` says the pebble stencil is "1.60" thick; it is 1.6036 (pocket depth less 0.1). A plate rebuilt from 1.60 misses the E+H one; `schleiferbock_stencils.py` reads it from the STEP.
+- Schleiferbock SVGs: the ear bar is ~0.1 mm at its root at 13 mm logo width (the stencil script strokes it to 0.30); widen it in the SVG/generator instead.
+
+## 2026-11-24 pebble C relief (F5 / F9 / W)
+- F5/F9 (tangent-plane envelope, relief.facets): on the near-cylindrical flanks, the far tilted planes undercut the near ones. A k-nearest cut-off makes cracks, and a distance penalty makes scalloped, scaly edges and vertical strips. F was later rebuilt on W's construction with lifted vertices. That leaves small rounded humps where the chords dip under the -0.1 clamp (F9 ~7% of vertices, on the dome). A larger vertex-lift floor, at least the full chord sag, would remove them but raise the median depth.
+- pebble-C-shell.stl has zero-area triangles at the top (x ±2.27, z ~107) and 0.01 mm² slivers at the back cable notch's ceiling (z 6). They are harmless, but they need area filters in overhang checks.
+- relief_c.py caches the refined base in concept/ovaltilt-sketch/out-coupon/relief-c-base.npz (~24 MB, untracked). A run still spends ~4–8 min on the convex-hull depth test. Cache the depth too, or use a cheaper outer test.
+
+## 2026-11-24 pebble C natural relief (N1 / N2 / N3, relief_natural.py)
+- A raised quartz vein (0.2 proud, oblique round the body) would be a strong pebble cue for N2; not tried.
+- The lifted skin dips to 0 over the logo pocket (wide 8 mm dish) to keep its 1.3 skin for the glow. If the dish shows on the print, lift the pocket floor in CAD instead.
+- N1's ripples (0.02–0.05) may read as FDM ringing; `rip=(0, 0)` in VARIANTS turns them off.
+- Depth budget caps scar width: at 0.7 total relief a scar wider than ~9 mm on the R30 flanks is no longer concave. Bigger scars need a deeper budget or a thicker wall.
+- relief_natural.py caches the hull depth (out-coupon/relief-c-natural-depth.npy): a build takes ~3 s. relief_c.py could read the same cache.
+
+## 2026-11-25 pebble logo LED hotspot (side note)
+- Schleiferbock "sparks" slits (0.3–0.4 wide in a 1.6 stencil) will pass little light under any indirect/diffuse logo lighting; they need a thin mask zone (Fable).
+
+## 2026-11-26 seam coupon (plate _13)
+- Slicer CLIs drop a changed project setting unless it is also listed in `different_settings_to_system` (OrcaSlicer 2.5.0; seen with `wall_sequence`). Per-object keys in `model_settings.config` are taken as is.
+- Bambu Studio's flatpak slices from the command line (`flatpak run --command=bambu-studio com.bambulab.BambuStudio --slice 1 --outputdir <dir under $HOME> plate.3mf`, ~1 min for plate _10): use it, not Orca, for slicer checks. It sees only $HOME, not /tmp.
+- G-code readers: `; FEATURE:` is not repeated when the next object starts in the same role; find loop starts by travel moves (`seam_coupon.py check`).
+- OrcaSlicer's "inner-outer-inner" with Arachne came out as outer-first on the shell; not looked into.
+- `make_plate.py` could paint the full shells too: cavity wall in the slot and notch zones, edge routes in the foot and dome bands; plus a seam blocker over the front as a safety net (untested).
+- Seam route finder works on y(x) of the back contour: fine within ~0.45 of the half width, artefacts on the shoulders.
+- The coupon STLs differ only in the id notches (5 MB each); one STL plus notch modifiers on the plate would do.
+
+## 2026-11-26 simplified Schleiferbock stencils
+- Stencil glow previews blur by a guessed 0.3 mm; measure the real spread from a photo of a lit stencil behind the 1.3 skin.
+- `schleiferbock_stencils.inscribed_w` caps at 4.0 (search limit 2.0): wrong for anything wider.
+- Simplified Schleiferbock stencils have no STEP (polyline apertures made the old one 9 MB); export splines if a STEP is wanted.
+- Simplified goat head has no eye: an island needs bridges; in the "sparks" type it could stand on the floor.
+
+## 2026-11-26 seam on the full shells (plate _15)
+- Bambu Studio's CLI places the shells 2.00 mm off in y from make_plate's nominal position (object centre), cause unknown; `seam_shell.py check` takes the frame from the outer walls' bounding box instead.
+- The pillar's inner face (and other flat CAD faces) are a few huge triangles: per-triangle seam paint cannot mark a line there. Would need a local subdivision in make_plate (keeping the mesh closed) or Bambu's sub-triangle paint code.
+- W's back skin has a jagged patch at z 8–9, x −2..4 (strong +-15 deg speckle in `seam-shell-routes.png`): a relief mesh artefact, not looked into.
+- Route finder: where edges are faint (W) it still wanders up to 12 mm sideways for a 3 deg edge; a higher sideways price or a minimum edge strength would give a straighter line.
+- With the scarf on, the apex's last tiny loops are drawn in several pieces (many loop starts in 3 of the top 12 layers); same settings as coupon 2, which printed fine.
+- Bambu Studio CLI, sliced 3mf: `--export-3mf name.gcode.3mf` takes a bare file name (it is joined to --outputdir). No thumbnails (no OpenGL from the command line), `printer_model_id` empty in slice_info, the model is kept in the file (32 MB). A single object gets no `; start printing object` labels.
+
+## 2026-11-26 pebble board retention: fork chosen, alternatives not pursued
+- Chosen and built (round D, `smooth.py`'s `KEEPER`): keeper fork + side-wall ribs; first sketch `cad/desk/concept/board-bracket/keeper_clay.py` (still two prongs). Not pursued, sketches kept beside it:
+- Strap + battery tray (`strap_clay.py`): one wall-to-wall strap in the shell, the battery in a printed tray fills the gap. Fewer shell features, but a bigger part and a 58 mm bridge.
+- Strap + battery on foam strips (same script): no printed part, but the hold goes through the pouch and the foam; squeeze is the size of the tolerances.
+- Wedge sled on the back wall (`crutch_clay.py`): needs no shell change; borderline self-locking, bears on a curved wall.
+- `smooth.py pebble` rebuilds the upright / tilt15 stencils too and touches their STEPs (timestamps only).
+- `PEB_FULL_CHECKS` still places the battery on the board; with the keeper it is off the board. Move or drop its checks before turning the flag on.
+
+## 2026-11-27 pebble round E (frame fork, wide ribs, USB slot, pocket stops)
+- The model still has `hw.GASKET` 0.5 under the glass; the user assembles without the foam strips. Worked round: pads +0.7, top wedge laid out for the glass on the pocket's floor. Proper: a per-variant gasket (moves the board, port and adapter 0.5 forward; the adapter's chin clearance is 0.09 now).
+- `insert_shift` / the back-shifted up move and `Rod` + `TAPE` as the board's location are model history: the board slides in along the front wall, the rods are loose. The standard "rods in the slots" clearance and `PEB_FULL_CHECKS`' sweeps still assume them; the cable path there still ends at the old rim notch.
+- Plate `_17` print: a thin horizontal ridge on the body's outer wall ~76 mm up, not in the G-code. Cause open (filament / stall / Z); compare on the next print.
+- `keeper_to_print.py` rebuilds the relief shells from round C's by mesh edits (notch foot filled, slot cut, ribs and stops added). Regenerating the relief on the new shell would be cleaner; `relief_natural.py` is tied to the C shell's cached base.
+- Relief shells for round E have no seam plate for W (only N1, plate `_18`).
+- `keeper_clay.py` / `keeper_e_clay.py` / `pocket_sketch.py` repeat the model's numbers by hand; they are sketches of their day, not kept in step.
+- `gcode_supports.py` (the sliced supports reader) lives only on `rolypoly-print`; run from that worktree for pebble plate `_18`. Belongs next to `seam_shell.py` once the branches meet.
