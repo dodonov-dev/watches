@@ -1318,3 +1318,7 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
   Pre-existing on f102c80: check_board_render glycerol-dark 182 px > 12/255; check_board_render --res 320w10-8-6
   --tubes 3 does not compile (static asserts: SPRITE_CELL_H, MarkPlan; pio with boardtag's flags: tiles.h too) - how is
   the 10-8-6 board built?; test_compare_device at viewElevation 50 fails its "limit act -> 0+ (0 dome)" line.
+- make-digit-sprites.py splits on empty columns only: overlapping-but-separate glyphs (cave-ochre 7|8) needed a manual connected-component repack; cut by components instead.
+- digit-sprites skill: paths say /home/andrey; codex image_gen returns ~3:1 even when asked 5:1 (harmless).
+- Sprite digits under liquid lose narrow counters/notches (3's notch, 6's opening fill in) — not the shadow (digitShadow=0 same); any sprite font, default preset @ lcd316 320w10-8-6 (2026-11-22). Check the wet-digit path.
+- `pio run -e lcd316` with `boardtag.py flags 320w10-8-6 3` + -DTUBE_COUNT=3 (the board's tag) fails static asserts at d471f2d, firmware = tilted_rise b5222ad: SPRITE_CELL_H vs widest tube (render.cpp:1018), MarkPlan int8 rows (render.cpp:3275), tiles.h:58 strip rows. Either flags differ from how the board was built, or the config broke since 11-04.
