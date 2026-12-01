@@ -10,3 +10,6 @@ layout       roly-poly row at y 195, pebble row at y 165, x 50 / 90 / 130 (bound
              template's (164.9, 214.9), 35 wide: ~13 mm right of the nearest brim, ~5 mm in front of the roly-poly brims' back.
 brims        outer_only 5 mm on all six (per object: coupon height / thinnest bed-contact width > 4: ~19 / 1.9 pebble, ~19 / 2.4
              roly-poly); shapes unchanged.
+  _24 (--mini)   roly-poly gear + pebble E+H, 0.2 layers (95): 2 h 05 min (model 1 h 55); filament [g] 1 black 11.9, 2 translucent
+                 19.7 (31.6): model 3.3, purge 24.1, prime tower 4.1; 46 changes; no supports. Gear alone: 2 h 00; both at 0.16:
+                 2 h 32, 0.12: 3 h 26, 0.08: 5 h 08 (112 changes, ~95 s each: the changes are the time, not the coupons).

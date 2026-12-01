@@ -21,6 +21,9 @@ Frames (print frame = the STL's own: pebble rim on the bed; roly-poly seam ring 
 Writes to-print/logo-coupon-translucent-{pebble,rolypoly}-{eh,wheel,gear}-{body,logo}.stl, the plate
 to-print/_23_plate_translucent_logo_coupons.3mf (through make_plate.py) and out-coupons/translucent-logo-coupons.{txt,png},
 out-coupons/translucent-logo-plate.png.
+  ... --mini   only the small plate PLATE_MINI from the STLs already written (roly-poly gear: the curved wall, pebble E+H:
+               the flat face), 0.2 layers: ~2 h (the 0.08 plates spend most of their time in one colour change a layer
+               through the logo band; 0.2 has 46 changes instead of 112)
 """
 import sys, os, math, json, pathlib, subprocess
 import numpy as np
@@ -45,6 +48,9 @@ OUT_W = 1.0                                    # the prism starts this far outsi
 SEG = 96
 MIN_W = 0.5                                    # thinnest logo feature / body strip wanted (0.4 nozzle)
 PLATE = "_23_plate_translucent_logo_coupons.3mf"       # filament 1 black matte (all bodies), 2 translucent (all logos)
+PLATE_MINI = "_24_plate_translucent_logo_mini.3mf"     # --mini: the two coupons below at MINI_LAYER, near the prime tower
+MINI = (("rolypoly", "gear", 120.0, 180.0), ("pebble", "eh", 150.0, 180.0))
+MINI_LAYER = "0.2"
 
 # pebble (smooth.py, round E = C's logo): FRONT_LOGO "front", 14 x 8.83 letters, centre s from front_logo_wz (B, 2026-11-23)
 PEB_STL = TP / "pebble-E-shell-relief-N1.stl"
@@ -305,6 +311,8 @@ def export(M, path):
 def main():
     OUT.mkdir(exist_ok=True)
     args = sys.argv[1:]
+    if "--mini" in args:
+        return plate_mini()
     import rolypoly as rp
     lines, rows = [], []
     # housings
@@ -456,9 +464,7 @@ def plate(R):
         r["brim"] = bool(cfg)
         objs.append([f"translucent logo {hk} {k}", [[f"{stem}-body.stl", 1, f"{hk} body"], [f"{stem}-logo.stl", 2, "logo (translucent)"]],
                      cfg, xs[KINDS.index(k)], ys[hk], False])
-    fil = [dict(settings_id="Bambu PLA Matte @BBL X1C", colour="#000000", **MATTE),
-           dict(settings_id="Bambu PLA Translucent @BBL X1C", colour="#CFE8F2", **TRANSLUCENT)]
-    env = dict(os.environ, PLATE_OUT=PLATE, PLATE_OBJECTS=json.dumps(objs), PLATE_FILAMENTS=json.dumps(fil))
+    env = dict(os.environ, PLATE_OUT=PLATE, PLATE_OBJECTS=json.dumps(objs), PLATE_FILAMENTS=json.dumps(filaments()))
     subprocess.run([sys.executable, str(HERE / "make_plate.py")], env=env, check=True)
     # top view
     pl = pv.Plotter(off_screen=True, window_size=(1100, 1100))
@@ -477,6 +483,24 @@ def plate(R):
     pl.view_xy()
     pl.camera.parallel_projection = True
     pl.screenshot(str(OUT / "translucent-logo-plate.png"))
+
+
+def filaments():
+    return [dict(settings_id="Bambu PLA Matte @BBL X1C", colour="#000000", **MATTE),
+            dict(settings_id="Bambu PLA Translucent @BBL X1C", colour="#CFE8F2", **TRANSLUCENT)]
+
+
+def plate_mini():
+    """The small plate: MINI coupons from to-print (written by a full run), brims 5 as on _23, layer height MINI_LAYER."""
+    objs = []
+    for hk, k, x, y in MINI:
+        stem = f"logo-coupon-translucent-{hk}-{k}"
+        for part in ("body", "logo"):
+            check((TP / f"{stem}-{part}.stl").exists(), f"{stem}-{part}.stl missing: run without --mini first")
+        objs.append([f"translucent logo {hk} {k}", [[f"{stem}-body.stl", 1, f"{hk} body"], [f"{stem}-logo.stl", 2, "logo (translucent)"]],
+                     {"brim_type": "outer_only", "brim_width": "5", "layer_height": MINI_LAYER}, x, y, False])
+    env = dict(os.environ, PLATE_OUT=PLATE_MINI, PLATE_OBJECTS=json.dumps(objs), PLATE_FILAMENTS=json.dumps(filaments()))
+    subprocess.run([sys.executable, str(HERE / "make_plate.py")], env=env, check=True)
 
 
 # Bambu's filament presets (BambuStudio resources/profiles/BBL/filament, master 2026-11-30): what the resolved "Bambu PLA
