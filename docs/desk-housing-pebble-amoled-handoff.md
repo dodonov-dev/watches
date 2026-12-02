@@ -39,6 +39,11 @@ cd cad/desk/concept/pebble-amoled && ~/.venvs/cad/bin/python relief_small.py ../
 - **_27** (black + translucent): the body, the lid (flipped), the pins (on their side) and the light version's stencil.
 - **_28** (light): the shell, the lid and the pins.
 - **Supports:** shells get manual tree supports from the plate, with the enforcer over the slot top end walls scaled ×0.75. The branch settings are the big pebble's (8 mm branches came 7.2 across at the 6.1 slot ends: too big). One trunk (10–11 across) splits at z ~20 into two branches, one per slot end (5.2–6.8 across, as on the big pebble's _18: 5.6–6.8), which reach the slot ends at z 66. Nothing else is supported. Seam at the back.
+- **_29** (everything black + translucent, `black_translucent_plate.py`): _27's objects plus the big pebble E N1 and the roly-poly r8 keeper 3, each with the E+H letters (14 wide) through the wall in translucent, and the big pebble's lid (`pebble-C-lid.stl`). No fork: the grey one fits.
+  - **Big pebble:** the letters go through the 1.3 skin into the glow pocket. Supports and painted seam as on _18.
+  - **Roly-poly:** the letters go through the closed wall. Settings and enforcer are taken from _25's 3mf (same mesh, checked).
+  - **Supports:** the trees match the shells' own plates, with branches 5.2–6 mm across at z 60–80.
+  - **Sliced:** 27 h 40 min, 216 g black + 88 g translucent, ~210 colour changes (flush alone ~6 h, the prime tower 1.3 h).
 - **Times (sliced):** _27 8 h 50 min, 106 colour changes (mostly flush); _28 4 h 35 min.
 
 ## Open

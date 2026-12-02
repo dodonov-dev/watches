@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Bambu Studio project (.3mf) from to-print STLs, print settings copied from a template plate (TPL).
-Shells (enf=true) get a support-enforcer part over the pebble's two slot top end walls (the middle 6 mm of each); with
+Shells (enf=true, or the pebble's scale) get a support-enforcer part over the pebble's two slot top end walls (the middle 6 mm of each); with
 SUP: tree(manual) supports from the build plate only, branch angle 10 deg (the trees cannot escape out of the front
-opening: the face leans 15 deg), 0.7 xy distance. Lids are flipped (inner face down).
+opening: the face leans 15 deg), 0.7 xy distance. enf = "file.stl": that enforcer instead (to-print, the parts' frame). Lids are flipped (inner face down).
 An optional 7th entry names a seam route (to-print CSV of x,y,z in the STL's frame, optionally + polyline id and strip
 half width): the triangles within SEAM_R (or the given half width) of it get a painted seam (Bambu's seam enforcer),
 so the slicer starts the outer wall of every loop that touches the strip on that line (with seam = aligned).
@@ -157,8 +157,9 @@ def main():
         parts = []
         for j, m in enumerate(ms):
             parts.append((nid, m, c, seam if j == 0 else None)); nid += 1
-        if enf:
-            parts.append((nid, enforcer(1.0 if enf is True else float(enf)), c, None)); nid += 1
+        if enf:                                                  # True / a scale: the pebble's slot box; a file name: an
+            em = pv.read(TP + enf).triangulate().clean() if isinstance(enf, str) else enforcer(1.0 if enf is True else float(enf))
+            parts.append((nid, em, c, None)); nid += 1          # enforcer STL in the frame of the object's parts
         oid = nid; nid += 1; k = i + 1
         files[f"3D/Objects/object_{k}.model"] = obj_xml(parts)
         rels.append(f' <Relationship Target="/3D/Objects/object_{k}.model" Id="rel-{k}" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>')
