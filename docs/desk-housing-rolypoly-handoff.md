@@ -5,6 +5,42 @@ plumb. No stand and no mechanism: a rounded, weighted underside. The liquid on t
 Order of work: the decisions are settled and the clay views accepted; **the CAD for a cheap FDM print is built
 (round 2, see "CAD state"); then the user's print test, then the final white body by SLA.**
 
+## Lower ribs, fins out, pads back to 2.2 (2026-12-01); plate `_25`
+- **Pads:** 3.0 as printed pressed too hard and cracked a board's display (user): back to the grey print's 2.2
+  (`PAD_OVER` 0.2). The grey fork with the black body's (wider) upper ribs holds the top well (user).
+- **Lower end loose** (user): the cell did not back the fork's lower block. Now two lower ribs, 3.5 thick (as the
+  upper ones), right behind the lower block and its feet (|u| 12 to the wall, from the seam ring up to the block's top,
+  196 mm2 bearing each), standing on the bed, no overhang. The two fins behind the cell are gone (user cut them off the
+  printed body: the cell then left at least the fork's thickness free). The cell sits 0.2 behind the ribs, 3.7 further
+  back than before, nothing behind it but the back wall; its ends are full half-rounds (photo): 0.35 to the wall (r 4
+  would leave 0.07, a square box does not fit). Behind the USB opening the cell's back is now 10.2 from the wall's
+  inner face: a socket end up to 12.8 long sits flush (was 14.5).
+- **USB-C moved into the cup** (user, 2026-12-01: behind the cell a 24 mm socket end did not fit). The body has no
+  opening any more (old slot not cut, old notch filled). The socket end (11 x 5.5, 24 rigid; plug 90 deg, measured: 8.6
+  below the PCB, 16.1 long) lies in the cup with its top on the seam, in a notch 11 wide, 5.5 deep cut down from the
+  cup's rim; the body's rim closes it and holds the socket. Off centre to the plug side (user: the piece is asymmetric
+  anyway): outer face at x 5.6, inner end at x 7.2, turned 3.8 deg about z, 0.59 to the plug head (its 12 width ASSUMED)
+  and 0.53 to the seam pin's boss. Cast plug: + a 0.3 channel under the socket (cast 0.2 cm3, 1 g less), one piece with
+  the head's dimple, widened for the measured head (0.50 to the cast); the two first met in a 0.2 sliver only (user saw
+  "two plugs" on `_26`): a web over the joint, from the slab's top to z 19.5, ties them to the handle (44 mm2 through
+  the joint; above the cast, so no ballast lost). It also stops the notch while the last batch is
+  poured, and it lifts straight out (checked). The ~70 mm ribbon is not modelled. Held along its axis only by the
+  notch's fit and the body's rim, as on the pebble.
+- **Astra review (codex, 2026-12-01), fixed:** the cast plug's channel bound under the cup's inner ledge on the way out
+  (now cut to the cup's downward shadow); the measured head sat 0.40 from round 8's dimple (now 0.50); the report named
+  only one of the two trim spots in the cell's seat (now both: x 17.2 and 25.7 must be stuck elsewhere). **To do by
+  hand:** the trim layer's middle segment (x 2.2..14.2 on the cast) lies where the socket end is: place it right of the
+  socket (x >= 13) when trimming. **Battery's way in:** it passes at every height, but near the seam only ~1.25 toward the
+  plug side of its seat (a 0.25 window); then back. **Not taken:** the lower ribs block round 8's back-shifted board
+  insertion (the board slides in along the front wall, user 2026-11-27).
+- **Plates:** `to-print/_25_plate_roly_poly_r8_keeper3_body.3mf` = `_22`'s roly-poly body alone (its supports, enforcer
+  and settings), the new mesh, plate centre; no fork (the grey one fits; add `keeper/fork-print-plate.stl` for a new one).
+  Sliced 6 h 25, 66 g; two trunks, contact z 79.2..79.6 only, thinnest 6.4. `to-print/_26_plate_roly_poly_r8_keeper3_cup.3mf`
+  (`ONLY=cup mkplate8.py`, keeper's cup + cast plug), supports changed from auto tree (thin twigs from the plate in
+  through the rim, as on the never-printed `_21`) to tree(manual) + an enforcer on the one patch that needs it (inner front
+  near the bottom, under the cast), branch diameter 6, 2 walls. Cast plug handle up, supports on (its channel's underside
+  is 1.1 above the bed). Sliced 2 h 12, 18.7 g; cup: one trunk, contact z 44.5..46, thinnest 6.0; plug: z 0.2..1.8. `_21` is superseded.
+
 ## Grey print of plate `_20` (2026-11-28): spaghetti at z ~80; fit findings; plate `_22`
 Photos and the printed gcode: `cad/desk/to-print/_20_plate_res/`. Both shells stopped at z ~80 of 106; both forks finished.
 - **What failed:** the roly-poly body's tree supports (auto, from the plate only; kept since round 7, where they

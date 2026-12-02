@@ -1072,6 +1072,16 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - Roly-poly USB opening is a copy of `PEBBLE["USB_SLOT"]` (11 x 5.5), not an import; it goes stale if the pebble's changes again.
 - No roly-poly-only body plate now (`_19` deleted); `mkplate_merge.py` needs a base plate.
 
+## 2026-12-01 roly-poly lower ribs (plate `_25`)
+- `gcode_supports.py` prints nothing (exit 0) on a one-object plate: the gcode then has no "start printing object" labels. Fall back to one object.
+- The cell has nothing behind it now (fins gone): if it rattles, a foam pad on the back wall.
+- `translucent_logo_coupons.py`'s note "ROLY_STL = rolypoly-r8-body.stl on plate _22" is stale: `keeper/body.stl` changed (lower ribs; the logo area is untouched).
+- `rolypoly.py`'s trim spots at x 17.2 and 25.7 touch the cell (now 3.7 further back).
+- `mkplate8.py` gives the cup auto tree supports (thin twigs in through the rim) and turns the cast plug by its largest face (with the channel: onto its handle); `_26` was fixed by a scratch post-step (enforcer + tree(manual) on the cup, plug handle up with supports). Put both into `mkplate8.py`.
+- `rolypoly.py`'s trim plan puts a trim-layer segment where the cup's USB socket end now lies; re-plan the trim with the socket in.
+- `rolypoly.py` still models the old right-angle head (21 long) and a straight cable to the old notch; the measured 90 deg extension (head 16.1, ribbon ~70, socket end 24) lives only in `roly_keeper.py`. Fold it in at the next shell rebuild.
+- `roly_keeper.py`'s other checks (fork, ribs, cell) still use round 8's head dummy (21 long, a superset of the measured one).
+
 ## Edge shade (2026-11-19)
 - liquidThin: no visible effect on the board's look (glassWall 10, wallWet 0.79, user 2026-11-19); unchecked.
 - Edge shade where the lens cannot stay with the push (`!shadeSrcOk`: a drawn row shown on two rows with different
