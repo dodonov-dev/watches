@@ -106,15 +106,21 @@ objs = [
     ["pebble-amoled N1 all black (geometry test)",
      [["pebble-amoled-N1-black-body.stl", 1, "body (black)"], ["pebble-amoled-N1-translucent-logo.stl", 1, "logo (black)"]],
      SMALL, 62, 58, 0.75],
+    ["pebble-amoled N1 light (stencil pocket)", [["pebble-amoled-N1-light-shell.stl", 1, "shell (light)"]], SMALL, 62, 58, 0.75],
+    ["pebble-amoled stencil (black, for the light shell)", [["pebble-amoled-stencil.stl", 2, "stencil (black)"]], {}, 200, 150, False],
 ]
-GROUP = "RBbSlptcK"                     # R roly-poly, B big pebble, b its lid, S small pebble, l its lid, p pins, t stencil,
-                                        # c a second big lid, K the small pebble all black (no colour changes):
+GROUP = "RBbSlptcKWs"                   # R roly-poly, B big pebble, b its lid, S small pebble, l its lid, p pins, t stencil,
+                                        # c a second big lid, K the small pebble all black (no colour changes),
+                                        # W the small pebble's light shell, s its stencil in black (filament 2): with W the
+                                        # plate's filament 1 is light (white PLA Basic, as _28), 2 black matte:
                                         # PARTS=Bbl etc. for a part plate (not GROUPS: bash owns it)
 sel = os.environ.get("PARTS", "RBbSlpt")
 objs = [o for o, g in zip(objs, GROUP) if g in sel]
 PLATE = os.environ.get("PLATE_OUT", PLATE)
 FIL = json.loads((TP / "filaments-black-translucent.json").read_text())
-if not any(part[1] == 2 for o in objs for part in o[1]):
+if "W" in sel:
+    FIL = [dict(settings_id="Bambu PLA Basic @BBL X1C", filament_id="GFA00", colour="#FFFFFF", set={}), FIL[0]]
+elif not any(part[1] == 2 for o in objs for part in o[1]):
     FIL = FIL[:1]                                               # black only: one filament, no prime tower
 if os.environ.get("LAYER"):                                     # LAYER=0.12: every object's layer height (default: the template's 0.08)
     objs = [[o[0], o[1], {**o[2], "layer_height": os.environ["LAYER"]}, *o[3:]] for o in objs]
