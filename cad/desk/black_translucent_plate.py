@@ -87,7 +87,7 @@ print(f"roly-poly: _25's body = body.stl moved (max {dmax:.1e}); its settings {R
 SUP = {"enable_support": "1", "support_type": "tree(manual)", "support_on_build_plate_only": "1", "enable_overhang_speed": "0,0",
        "tree_support_branch_angle": "10", "support_object_xy_distance": "0.7"}                 # make_plate.SUP
 SEAM = {"seam_position": "aligned", "override_filament_scarf_seam_setting": "1", "seam_slope_type": "external"}   # seam_shell.py's
-SMALL = {**SUP, "seam_position": "back"}                                                       # pebble_amoled_plates.py's
+SMALL = {**SUP, **SEAM}                                                                        # + the painted seam (seam_small.py)
 objs = [
     ["rolypoly-r8 keeper 3 black + translucent logo",
      [["rolypoly-r8-black-body.stl", 1, "body (black)"], ["rolypoly-r8-translucent-logo.stl", 2, "logo (translucent)"]],
@@ -98,15 +98,16 @@ objs = [
     ["pebble-C lid (flipped)", [["pebble-C-lid.stl", 1, "lid"]], {}, 142, 60, False],
     ["pebble-amoled N1 black + translucent logo",
      [["pebble-amoled-N1-black-body.stl", 1, "body (black)"], ["pebble-amoled-N1-translucent-logo.stl", 2, "logo (translucent)"]],
-     SMALL, 62, 58, 0.75],
+     SMALL, 62, 58, 0.75, "pebble-amoled-N1-black-body-seam-route.csv"],
     ["pebble-amoled lid (flipped)", [["pebble-amoled-lid.stl", 1, "lid"]], {}, 142, 130, False],
     ["pebble-amoled lid pins", [["pebble-amoled-lid-pins-flat.stl", 1, "pins"]], {}, 200, 125, False],
     ["pebble-amoled stencil (for the light shell)", [["pebble-amoled-stencil.stl", 1, "stencil"]], {}, 200, 150, False],
     ["pebble-C lid 2 (flipped)", [["pebble-C-lid.stl", 1, "lid"]], {}, 130, 195, False],
     ["pebble-amoled N1 all black (geometry test)",
      [["pebble-amoled-N1-black-body.stl", 1, "body (black)"], ["pebble-amoled-N1-translucent-logo.stl", 1, "logo (black)"]],
-     SMALL, 62, 58, 0.75],
-    ["pebble-amoled N1 light (stencil pocket)", [["pebble-amoled-N1-light-shell.stl", 1, "shell (light)"]], SMALL, 62, 58, 0.75],
+     SMALL, 62, 58, 0.75, "pebble-amoled-N1-black-body-seam-route.csv"],
+    ["pebble-amoled N1 light (stencil pocket)", [["pebble-amoled-N1-light-shell.stl", 1, "shell (light)"]], SMALL, 62, 58, 0.75,
+     "pebble-amoled-N1-light-shell-seam-route.csv"],
     ["pebble-amoled stencil (black, for the light shell)", [["pebble-amoled-stencil.stl", 2, "stencil (black)"]], {}, 200, 150, False],
 ]
 GROUP = "RBbSlptcKWs"                   # R roly-poly, B big pebble, b its lid, S small pebble, l its lid, p pins, t stencil,

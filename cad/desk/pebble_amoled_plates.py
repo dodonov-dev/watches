@@ -4,7 +4,7 @@
        through the wall, its lid (flipped), the two lid pins (on their side) and the stencil for the light version
   _28  light (the template's one filament, Bambu PLA Basic, set to white): the N1 shell with the stencil pocket, its lid (flipped), the two lid pins
 Shells: manual tree supports from the plate (make_plate.SUP) with an enforcer over the two slot top end walls (the big
-pebble's, x 0.75); seam at the back. Writes to-print/pebble-amoled-lid-pins-flat.stl (the pins laid on a side face).
+pebble's, x 0.75); the painted seam along the relief's ridges at the back (seam_small.py's routes). Writes to-print/pebble-amoled-lid-pins-flat.stl (the pins laid on a side face).
     ~/.venvs/cad/bin/python cad/desk/pebble_amoled_plates.py
 """
 import json, os, pathlib, subprocess, sys
@@ -18,8 +18,9 @@ sys.path.insert(0, str(HERE))
 import smooth as sm
 
 SUP = {"enable_support": "1", "support_type": "tree(manual)", "support_on_build_plate_only": "1", "enable_overhang_speed": "0,0",
-       "tree_support_branch_angle": "10", "support_object_xy_distance": "0.7", "seam_position": "back"}
-                                                            # make_plate.SUP + seam; branches as the big pebble's (template 2):
+       "tree_support_branch_angle": "10", "support_object_xy_distance": "0.7",
+       "seam_position": "aligned", "override_filament_scarf_seam_setting": "1", "seam_slope_type": "external"}
+                                                            # make_plate.SUP + seam_shell.SEAM (painted routes: seam_small.py); branches as the big pebble's (template 2):
                                                             # thicker ones (8) came 7.2 across at the 6.1 slot ends (user: too big)
 
 
@@ -46,13 +47,14 @@ plates = {
     "_27_plate_pebble_amoled_N1_black_translucent.3mf": (
         [["pebble-amoled N1 black + translucent logo",
           [["pebble-amoled-N1-black-body.stl", 1, "body (black)"], ["pebble-amoled-N1-translucent-logo.stl", 2, "logo (translucent)"]],
-          SUP, 80, 110, 0.75],
+          SUP, 80, 110, 0.75, "pebble-amoled-N1-black-body-seam-route.csv"],
          ["pebble-amoled lid (flipped)", [["pebble-amoled-lid.stl", 1, "lid"]], {}, 150, 80, False],
          ["pebble-amoled lid pins", [["pebble-amoled-lid-pins-flat.stl", 1, "pins"]], {}, 150, 125, False],
          ["pebble-amoled stencil (for the light shell)", [["pebble-amoled-stencil.stl", 1, "stencil"]], {}, 190, 80, False]],
         FIL),
     "_28_plate_pebble_amoled_N1_light.3mf": (
-        [["pebble-amoled N1 light (stencil pocket)", "pebble-amoled-N1-light-shell.stl", SUP, 80, 110, 0.75],
+        [["pebble-amoled N1 light (stencil pocket)", "pebble-amoled-N1-light-shell.stl", SUP, 80, 110, 0.75,
+          "pebble-amoled-N1-light-shell-seam-route.csv"],
          ["pebble-amoled lid (flipped)", "pebble-amoled-lid.stl", {}, 150, 80, False],
          ["pebble-amoled lid pins", "pebble-amoled-lid-pins-flat.stl", {}, 150, 125, False]],
         [dict(settings_id="Bambu PLA Basic @BBL X1C", filament_id="GFA00", colour="#FFFFFF", set={})]),   # the template's, white

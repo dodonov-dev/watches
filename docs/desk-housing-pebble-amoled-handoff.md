@@ -38,17 +38,21 @@ cd cad/desk/concept/pebble-amoled && ~/.venvs/cad/bin/python relief_small.py ../
 
 - **_27** (black + translucent): the body, the lid (flipped), the pins (on their side) and the light version's stencil.
 - **_28** (light): the shell, the lid and the pins.
-- **Supports:** shells get manual tree supports from the plate, with the enforcer over the slot top end walls scaled ×0.75. The branch settings are the big pebble's (8 mm branches came 7.2 across at the 6.1 slot ends: too big). One trunk (10–11 across) splits at z ~20 into two branches, one per slot end (5.2–6.8 across, as on the big pebble's _18: 5.6–6.8), which reach the slot ends at z 66. Nothing else is supported. Seam at the back.
+- **Supports:** shells get manual tree supports from the plate, with the enforcer over the slot top end walls scaled ×0.75. The branch settings are the big pebble's (8 mm branches came 7.2 across at the 6.1 slot ends: too big). One trunk (10–11 across) splits at z ~20 into two branches, one per slot end (5.2–6.8 across, as on the big pebble's _18: 5.6–6.8), which reach the slot ends at z 66. Nothing else is supported.
 - **_29** (everything black + translucent, `black_translucent_plate.py`): _27's objects plus the big pebble E N1 and the roly-poly r8 keeper 3, each with the E+H letters (14 wide) through the wall in translucent, and the big pebble's lid (`pebble-C-lid.stl`). No fork: the grey one fits.
   - **Big pebble:** the letters go through the 1.3 skin into the glow pocket. Supports and painted seam as on _18.
   - **Roly-poly:** the letters go through the closed wall. Settings and enforcer are taken from _25's 3mf (same mesh, checked).
   - **Supports:** the trees match the shells' own plates, with branches 5.2–6 mm across at z 60–80.
-  - **Sliced:** 27 h 40 min, 216 g black + 88 g translucent, ~210 colour changes (flush alone ~6 h, the prime tower 1.3 h).
+  - **Sliced:** 28 h 06 min, 216 g black + 88 g translucent, ~210 colour changes (flush alone ~6 h, the prime tower 1.3 h).
 - **_30** (`PARTS=Bbc`, the reference print): the big pebble E N1 black + translucent and two big lids; settings as _29. Sliced 13 h 40 min, 106 g black + 47 g translucent, 114 colour changes. Supports as on _18.
-- **_31** (`PARTS=BbcKlpt`): _30 plus the small pebble set all black, to test its geometry (body and letters both filament 1), lid, pins, stencil. Sliced 18 h 09 min, 142 g black + 47 g translucent, still 114 colour changes.
-- **_32** (`PARTS=Wlpt LAYER=…`): the small pebble's light version, a workable one: the shell with the stencil pocket, lid, pins and stencil, all in one light filament (white PLA Basic as _28; any light colour), no colour changes. `_0.08`: 4 h 36 min, 34 g. `_0.12`: 3 h 07 min, 34 g; its support branches come 4.0–4.4 across at z 43–50 (5.6 at 0.08), and the stencil comes 1.16 thick.
+- **_31** (`PARTS=BbcKlpt`): _30 plus the small pebble set all black, to test its geometry (body and letters both filament 1), lid, pins, stencil. Sliced 18 h 33 min, 142 g black + 47 g translucent, still 114 colour changes.
+- **_32** (`PARTS=Wlpt LAYER=…`): the small pebble's light version, a workable one: the shell with the stencil pocket, lid, pins and stencil, all in one light filament (white PLA Basic as _28; any light colour), no colour changes. `_0.08`: 4 h 59 min, 34 g. `_0.12`: 3 h 22 min, 34 g; its support branches come 4.0–4.4 across at z 43–50 (5.6 at 0.08), and the stencil comes 1.16 thick.
 - **Timing other combinations** (big + small pebble pair, sliced): 19 h 23 min as is; 18 h 38 min with the purge back to black at 107 mm³ and flushing into infill; with the logo band z 3.6–16.4 at 0.12 / 0.16 / 0.2 mm on top of that: 16 h 52 min / 15 h 27 min / 14 h 40 min (a layer range on every object: the prime tower needs equal layers). A colour change is ~80 s of cut and reload whatever the purge. Adaptive layers gain nothing: the relief has near-flat facets at nearly every height.
-- **Times (sliced):** _27 8 h 50 min, 106 colour changes (mostly flush); _28 4 h 35 min.
+- **Times (sliced):** _27 9 h 15 min, 106 colour changes (mostly flush); _28 4 h 58 min.
+- **Seam** (`seam_small.py`, as `seam_shell.py` on the big N1): painted, aligned, scarf. Edge routes up the back along the relief's ridges where the skin is a loop of its own (rim band z 0–2.7, z 7.8–24.3 below the slots, the dome z 65.6–80.4), a strip up the cavity's back wall at x 8 where skin and cavity are one loop (the USB slot, the slot zone). Routes: `to-print/pebble-amoled-N1-{black-body,light-shell}-seam-route.csv`, picture `images/pebble-amoled/seam-small-routes.png`. The routes reach across the back ±9 (the big one's ±12 × 0.75).
+  - **Checked on sliced G-code** (`seam_small.py check [0.12]`): every layer has a seam on a strip; on the skin elsewhere, 9 starts in 5 layers of the slot zone. The pillar between the slots puts its seam up its inner corner (2.2 under the outline), as on the big one.
+  - **Black + translucent body:** at z 7.8–11.2 the letter holes join skin and cavity in one loop, so the seam sits on the cavity strip there. Each letter, and each piece of the body inside a letter, is an island with its own seam on the face: ~115 starts at z 0–11.5. Unavoidable with through-wall letters (the big N1 has the same).
+  - **Cost:** +20–25 min a plate (the scarf).
 
 ## Open
 

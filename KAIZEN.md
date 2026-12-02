@@ -1381,6 +1381,5 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - trimesh ray queries need rtree (not installed in ~/.venvs/cad); section-based face lookups used instead.
 - Plate _27 (black + translucent logo): 106 filament changes, ~44 g translucent mostly flush, +3 h; flush into infill/objects or a taller layer for the logo band would cut it.
 - Small pebble's board has ±0.3 sideways play in the channel (Astra): up to 0.15 of a rod's edge can sit outside the active area; a top-only locator (narrower channel near the seated top) could centre it.
-- Small pebble shell seam is "back", not a painted seam route (seam_shell.py does it for the big N1).
 - Plate _29 takes the roly-poly's per-object settings and slot enforcer from _25's 3mf: no script writes that enforcer as an STL (mkplate8 copies it from round 7's plate).
 - Plate _29: ~210 AMS changes, ~6 h of flush; the three logo bands sit at different heights. Separate plates, or flushing into infill, would save most of it.
