@@ -9,7 +9,7 @@
 The logo prism is the coupons' (letters 14 wide); body = shell - prism, logo = shell & prism (exact complement). Its
 depth stops just past the wall (pebble: 0.3 into the pocket; roly-poly: 1.0 behind the wall); a deeper prism must take
 nothing more (checked), so no rib or stop behind the logo turns translucent.
-    [PARTS=RBbSlpt] [PLATE_OUT=name.3mf] ~/.venvs/cad/bin/python cad/desk/black_translucent_plate.py   (see GROUP)
+    [PARTS=RBbSlpt] [LAYER=0.12] [PLATE_OUT=name.3mf] ~/.venvs/cad/bin/python cad/desk/black_translucent_plate.py   (see GROUP)
 Writes to-print/{pebble-E-N1,rolypoly-r8}-{black-body,translucent-logo}.stl, rolypoly-r8-body-enforcer.stl and
 to-print/_29_plate_all_black_translucent.3mf."""
 import json, os, re, subprocess, sys, zipfile, pathlib
@@ -114,5 +114,9 @@ sel = os.environ.get("PARTS", "RBbSlpt")
 objs = [o for o, g in zip(objs, GROUP) if g in sel]
 PLATE = os.environ.get("PLATE_OUT", PLATE)
 FIL = json.loads((TP / "filaments-black-translucent.json").read_text())
+if not any(part[1] == 2 for o in objs for part in o[1]):
+    FIL = FIL[:1]                                               # black only: one filament, no prime tower
+if os.environ.get("LAYER"):                                     # LAYER=0.12: every object's layer height (default: the template's 0.08)
+    objs = [[o[0], o[1], {**o[2], "layer_height": os.environ["LAYER"]}, *o[3:]] for o in objs]
 subprocess.run([sys.executable, str(HERE / "make_plate.py")], check=True,
                env=dict(os.environ, PLATE_OUT=PLATE, PLATE_OBJECTS=json.dumps(objs), PLATE_FILAMENTS=json.dumps(FIL)))
