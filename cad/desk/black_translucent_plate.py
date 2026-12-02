@@ -119,7 +119,8 @@ objs = [o for o, g in zip(objs, GROUP) if g in sel]
 PLATE = os.environ.get("PLATE_OUT", PLATE)
 FIL = json.loads((TP / "filaments-black-translucent.json").read_text())
 if "W" in sel:
-    FIL = [dict(settings_id="Bambu PLA Basic @BBL X1C", filament_id="GFA00", colour="#FFFFFF", set={}), FIL[0]]
+    FIL = [dict(settings_id="Bambu PLA Basic @BBL X1C", filament_id="GFA00", colour="#FFFFFF", set={})] + \
+          ([FIL[0]] if any(part[1] == 2 for o in objs for part in o[1]) else [])     # PARTS=Wlpt: all light, one filament
 elif not any(part[1] == 2 for o in objs for part in o[1]):
     FIL = FIL[:1]                                               # black only: one filament, no prime tower
 if os.environ.get("LAYER"):                                     # LAYER=0.12: every object's layer height (default: the template's 0.08)
