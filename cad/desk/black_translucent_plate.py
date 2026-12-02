@@ -9,7 +9,7 @@
 The logo prism is the coupons' (letters 14 wide); body = shell - prism, logo = shell & prism (exact complement). Its
 depth stops just past the wall (pebble: 0.3 into the pocket; roly-poly: 1.0 behind the wall); a deeper prism must take
 nothing more (checked), so no rib or stop behind the logo turns translucent.
-    [PARTS=RBbSs] [PLATE_OUT=name.3mf] ~/.venvs/cad/bin/python cad/desk/black_translucent_plate.py   (see GROUP)
+    [PARTS=RBbSlpt] [PLATE_OUT=name.3mf] ~/.venvs/cad/bin/python cad/desk/black_translucent_plate.py   (see GROUP)
 Writes to-print/{pebble-E-N1,rolypoly-r8}-{black-body,translucent-logo}.stl, rolypoly-r8-body-enforcer.stl and
 to-print/_29_plate_all_black_translucent.3mf."""
 import json, os, re, subprocess, sys, zipfile, pathlib
@@ -103,9 +103,9 @@ objs = [
     ["pebble-amoled lid pins", [["pebble-amoled-lid-pins-flat.stl", 1, "pins"]], {}, 200, 125, False],
     ["pebble-amoled stencil (for the light shell)", [["pebble-amoled-stencil.stl", 1, "stencil"]], {}, 200, 150, False],
 ]
-GROUP = "RBbSsss"                       # R roly-poly, B big pebble, b its lid, S small pebble, s its lid, pins, stencil:
-                                        # PARTS=RbSs etc. for a part plate (not GROUPS: bash owns it)
-sel = os.environ.get("PARTS", "RBbSs")
+GROUP = "RBbSlpt"                       # R roly-poly, B big pebble, b its lid, S small pebble, l its lid, p pins, t stencil:
+                                        # PARTS=Bbl etc. for a part plate (not GROUPS: bash owns it)
+sel = os.environ.get("PARTS", GROUP)
 objs = [o for o, g in zip(objs, GROUP) if g in sel]
 PLATE = os.environ.get("PLATE_OUT", PLATE)
 FIL = json.loads((TP / "filaments-black-translucent.json").read_text())
