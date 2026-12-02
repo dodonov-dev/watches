@@ -24,7 +24,7 @@ cd cad/desk/concept/pebble-amoled && ~/.venvs/cad/bin/python relief_small.py ../
 | Walls (named exceptions to the big seat's 1.9 × 0.75) | 1.25 along the channel's long front edges, 1.2 after the relief; ≥ 0.93 at the rim corners |
 | Keeper C | Rails on the side walls behind the PCB: 0.4 off it above s 48, 1.25 below (so the board can tilt past the rim: it needs 1.01 at the corbel with the board pushed sideways, 0.26 at the upper face). 45° corbel below. Two sprung tongues per side, 12 × 2.5; tips at s 35.7 (t 1.0, 0.52 N, 2.0 % strain when fully pressed) and s 62.7 (t 1.2, 0.90 N), 0.3 preload each |
 | USB-C | Slot 11 × 5.5 in the lid side, 2.5 above the rim |
-| Lid | 4 magnets D2 × 1 (holes D2.1 × 1.2), axes 3.8 inside the rim (the big one: 2.3); the front pair at −45° (−60° would come within 0.2 of the channel). The lid's underside curls up toward the edge, so only 0.80 covers each lid pocket (shell: 2.75). 2 separate pins (posts 2.5 × 2.9, 2.0 × 1.8 × 1.0 peg with a 1.0 corner key, socket +0.15) stop the board 0.3 under its case; turned, a pin won't seat |
+| Lid | 4 magnets D2 × 1 (holes D2.1 × 1.2), axes 3.8 inside the rim (the big one: 2.3); the front pair at −45° (−60° would come within 0.2 of the channel). The lid's underside curls up toward the edge, so only 0.80 covers each lid pocket (shell: 2.75). 2 separate pins (posts 2.5 × 2.9, 2.0 × 1.8 × 1.0 peg with a 1.0 corner key, socket +0.15) stop the board 0.3 under its case, so it can't slide down off the rods when the pebble stands. They are separate because the lid prints inner face down. Turned, a pin won't seat |
 
 ## Logo versions
 
@@ -38,8 +38,8 @@ cd cad/desk/concept/pebble-amoled && ~/.venvs/cad/bin/python relief_small.py ../
 
 - **_27** (black + translucent): the body, the lid (flipped), the pins (on their side) and the light version's stencil.
 - **_28** (light): the shell, the lid and the pins.
-- **Supports:** shells get manual tree supports from the plate, with the enforcer over the slot top end walls scaled ×0.75 and 8 mm branches. One trunk (17 → 9 across) splits into two branches (≥ 7.2 across) at the slot ends, z 66; nothing else is supported. Seam at the back.
-- **Times (sliced):** _27 8 h 47 min, 55 g black + 44 g translucent (106 colour changes, mostly flush); _28 4 h 33 min, 35 g white.
+- **Supports:** shells get manual tree supports from the plate, with the enforcer over the slot top end walls scaled ×0.75. The branch settings are the big pebble's (8 mm branches came 7.2 across at the 6.1 slot ends: too big). One trunk (10–11 across) splits at z ~20 into two branches, one per slot end (5.2–6.8 across, as on the big pebble's _18: 5.6–6.8), which reach the slot ends at z 66. Nothing else is supported. Seam at the back.
+- **Times (sliced):** _27 8 h 50 min, 106 colour changes (mostly flush); _28 4 h 35 min.
 
 ## Open
 

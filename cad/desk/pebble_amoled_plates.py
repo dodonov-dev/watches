@@ -18,8 +18,9 @@ sys.path.insert(0, str(HERE))
 import smooth as sm
 
 SUP = {"enable_support": "1", "support_type": "tree(manual)", "support_on_build_plate_only": "1", "enable_overhang_speed": "0,0",
-       "tree_support_branch_angle": "10", "support_object_xy_distance": "0.7", "seam_position": "back",
-       "tree_support_branch_diameter": "8", "tree_support_wall_count": "2"}   # make_plate.SUP + seam; trunks: thicker than the template's 2 (they were 5 across at z 40..60)
+       "tree_support_branch_angle": "10", "support_object_xy_distance": "0.7", "seam_position": "back"}
+                                                            # make_plate.SUP + seam; branches as the big pebble's (template 2):
+                                                            # thicker ones (8) came 7.2 across at the 6.1 slot ends (user: too big)
 
 
 def load(p):
