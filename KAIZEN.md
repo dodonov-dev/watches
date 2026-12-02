@@ -1371,3 +1371,14 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - 2026-12-04: `NimBLE-Arduino @ ^2.2.3` lets a fresh worktree resolve 2.6.0, which defines its own `bleInUse` → link clash with `src/ble.cpp:41`. 2.6.0's is a strong `return true` (keeps BT RAM every boot, breaks fast mode), so renaming ours is no fix. Pinned `@ 2.5.2` (2.6.0 only adds Arduino 4.x support). With the Arduino 4.x move: drop our hook, call Arduino's `btMemRelease(BT_MODE_BLE)` first thing in setup() when !ble_on(), check fast-mode heap / heap-big + a BLE session.
 - 2026-12-04 pinned-ring lid: an edge-on lid (delta at its 2 deg floor) over floating foam leaves a lone sim/native pixel (58/255, analytic, fizzPhys 1 / fizzFloat 220, the fixture at its old viewElevation 10); the fixture moved to 25 (a real lid). Foam squash a -> 0 there is degenerate; not chased.
 - 2026-12-04: viewElevation 0 no longer switches the lid off; there is no way left to get the side-view band on a vertical watch. Add an explicit switch if wanted.
+
+## 2026-12-02 small pebble (AMOLED, x0.75)
+- Big N1 relief can't be regenerated: `relief-c-base.npz` is missing and flakes are placed by vertex index; store features in world/body coords (as relief_small.py's JSON).
+- relief.py parses argv at import; relief caches pile up under out-relief/ with no cleanup.
+- Slot cutter from smooth.py is too narrow for 6 mm tubes after scaling; widened with extra boxes in pebble_amoled.py. A `slot_cutter_mesh(w=...)` parameter would be cleaner.
+- Firmware has no tubeGap 7.5 / 6 mm tube preset for the AMOLED pebble.
+- Keeper C (tongues) is untested in print; if it works, port it to the big pebble and the roly-poly.
+- trimesh ray queries need rtree (not installed in ~/.venvs/cad); section-based face lookups used instead.
+- Plate _27 (black + translucent logo): 106 filament changes, ~44 g translucent mostly flush, +3 h; flush into infill/objects or a taller layer for the logo band would cut it.
+- Small pebble's board has ±0.3 sideways play in the channel (Astra): up to 0.15 of a rod's edge can sit outside the active area; a top-only locator (narrower channel near the seated top) could centre it.
+- Small pebble shell seam is "back", not a painted seam route (seam_shell.py does it for the big N1).

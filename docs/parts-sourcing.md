@@ -16,8 +16,8 @@ Product photo: `https://www.waveshare.com/media/catalog/product/cache/1/image/56
 | Thickness | 4.0 mm board+display (no headers); 14.1 mm with pin headers fitted → buy the version **without** soldered headers or desolder them |
 | Active area | 44.22 × 19.80 mm (±0.1), 536 × 240 px → ~12.1 px/mm |
 | AA offset from top edge | 2.35 mm; glass lip 2.35 mm each side |
-| Mounting holes | 4×, 38.0 mm (long axis) × 17.78 mm (short axis), M2, brass standoffs fitted, same height as the battery header and TF slot → removing them gains nothing. Keep them: they define the bearing plane on the back and take M2 screws from inside the cuff (through lining/carrier); battery goes between them under the PCB. Hole row sits 12.0 mm from the USB edge |
-| USB-C | bottom short edge, centred, 10.5 mm wide; BOOT/RESET buttons flank it, 3.36 mm in from each long edge, 7.44 mm tall zone; 40-pin header rows on 2.54 mm pitch, 48.26 mm long |
+| Mounting holes | 4×, 38.0 mm (long axis) × 10.5 mm (short axis; 17.78 is the header rows' pitch), M2, brass standoffs fitted, same height as the battery header and TF slot → removing them gains nothing. Keep them: they define the bearing plane on the back and take M2 screws from inside the cuff (through lining/carrier); battery goes between them under the PCB. Hole row sits 12.0 mm from the USB edge |
+| USB-C | bottom short edge, centred, ≈ 9.3 mm wide, 0.5 proud of the case; BOOT/RESET buttons flank it, 3.36 mm in from each long edge, 7.44 mm tall zone; 40-pin header rows on 2.54 mm pitch, 48.26 mm long |
 | Battery | onboard 3.7 V **MX1.25 (Molex PicoBlade 1.25 mm) 2-pin** header + PL4054 charger, charge LED next to USB. **Polarity (from the official pinout photo, board viewed from the back, USB at top): left pin = +, right pin = −**, marked on silkscreen above the header. Battery red wire must be on the "+" side; meter once before first plug-in |
 | Price | USD 26–36 (waveshare.com), ~€30 on AliExpress Waveshare store |
 
@@ -204,7 +204,7 @@ Placement: **beside the board along the band, on the underside of the wrist** (n
 ## 6. Other parts / ideas
 
 - **Bezel/carrier (recommended):** a 3D-printed (PETG/TPU) or laser-cut 3 mm black acrylic frame, 57.5 × 24.5 mm pocket + two 44 × 6 mm windows with 8 mm half-round grooves, gap bar 4 mm. It registers the board, the rods and the slots to each other (hand-punched leather will be ±0.5 mm). Print services: JLC3DP / Craftcloud; laser: any local FabLab. Cost €3–10. Leather is then glued over the frame with the slots cut slightly oversize (6.5 mm) so the frame defines the edge.
-- **M2 × 4–6 mm screws** into the fitted standoffs (38.0 × 17.78 mm pattern) from inside the cuff — AliExpress M2 assortment €3.
+- **M2 × 4–6 mm screws** into the fitted standoffs (38.0 × 10.5 mm pattern) from inside the cuff — AliExpress M2 assortment €3.
 - **Short angled USB-C cable** or leave a USB-C cutout at the bottom edge for charging/flashing (connector is centred on the bottom short edge).
 - **Slide switch** (MSK-12C02, 3 mm) in the battery lead if the board doesn't expose a power switch — €2/10 pcs.
 - **Thin double-sided tape (3M 9448 / VHB 0.5 mm)** to fix the rods' flat face onto the leather without glue squeeze-out — €3.

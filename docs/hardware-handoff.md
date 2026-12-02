@@ -20,8 +20,10 @@ along the band — **re-check cuff width accordingly** (see open questions).
 
 | Item | Value | Source |
 |---|---|---|
-| Board outline | **57.5 × 24.5 mm**, R1 corners, 4.0 mm thick w/o headers (14.1 mm with headers — buy/leave unsoldered) | Waveshare dimension drawing |
-| Mounting holes | 4 × M2, 38.0 mm (long axis) × ~17.8 mm (short axis) | drawing |
+| Board outline | **57.5 × 24.5 mm** (measured 57.7), R1 corners, 4.0 mm thick w/o headers (14.1 mm with headers — buy/leave unsoldered) | Waveshare dimension drawing |
+| Mounting holes | 4 × M2 brass standoffs, **38.0 mm (long axis) × 10.5 mm (short axis)**; lower row 12.0 above the USB edge, upper row 7.5 below the top (17.78 is the pin-header rows' pitch, not the holes') | drawing; 10.5 to confirm with calipers |
+| Measured stack (calipers 2026-12-01/02) | case 57.7 long (58.2 incl. the USB-C, 0.5 proud); glass front → module back 4.0, → **PCB back 5.75**, → standoff tops **8.7**, → TF slot top **9.43**; the black case does not stand proud of the PCB at the back, the PCB's long-edge strip outside the header pads (|x| 10.25..12.25) is free | user |
+| Back layout | TF slot x ±6, 20.3–25.7 below the top; battery header MX1.25 x ±3.6, 11.4–16.7 above the bottom, plug goes in along the board; BOOT/RST at both bottom corners, |x| 9.5–12, 1.5–6.3 above the bottom; USB-C ≈ 9.3 wide, plug + its bend reach ≤ 10 below the board | drawing, user |
 | Active area (AA) | 44.22 × 19.80 mm, 536 × 240 px, **0.083 mm/px** (~12.1 px/mm); AA sits 2.35 mm in from the glass edge | drawing |
 | Tube slots (in px → mm) | length 536 px = 44.2 mm; height 72 px = **6.0 mm**; hours tube y 24–96, minutes y 144–216 → slot centres **5.0 mm** and **14.9 mm** from the AA top edge; **gap between slots 48 px = 4.0 mm**; margin above/below 24 px = 2.0 mm | `spec/layout.h` |
 | USB-C | centred on one short edge, BOOT/RESET buttons flank it | drawing |

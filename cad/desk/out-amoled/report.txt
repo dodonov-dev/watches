@@ -1,0 +1,27 @@
+small pebble: 49.50 W x 45.00 D x 80.23 H (+ lid 2.25); flat inner face t 2.544
+tilt at the rim: the case 1.51 back at s 1 -> 1.01 at the corbel's reach of the channel edge (s 20.21, lower gap 1.25), 0.26 at the upper face's start (s 48.85, gap 0.4); tongues not counted
+channel floor near the rim (body t at |x| 12.55 / 0): s 7: 2.56/2.56, s 6: 2.56/2.56, s 5: 2.73/2.56, s 4: 3.09/2.56, s 3: 3.63/2.56, s 2.5: 4.09/2.56, s 2: 4.09/2.75, s 1.5: 4.39/3.05, s 1: 4.39/3.05, s -3: 9.19/7.85
+slots: 6.1 x 43.42 at x +-6.75, s 25.24..68.66; land t 2.094; lips as round A's x 0.75
+magnet axes 3.8, 3.8, 3.8, 3.8 inside the rim outline (big: 2.3 x 1.0; the lid's underside curls up there): cover lid 0.80, shell 2.75 (min 0.8 / 1.0)
+magnets (x, y): (+15.64, 9.51), (-15.64, 9.51), (+14.93, 34.47), (-14.93, 34.47); D2.0 x 1.0, holes D2.1 x 1.2
+keeper C rails: t 8.79..10.79 (PCB back 8.39 + 0.4; below s 48.0: + 1.25), |x| 10.25..wall (15.98..21.41) + 1.0 in it, s 22.51..71.71, 45 deg corbel down to s 10.70
+tongue tip s 35.71: 12.0 x 1.0 x 2.5, bump 1.6 (preload 0.3): 0.52 N; bottomed 2.69 N, root strain 1.99 %
+tongue tip s 62.71: 12.0 x 1.2 x 2.5, bump 0.7 (preload 0.3): 0.90 N; bottomed 2.10 N, root strain 1.08 %
+seated board (case + PCB box) vs shell: 2.756 mm3 overlap, of which the bumps' preload 2.756
+the floor under the board (t 2.524..2.539, slots apart) is 100.00 % solid
+seated rods vs shell: 0.0000 mm3 overlap
+lid posts vs shell: 0.0000 mm3; vs the seated board: 0.0000 mm3; top s 13.41 (case bottom 13.71)
+lid pins: separate, 2.5 x 2.90 posts with a 2.0 x 1.8 x 1.0 peg (corner keyed 1.0; turned it meets the lid by >= 0.12 mm3) in a socket +0.15 a side, 1.2 deep in the 2.25 lid (it prints inner face down; the pins lie on their side)
+channel vs bosses: 0.000 mm3 removed from them; vs the magnet holes + 1.0: 0.000 mm3
+channel breaches through the skin: 0 of 60000 surface samples
+channel wall near the rim (s < S_LOW): thinnest 0.94 at body (x -10.73, t 3.78, s 1.11)
+channel wall along the board: thinnest 1.24 at body (x +12.55, t 2.57, s 7.06)
+channel wall top ramp: thinnest 1.34 at body (x +12.55, t 2.65, s 71.80)
+NAMED EXCEPTIONS (the big seat's 1.9 = 1.42 scaled): the channel's two long front edges (>= 1.2; the AMOLED case is 0.65 wider than the scaled glass seat and the bowed face curves back there) and its rim corners (>= 0.85); the relief lifts rather than carves where the wall is thin
+overhangs > 45 deg near the channel / rails: 197.07 mm2 in 2046 faces; at body s 1.0, 2.0, 69.0, 79.0, 80.0
+wrote out-amoled/shell-smooth.stl  21.32 cm3, 302908 triangles
+wrote out-amoled/keeper-rails.stl  1.67 cm3, 1416 triangles
+wrote out-amoled/shell-smooth-keeper.stl  22.76 cm3, 302216 triangles
+wrote out-amoled/lid.stl  3.16 cm3, 20372 triangles
+wrote out-amoled/lid-pins.stl  0.18 cm3, 64 triangles
+wrote out-amoled/usb-cutter.stl  1.32 cm3, 260 triangles

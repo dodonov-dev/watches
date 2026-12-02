@@ -1,0 +1,20 @@
+scale 0.75: shell 49.5 W x 45.0 D x 80.23 H (+ lid 2.25)
+slots s 25.24..68.66 (43.42), x +-6.75; AA s 24.84..69.06; case s 13.71..71.41; port end 13.21; plug end >= 3.71
+glass front t 2.544; case back 6.54; standoffs 11.24; TF 11.97
+case at s 14.71: full width behind the steps False, 1.2 in from its edges on the floor False
+case at s 40.00: full width behind the steps False, 1.2 in from its edges on the floor True
+case at s 70.41: full width behind the steps False, 1.2 in from its edges on the floor True
+case at s 71.41: full width behind the steps False, 1.2 in from its edges on the floor False
+case at s 71.91: full width behind the steps False, 1.2 in from its edges on the floor False
+case at s 72.41: full width behind the steps False, 1.2 in from its edges on the floor False
+case at s 73.41: full width behind the steps False, 1.2 in from its edges on the floor False
+case at s 74.41: full width behind the steps False, 1.2 in from its edges on the floor False
+battery behind A pads + fork 2.5 (fork back + 0.3), t 15.54..20.54 (T 5.0): 20 x 55.0, 25 x 53.0, 30 x 50.5, 34 x 47.0, 38 x 41.5
+battery behind A pads + fork 2.5 (fork back + 0.3), t 15.54..21.54 (T 6.0): 20 x 53.0, 25 x 51.5, 30 x 48.5, 34 x 45.5, 38 x 40.0
+battery behind A pads + fork 2.5 (fork back + 0.3), t 15.54..23.54 (T 8.0): 20 x 49.0, 25 x 47.0, 30 x 44.5, 34 x 41.0, 38 x 36.0
+battery behind A pads + fork 2.5 (fork back + 0.3), t 15.54..25.54 (T 10.0): 20 x 44.0, 25 x 42.5, 30 x 39.5, 34 x 36.5, 38 x 30.5
+battery behind B screwed carrier 2.0 (+ 0.3), t 13.54..18.54 (T 5.0): 20 x 58.0, 25 x 56.0, 30 x 53.5, 34 x 50.0, 38 x 44.0
+battery behind B screwed carrier 2.0 (+ 0.3), t 13.54..19.54 (T 6.0): 20 x 56.5, 25 x 54.5, 30 x 52.0, 34 x 48.5, 38 x 43.0
+battery behind B screwed carrier 2.0 (+ 0.3), t 13.54..21.54 (T 8.0): 20 x 53.0, 25 x 51.5, 30 x 48.5, 34 x 45.5, 38 x 40.0
+battery behind B screwed carrier 2.0 (+ 0.3), t 13.54..23.54 (T 10.0): 20 x 49.0, 25 x 47.0, 30 x 44.5, 34 x 41.0, 38 x 36.0
+logo: letters' top s 12.51, room 9.51 high -> up to 15.1 wide (big pebble 14.0 = 21% of its width; 10.5 / 12 / 14 here = 21 / 24 / 28%)

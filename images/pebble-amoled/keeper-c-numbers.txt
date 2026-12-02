@@ -1,0 +1,12 @@
+PCB back t 8.39 (glass front 2.644 = floor 2.544 + film 0.1); rail face t 8.79, back 10.79; rail s 21.01..71.71
+tongue 12.0 x 1.2 (t) x 2.50 (x): 3.00 N/mm; preload 0.30 -> 0.90 N each, 3.6 N total; bottomed out (bump flush, 0.7) 2.10 N, strain 1.08 % (PLA yields ~2-3 %); contact 10.8 from the root
+rail's lower end: 45 deg corbel into the side wall outboard of |x| 12.75, the lip's underside chamfered 45 deg in x (the lip starts 1 above BOOT/RST), so it prints rim-down without a mid-air first layer
+print tolerance +-0.2 on the gap -> preload 0.10..0.50 -> 1.2..6.0 N total
+cavity half width at the rail's depth (s rail start / 40 / 60 / top-1): 20.22, 20.25, 18.81, 16.14  -> rail 5.89..10.00 from the wall to |x| 10.25
+lid posts x +-7.5..10.5, t 3.14..6.14, top 0.3 under the module (s 13.41): world z 11.37..12.14 above the rim (+ lid 2.25)
+battery behind C (t from 12.37): 8 x 30 x 50.5
+battery behind C (t from 12.37): 8 x 34 x 47.5
+battery behind C (t from 12.37): 8 x 38 x 42.0
+battery behind C (t from 12.37): 10 x 30 x 47.0
+battery behind C (t from 12.37): 10 x 34 x 43.5
+battery behind C (t from 12.37): 10 x 38 x 38.5

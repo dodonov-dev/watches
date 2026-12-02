@@ -27,10 +27,11 @@ NOSUP = {"enable_overhang_speed": "0,0"}
 SEAM_R = 0.4                           # half width of the painted seam strip: the seam lands in its middle (seam = aligned)
 import os; OUT = os.environ.get("PLATE_OUT", None)
 
-def enforcer():
-    """body frame box over the top end walls (plane s 91.55, |x| 2.27..14.98, t 0.01..3.39), kept 0.14 off the inner face"""
+def enforcer(k=1.0):
+    """body frame box over the top end walls (plane s 91.55, |x| 2.27..14.98, t 0.01..3.39), kept 0.14 off the inner face;
+    k: the pebble's scale (enf = a number: the small AMOLED pebble is the big one x 0.75, slots and all)"""
     bs = [pv.Box(bounds=(sx * 9.0 - 3.0, sx * 9.0 + 3.0, -0.8, 3.25, 90.9, 92.0), level=0).triangulate() for sx in (-1, 1)]
-    return pv.merge(bs).rotate_x(-15, point=(0, 0, 0))   # the middle 6 of each 8.1 end wall; body -> world
+    return pv.merge(bs).scale(k, inplace=False).rotate_x(-15, point=(0, 0, 0))   # the middle 6 of each 8.1 end wall; body -> world
 
 def seam_mask(m, route):
     """triangles of m whose centre is within the half width of a route polyline (each densified to 0.02 mm)"""
@@ -157,7 +158,7 @@ def main():
         for j, m in enumerate(ms):
             parts.append((nid, m, c, seam if j == 0 else None)); nid += 1
         if enf:
-            parts.append((nid, enforcer(), c, None)); nid += 1
+            parts.append((nid, enforcer(1.0 if enf is True else float(enf)), c, None)); nid += 1
         oid = nid; nid += 1; k = i + 1
         files[f"3D/Objects/object_{k}.model"] = obj_xml(parts)
         rels.append(f' <Relationship Target="/3D/Objects/object_{k}.model" Id="rel-{k}" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>')
