@@ -102,10 +102,15 @@ objs = [
     ["pebble-amoled lid (flipped)", [["pebble-amoled-lid.stl", 1, "lid"]], {}, 142, 130, False],
     ["pebble-amoled lid pins", [["pebble-amoled-lid-pins-flat.stl", 1, "pins"]], {}, 200, 125, False],
     ["pebble-amoled stencil (for the light shell)", [["pebble-amoled-stencil.stl", 1, "stencil"]], {}, 200, 150, False],
+    ["pebble-C lid 2 (flipped)", [["pebble-C-lid.stl", 1, "lid"]], {}, 130, 195, False],
+    ["pebble-amoled N1 all black (geometry test)",
+     [["pebble-amoled-N1-black-body.stl", 1, "body (black)"], ["pebble-amoled-N1-translucent-logo.stl", 1, "logo (black)"]],
+     SMALL, 62, 58, 0.75],
 ]
-GROUP = "RBbSlpt"                       # R roly-poly, B big pebble, b its lid, S small pebble, l its lid, p pins, t stencil:
+GROUP = "RBbSlptcK"                     # R roly-poly, B big pebble, b its lid, S small pebble, l its lid, p pins, t stencil,
+                                        # c a second big lid, K the small pebble all black (no colour changes):
                                         # PARTS=Bbl etc. for a part plate (not GROUPS: bash owns it)
-sel = os.environ.get("PARTS", GROUP)
+sel = os.environ.get("PARTS", "RBbSlpt")
 objs = [o for o, g in zip(objs, GROUP) if g in sel]
 PLATE = os.environ.get("PLATE_OUT", PLATE)
 FIL = json.loads((TP / "filaments-black-translucent.json").read_text())
