@@ -1286,7 +1286,10 @@ static inline uint16_t throughLiquid(uint16_t bg, uint16_t mark, int T, int C, i
 // the hot kernels' offsets of the others unchanged.
 struct BandInfo { const float *xm[2], *w[2], *fill[2], *blick[2], *rim[2]; float pull[2], hw; bool mirror; int L; bool lid; float rimB;
                   const LidLaw *law; const float *lidQ; float lidPb; float lidRimW; float lidDens; const float *lidGlR;   // lidGlR: the rows' light (LidLawState glR)
-                  float lidDens0, lidX, omt; };   // model C (surfaceTone < 0): the legacy depth, its extra lidDens0 (M - 1) (0: off), 1 - the law's t
+                  float lidDens0, lidX, omt;   // model C (surfaceTone < 0): the legacy depth, its extra lidDens0 (M - 1) (0: off), 1 - the law's t
+                  // model C: a convex nose's extra path for the rear marks under it (its lead tw < 0 in fill[side][ry] where w is
+                  // 0; opacity noseK (1 - sqrt(t / tw)) min(1, -tw), the path's transmission noseTX = t^(M - 1)); noseK 0: off
+                  float noseK, noseTX; };
 // Liquid body bounds per tube row (panel frame) plus, when drawn, the surface band past them.
 struct Edges { const float *lo, *hi; const BandInfo *band = nullptr; };
 struct Mark {
@@ -1953,6 +1956,20 @@ bool __attribute__((noinline)) Mark::bandMark(int x, int y, int ry, uint16_t c, 
   const BandInfo &b = *edges.band;
   const int xr = b.mirror ? b.L - 1 - x : x;
   const float hw = b.hw;
+  if (inside && b.noseK > 0) {   // model C: under a convex nose the mark crosses its extra path too: T x (1 - a (1 - t^(M - 1))) (sim markFn)
+    for (int sd = 0; sd < 2; sd++) {
+      const float tw = b.fill[sd][ry];
+      if (b.w[sd][ry] > 0 || !(tw < 0)) continue;
+      const float tt = (sd == 0 ? 1 : -1) * (xr + 0.5f - b.xm[sd][ry]);
+      if (tt > -hw) continue;
+      const float a = b.noseK * fmn(1, -tw) * (1 - sqrtf(fmx(0, tt / tw)));   // (the nose's drawn opacity)
+      if (!(a >= 1 / 255.0f)) continue;
+      const float kN = 1 - fmn(1, a) * (1 - b.noseTX);
+      Mark mk = *this; mk.edges.band = nullptr; mk.T = (int)(((T * (1 / 256.0f)) * kN) * 256 + 0.5f);
+      mk(x, y, (uint16_t)cU, covT, rel);   // the plain body path at that transparency (cU's low half: the mark's own colour)
+      return true;
+    }
+  }
   // the edge whose footprint (hw inside the profile to the stroke width past it) can hold this pixel
   const int side = xr + 0.5f > b.xm[0][ry] - hw ? 0 : 1;
   const float wEff = b.w[side][ry];   // 0: no band on that side; a far pixel gets no coverage below
@@ -1989,7 +2006,7 @@ bool __attribute__((noinline)) Mark::bandMark(int x, int y, int ry, uint16_t c, 
   float deepT = -1;
   const float wet = lid ? lidMarkWet(b, ry, u, us, wEff, coverage, lo, hi, deepT) : fmn(1, b.fill[side][ry] * coverage * (1 - b.pull[side] * us));
   const float cov = covT * (1 / 256.0f);
-  const float aw = cov * wet * (rel ? T * (1 / 256.0f) : 1) * wallK, ad = cov * (1 - wet) * (t.pal.dryT[ry] * (1 / 256.0f));
+  const float aw = cov * wet * (rel ? (deepT >= 0 ? deepT : T * (1 / 256.0f)) : 1) * wallK, ad = cov * (1 - wet) * (t.pal.dryT[ry] * (1 / 256.0f));   // (the relief through a deep lid's path too)
   const float al = (aw + ad) * through;
   if (al < 1 / 255.0f) return true;
   const uint16_t bg = t.rd(x, y);
@@ -3201,9 +3218,13 @@ TICK_IRAM static void __attribute__((noinline)) markRowFacts(DigitRow &r, int ry
   // Where bandMark can return true on this row: per side with a stroke, its footprint in the render
   // frame is -hw - 0.5 < tt < w + 0.5 (see bandMark); widened by a pixel each way and mirrored back.
   for (int side = 0; side < 2; side++) {
-    const float wEff = band->w[side][ry]; if (wEff <= 0) continue;
-    const float xm = band->xm[side][ry], hw = band->hw;
-    const float lo = side == 0 ? xm - hw - 1 : xm - wEff - 1, hi = side == 0 ? xm + wEff : xm + hw;
+    const float wEff = band->w[side][ry], xm = band->xm[side][ry], hw = band->hw;
+    float lo, hi;
+    if (wEff > 0) { lo = side == 0 ? xm - hw - 1 : xm - wEff - 1; hi = side == 0 ? xm + wEff : xm + hw; }
+    else if (band->noseK > 0 && band->fill[side][ry] < 0) {   // model C: a convex nose (tw < 0), t in [tw, -hw] (bandMark)
+      const float tw = band->fill[side][ry];
+      lo = side == 0 ? xm + tw - 1 : xm + hw - 1; hi = side == 0 ? xm - hw : xm - tw;
+    } else continue;
     int r0 = (int)ffloor(lo) - 1, r1 = (int)fceil(hi) + 1;
     if (band->mirror) { const int t0 = band->L - 1 - r1, t1 = band->L - 1 - r0; r0 = t0; r1 = t1; }
     r.b0[r.nb] = r0; r.b1[r.nb] = r1 + 1; r.nb++;
@@ -6110,10 +6131,12 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
         const float tw = -(wallXL(ry, xs, tanL, capL) - edgesL[ry]);
         float aL, wEff, bk, rk;
         if (tw > 0 && concave(ry, tw, -1, lightKL, aL, wEff, bk, rk)) { bandFill[1][ry] = aL * fill; bandBlick[1][ry] = aL * bk; bandRim[1][ry] = aL * rk; strokeL[ry] = wEff; }
+        else if (tw < 0 && rc.depthOn) bandFill[1][ry] = tw;   // model C: the convex nose's lead for the rear marks (BandInfo noseK)
       }
     } else if (band3e) {   // the rear-mark compositor's layer weights (Mark::bandMark) and the strokes (fizz veil)
       auto facts = [&](float xm, float xw, int dir, float lk, int side, float *stroke) __attribute__((always_inline)) {
         const float tw = dir * (xw - xm);
+        if (tw < 0 && rc.depthOn) bandFill[side][ry] = tw;   // model C: the convex nose's lead for the rear marks (BandInfo noseK)
         if (!(tw > 0)) return;   // flat or convex: no stroke
         float a, wEff, blickK, rimK;
         if (!concave(ry, tw, dir, lk, a, wEff, blickK, rimK)) return;
@@ -6133,7 +6156,8 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
                       {bandRim[0], bandRim[1]}, {pullR, pullL}, softW * 0.5f, mir, L, lidT > 0, lidT > 0 ? lidRimB : 0.0f,
                       lidT > 0 ? &lidLaw->law : nullptr, lidQ, lidPb, lidT > 0 ? lidLaw->rimW : LID_BACK_W, lidT > 0 ? lidLaw->dens : 1.0f,
                       lidT > 0 ? lidLaw->glR : nullptr, lidDens0, lidT > 0 && rc.depthOn ? lidDens0 * (rc.depthM - 1) : 0.0f,
-                      1 - fmx(0.01f, fmn(1, p.liquidTransparency))};
+                      1 - fmx(0.01f, fmn(1, p.liquidTransparency)), rc.depthOn ? p.surfaceBand : 0.0f,
+                      rc.depthOn ? (float)pow((double)clampf(p.liquidTransparency, 0, 1), (double)rc.depthM - 1) : 1.0f};
   Edges bounds{boundLo, boundHi, hasLiquid && p.surfaceBand > 0 ? &band : nullptr};
   if (!p.ticksOnTop || !p.digitsOnTop) buildWetShare(bounds, H, wetShare, wetRun, wetKey, wetKeyH, lidT > 0 ? lidLaw : nullptr, lidR, lidK);
   TU_MARK(TU_BOUNDS);
@@ -7150,17 +7174,18 @@ static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, 
     const float covD = fmx(inA * clipA, covW);
     const float cW1 = h[dp.wI - 1], cWo = dp.wF > 0 ? cW1 + (h[dp.wI] - cW1) * dp.wF : cW1;   // covD at o + Wd
     h[1] = h[0]; h[0] = covD;
-    float aO = FIZZ_DOME_OUTLINE * dp.qO * covD * (1 - cWo) * wallT0;
+    const float aO = FIZZ_DOME_OUTLINE * dp.qO * covD * (1 - cWo) * wallT0;
     const float uh = o - dp.oH, nh = uh * uh * dp.iex2 + dy * dy * dp.iey2;
     const float aF = 0.025f * qW * covD * wallT0, aH = dp.hAmp * fmx(0, 1 - nh) * covD * wallT0;
     // the waterline ring: dark over a light back as the lid's rim (backK): its aR backK joins the outline's weight
-    const float aR0 = qW * (0.35f + 0.35f * clampf(0.5f - u, 0, 1)) * sR * wallT0, aR = aR0 * (1 - backK);
-    if (backK > 0) aO = 1 - (1 - aO) * (1 - aR0 * backK);
+    // (its dark a wet reflection: toward D_wet, its own layer over the cap's outline; sim)
+    const float aR0 = qW * (0.35f + 0.35f * clampf(0.5f - u, 0, 1)) * sR * wallT0, aR = aR0 * (1 - backK), aW = aR0 * backK;
     const float aL = 1 - (1 - aF) * (1 - aH) * (1 - aR);
     uint16_t *const px = row + (x0 + step * ix);
-    if (!(aO >= 1e-3f) && !(aL >= 1e-3f)) { if (a1 > 0) rowPxa(px, 0, c1, a1); continue; }   // the cavity alone: discRowT's write
-    const float wL = aL * (1 - aO), wC = a1 * (1 - aO) * (1 - aL), wO = aO, A = wC + wO + wL;   // the dark over the light
-    const uint16_t cX = wO > 0 ? (wC > 0 ? blend565(c1, cOut, wO * domeRecip(wC + wO)) : cOut) : c1;
+    if (!(aO >= 1e-3f) && !(aL >= 1e-3f) && !(aW >= 1e-3f)) { if (a1 > 0) rowPxa(px, 0, c1, a1); continue; }   // the cavity alone: discRowT's write
+    const float kD = 1 - aW, wL = aL * (1 - aO) * kD, wC = a1 * (1 - aO) * (1 - aL) * kD, wO = aO * kD, A = wC + wO + wL + aW;   // the dark over the light
+    uint16_t cX = wO > 0 ? (wC > 0 ? blend565(c1, cOut, wO * domeRecip(wC + wO)) : cOut) : c1;
+    if (aW > 0) cX = wC + wO > 0 ? blend565(cX, d.cWet, aW * domeRecip(wC + wO + aW)) : d.cWet;
     rowPxa(px, 0, wL > 0 ? blend565(cX, cLight, wL * domeRecip(A)) : cX, A);
   }
 }

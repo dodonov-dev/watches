@@ -608,12 +608,27 @@ function markFn(y0: number, edges: Edges, p: Params, onTop: boolean, contrast: n
     const cU = c;
     if (shade) { const sT = shade[ry]; if (sT) { c = shade565(c, sT); m = 256 - sT; } }
     const inside = x >= edges.lo[ry] && x < edges.hi[ry];
+    let tK = transK, TqN = Tq;   // the mark's transparency (a convex nose's extra path below)
     if (!onTop) {
       // The concave surface band's footprint at this pixel — it overlaps the body by hw inside the
       // profile: how much its rim and blick let through (they stay on top of every rear mark) and, past
       // the body, the fill's own opacity there. (Approximation: the layers' own colour also yields to the
       // mark by that share; exact compositing would need the back as it was before the band.)
       let through = 1, wet = 0, under = false, deepT = -1;   // deepT: a deep lid's mark transmission past the body's (model C; -1: t)
+      if (band && inside && band.noseK > 0) {   // model C: under a convex nose the mark crosses its extra path too: T x (1 - a (1 - t^(M - 1)))
+        const xr = band.mirror ? band.L - 1 - x : x;
+        for (let sd = 0; sd < 2; sd++) {
+          const tw = band.fill[sd][ry];
+          if (band.w[sd][ry] > 0 || !(tw < 0)) continue;
+          const t = (sd === 0 ? 1 : -1) * (xr + 0.5 - band.xm[sd][ry]);
+          if (t > -band.hw) continue;
+          const a = band.noseK * Math.min(1, -tw) * (1 - Math.sqrt(Math.max(0, t / tw)));   // (the nose's drawn opacity)
+          if (!(a >= 1 / 255)) continue;
+          const kN = F(1 - F(F(Math.min(1, a)) * F(1 - band.noseTX)));
+          TqN = Math.floor(F(F(F(Tq / 256) * kN) * 256) + 0.5); tK = TqN / 256;
+          break;
+        }
+      }
       if (band) {
         const xr = band.mirror ? band.L - 1 - x : x, hw = band.hw;
         // the edge whose footprint (hw inside the profile to the stroke width past it) can hold this pixel
@@ -652,14 +667,14 @@ function markFn(y0: number, edges: Edges, p: Params, onTop: boolean, contrast: n
         }
       }
       if (inside) {
-        if (!bakedT) c = throughLiquid(fb[y * PANEL_W + x], c, p, contrast, transK, m, cU, bodyRows ? bodyRows[ry] : 0);
+        if (!bakedT) c = throughLiquid(fb[y * PANEL_W + x], c, p, contrast, tK, m, cU, bodyRows ? bodyRows[ry] : 0);
         else if (contrast > 0 && !floorBaked) {
           // The coverage already carries the transparency (glyph alpha x T, more where a baked shadow overlaps
           // the body), so the texel as is would never meet the floor. Floor what the glyph shows at full glyph
           // coverage — the texel over the liquid at a = max(T, cov) — and blend that by the rest, cov / a:
           // the ticks' floor-then-coverage order, so digits keep the ticks' contrast. (Without a floor the
           // texel is drawn as is: the same blend, cov = a * (cov / a).)
-          const a = Math.max(transK, cov);
+          const a = Math.max(tK, cov);
           c = throughLiquid(fb[y * PANEL_W + x], c, p, contrast, a, m, cU, bodyRows ? bodyRows[ry] : 0);
           cov /= a;
         }
@@ -667,12 +682,12 @@ function markFn(y0: number, edges: Edges, p: Params, onTop: boolean, contrast: n
         // through an opaque liquid) while its colour still derives from the floored through-liquid body.
         if (through === 1) {   // no band over the pixel: the firmware's integer steps (Mark::operator()) and its blend
           let covT = Math.round(cov * 256);
-          if (rel !== 0) { covT = (covT * Tq) >> 8; if (covT <= 0) return; }
+          if (rel !== 0) { covT = (covT * TqN) >> 8; if (covT <= 0) return; }
           covT = (covT * wallQ(ry)) >> 8; if (covT <= 0) return;
           markWrite(x, y, rel !== 0 ? embossOf(c, rel, m) : c, covT);
           return;
         }
-        if (rel !== 0) cov *= transK;
+        if (rel !== 0) cov *= tK;
         cov *= through * (wallQ(ry) / 256);
       } else if (under) {
         // Under the band past the body the rear wall is seen through the dish: the mark is liquid-tinted
@@ -681,7 +696,7 @@ function markFn(y0: number, edges: Edges, p: Params, onTop: boolean, contrast: n
         // baked in and the wet part applies it itself. The wet/dry colour mix and the blend over the pixel
         // are taken in 888 and rounded ONCE (parity: each extra 565 rounding stacks between renderers).
         const i = y * PANEL_W + x;
-        const aw = cov * wet * (rel !== 0 ? transK : 1) * (wallQ(ry) / 256), ad = cov * (1 - wet) * (dryT ? dryT[ry] : 1);
+        const aw = cov * wet * (rel !== 0 ? (deepT >= 0 ? deepT : transK) : 1) * (wallQ(ry) / 256), ad = cov * (1 - wet) * (dryT ? dryT[ry] : 1);   // (the relief through a deep lid's path too)
         const al = (aw + ad) * through;
         if (al < 1 / 255) return;
         let M = rgb565to888(c);
@@ -886,6 +901,10 @@ export interface BandInfo {
   /** Model C (surfaceTone < 0): the legacy depth lidDens0 (the rear marks' baseline path) and its extra lidDens0 (M - 1)
    *  (0: tone >= 0, lidWet as before); omt: 1 - the law's t. */
   lidDens0: number; lidX: number; omt: number;
+  /** Model C: a convex nose's extra path for the rear marks under it (its lead tw < 0 in fill[side][ry] where w is 0:
+   *  the nose's opacity noseK (1 - sqrt(t / tw)) min(1, -tw), the extra path's transmission noseTX = t^(M - 1)); noseK 0:
+   *  off (tone >= 0). */
+  noseK: number; noseTX: number;
 }
 /** Liquid body bounds per tube row (panel frame) plus, when drawn, the surface band past them. */
 export interface Edges { lo: Float32Array; hi: Float32Array; band?: BandInfo; }
@@ -3088,6 +3107,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         // The thin nose shows what is behind it: the local backing (bare tube back, or the wet film /
         // residue a receding edge left — liquid-coloured, so a trailing convex nose never thins to a
         // pale crescent), sampled before the body and glow. Motion never fades it.
+        if (depth) bandFill[dir > 0 ? 0 : 1][ry] = tw;   // model C: the nose's lead for the rear marks (BandInfo noseK)
         if (dryRun) return 0;
         const noseK = p.surfaceBand;
         const back = dir > 0 ? backR[ry] : backL[ry];
@@ -3207,7 +3227,8 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
     bounds.band = { xm: [edges, edgesL], w: [strokeR, strokeL], fill: bandFill, blick: bandBlick, rim: bandRim, pull: [pullR, pullL], hw: softW / 2, mirror: mir, L,
       lid: lidT > 0, rimB: lidT > 0 ? lidRimB : 0, law: lidT > 0 ? lidLaws[idx] : null, lidQ: lidT > 0 ? lidQs[idx] : null, lidPb: Math.min(1, strokeA / LID_BAND_FULL), lidRimW: lidT > 0 ? lidRimW(lidLaws[idx], lidR) : LID_BACK_W, lidDens,
       lidRows: lidT > 0 ? lidRowsT[idx] : null, lidDens0, lidX: lidT > 0 && depth ? F(F(lidDens0) * F(depth.M - 1)) : 0,
-      omt: F(1 - Math.max(0.01, Math.min(1, p.liquidTransparency))) };
+      omt: F(1 - Math.max(0.01, Math.min(1, p.liquidTransparency))),
+      noseK: depth ? p.surfaceBand : 0, noseTX: depth ? F(Math.pow(Math.max(0, Math.min(1, p.liquidTransparency)), depth.M - 1)) : 1 };
   fizzStrokeR[idx] = strokeR; fizzStrokeL[idx] = strokeL;   // with fizzSurf / fizzSurfL: the vertical step's endpoint rule
   for (let ry = 0; ry < H; ry++) {
     const lo = edgesL[ry], hi = edges[ry];
@@ -3514,18 +3535,19 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
             const dA = ell(o - oA, dy, axA, ayA), clipA = Math.max(0, Math.min(1, o - Xa + 0.5));
             const covD = Math.max(Math.max(0, Math.min(1, 0.5 - dA)) * clipA, covW);
             const cW1 = covD > 0 ? covDAt(o + wI) : 0, cWo = wF > 0 && covD > 0 ? cW1 + (covDAt(o + wI + 1) - cW1) * wF : cW1;
-            let aO = FIZZ_DOME_OUTLINE * qO * covD * (1 - cWo) * wallT0;
+            const aO = FIZZ_DOME_OUTLINE * qO * covD * (1 - cWo) * wallT0;
             const uh = o - oH, nh = uh * uh / ex2 + dy * dy / ey2;
             const aF = 0.025 * qW * covD * wallT0, aH = hAmp * Math.max(0, 1 - nh) * covD * wallT0;
             // the waterline ring: dark over a light back as the lid's rim (backK), its aR backK joins the outline's weight
-            const aR0 = qW * (0.35 + 0.35 * Math.max(0, Math.min(1, 0.5 - u))) * sR * wallT0, aR = aR0 * (1 - backK);
-            if (backK > 0) aO = 1 - (1 - aO) * (1 - aR0 * backK);
+            // (its dark a wet reflection: toward D_wet, its own layer over the cap's outline)
+            const aR0 = qW * (0.35 + 0.35 * Math.max(0, Math.min(1, 0.5 - u))) * sR * wallT0, aR = aR0 * (1 - backK), aW = aR0 * backK;
             const aL = 1 - (1 - aF) * (1 - aH) * (1 - aR);
-            if (!(aO >= 1e-3) && !(aL >= 1e-3)) { if (a1 > 0) pxa(mapX(ix + xsI), y0 + iy, cOld, a1); continue; }   // the cavity alone (dry pieces under 1e-3): today's write
-            // the dark drawn after the light: cavity, light aL, dark aO over it
-            const wL = aL * (1 - aO), wC = a1 * (1 - aO) * (1 - aL), wO = aO, A = wC + wO + wL;
+            if (!(aO >= 1e-3) && !(aL >= 1e-3) && !(aW >= 1e-3)) { if (a1 > 0) pxa(mapX(ix + xsI), y0 + iy, cOld, a1); continue; }   // the cavity alone (dry pieces under 1e-3): today's write
+            // the dark drawn after the light: cavity, light aL, the cap's outline aO, the waterline's dark aW over it
+            const kD = 1 - aW, wL = aL * (1 - aO) * kD, wC = a1 * (1 - aO) * (1 - aL) * kD, wO = aO * kD, A = wC + wO + wL + aW;
             // composed in the firmware's integer blends (blend565T, its opacity rounding): one rounding chain, as domeRowT
-            const cX = wO > 0 ? (wC > 0 ? blend565T(cC1, cOut, opacityT(wO / (wC + wO))) : cOut) : cC1;
+            let cX = wO > 0 ? (wC > 0 ? blend565T(cC1, cOut, opacityT(wO / (wC + wO))) : cOut) : cC1;
+            if (aW > 0) cX = wC + wO > 0 ? blend565T(cX, cWetR, opacityT(aW / (wC + wO + aW))) : cWetR;
             pxaT(mapX(ix + xsI), y0 + iy, wL > 0 ? blend565T(cX, cLight, opacityT(wL / A)) : cX, A);
           }
         }
