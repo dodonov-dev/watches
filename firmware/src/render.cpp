@@ -338,7 +338,6 @@ TUBE_IRAM static void __attribute__((noinline)) traceFillRow(uint16_t *row, cons
   }
 }
 static inline int alphaT(float t) { return (int)(t * 256 + 0.5f); }
-static constexpr float TONE_DARK = 0.35f;   // what a darkening surfaceTone of -1 leaves of the surface colour (sim TONE_DARK)
 // Sheared dry residue of one strip row over [x0, x1) (drawTube step 3d): the imminent smear past an edge's
 // wet reach, sampled sh * w back (w = 1 - smoothstep(out * invZ), out = px outward of the edge at e),
 // linear between columns, tinted as the general zone loop does these pixels, where the midpoint share is
@@ -905,6 +904,24 @@ static void fizzDarkTargets(const Params &p, uint16_t &wet, uint16_t &air) {
   const float a = 255 * 0.03f * clampf(p.brightness, 0, 1);   // D_air: 0.03 I_room in display space (near-black; sim)
   wet = q(RGB{w[0], w[1], w[2]}); air = q(RGB{a, a, a});
 }
+// A negative surfaceTone as optical depth (impl3 step 4, model C of docs/fizz-meniscus/astra-model4-dark-overlap-tone.md;
+// sim surfaceDepth): n = clamp(-tone, 0, 1), M = 1 + 0.65 n + 3.35 n^2, per channel K_c = round(256 (M - 1) (-log2 T_c)),
+// T_c = t + (1 - t) L_c (linear): depthFilter takes a colour through the extra path, C0 T^(M - 1) (FILM_LG / FILM_EX).
+static void surfaceDepth(const Params &p, bool &on, float &M, int K[3]) {
+  on = p.surfaceTone < 0; M = 1; K[0] = K[1] = K[2] = 0;
+  if (!on) return;
+  const float n = fmn(1, -p.surfaceTone); M = (1 + 0.65f * n) + (3.35f * n) * n;
+  const double t = clampf(p.liquidTransparency, 0, 1); const RGB L = hexToRgb(p.liquid); const float Lc[3] = {L.r, L.g, L.b};
+  for (int c = 0; c < 3; c++) {
+    const double T = t + (1 - t) * srgbLin(Lc[c] / 255.0);
+    K[c] = T > 0 ? (int)fmn(4095, (float)floor(256 * ((double)M - 1) * -log2(T) + 0.5)) : 4095;
+  }
+}
+static uint16_t depthFilter(uint16_t c, const int K[3]) {
+  const RGB C = to888(c);
+  auto ch = [&](int v, int k) -> int { if (v <= 0) return 0; const int i = FILM_LG[v] + k; return FILM_EX[i > 4095 ? 4095 : i]; };
+  return rgb565(ch((int)C.r, K[0]), ch((int)C.g, K[1]), ch((int)C.b, K[2]));
+}
 // The film path fraction through a row, 1/256, for thickness eta (sim filmRowT).
 static inline int filmRowT(float eta, float kRow) {
   if (eta <= 0) return 0;
@@ -1268,7 +1285,8 @@ static inline uint16_t throughLiquid(uint16_t bg, uint16_t mark, int T, int C, i
 // surfaceFill; 1 without a lid). The new fields last:
 // the hot kernels' offsets of the others unchanged.
 struct BandInfo { const float *xm[2], *w[2], *fill[2], *blick[2], *rim[2]; float pull[2], hw; bool mirror; int L; bool lid; float rimB;
-                  const LidLaw *law; const float *lidQ; float lidPb; float lidRimW; float lidDens; const float *lidGlR; };   // lidGlR: the rows' light (LidLawState glR)
+                  const LidLaw *law; const float *lidQ; float lidPb; float lidRimW; float lidDens; const float *lidGlR;   // lidGlR: the rows' light (LidLawState glR)
+                  float lidDens0, lidX, omt; };   // model C (surfaceTone < 0): the legacy depth, its extra lidDens0 (M - 1) (0: off), 1 - the law's t
 // Liquid body bounds per tube row (panel frame) plus, when drawn, the surface band past them.
 struct Edges { const float *lo, *hi; const BandInfo *band = nullptr; };
 struct Mark {
@@ -1580,7 +1598,8 @@ struct RowCache {
   uint16_t blickN;                                               // surface blick: neutral grey at hiC's luma (sim blickN)
   uint16_t lensC;                                                // concave surface stroke colour (sim lensC)
   uint16_t darkC;                                                // deep liquid colour (sim darkC): dark tone target, unlit stroke shade
-  uint16_t toneC; int toneT;                                     // surfaceTone target colour and blend 1/256 (sim toneC/toneK)
+  uint16_t toneC; int toneT;                                     // surfaceTone >= 0: its target colour and blend 1/256 (sim toneC/toneK)
+  bool depthOn; float depthM; int depthK[3];                     // surfaceTone < 0: optical depth (model C; sim surfaceDepth): M, the filter's K_c
 };
 // One end's meniscus for this frame (sim CapShape): cosT = cos of its contact angle (> 0 concave), h = px
 // its contact ring leads the surface centre, asym = across sag, cap = wobble, k = short-column scale.
@@ -1908,9 +1927,18 @@ void __attribute__((noinline)) Mark::profPixel(int x, int y, uint16_t c, int cov
 // The wet share of a rear mark past the body under the lid (sim markFn): the lid's absorption path at its depth
 // (lidWet on q x lidDens, x surfaceBand's share lidPb, at the law's own coordinate (lo + hi) / 2 wEff: 0 at the front line itself).
 // Its own noinline flash call, taken on lid pixels only (and its division): bandMark stays as it was.
+// Model C (surfaceTone < 0, lidX > 0): the legacy path's transmission and the extra path's (lidWetDeep); past the body's,
+// deepT its transmission (else -1: the mark's T).
 static float __attribute__((noinline, optimize("fp-contract=off"))) lidMarkWet(const BandInfo &b, int ry, float u, float us, float wEff, float coverage,
-                                                                              float lo, float hi) {
-  const float lw = b.law ? b.lidPb * fmn(1, wEff) * lidWet(*b.law, b.lidQ[ry] * b.lidDens, (lo + hi) / (2 * wEff)) : 0.0f;
+                                                                              float lo, float hi, float &deepT) {
+  deepT = -1;
+  float lw = 0;
+  if (b.law) {
+    const float up = (lo + hi) / (2 * wEff);
+    if (b.lidX > 0) { lw = lidWetDeep(*b.law, b.lidQ[ry] * b.lidDens0, b.lidQ[ry] * b.lidX, up, b.omt); if (lw > 1) { deepT = fmx(0, 1 - lw * b.omt); lw = 1; } }
+    else lw = lidWet(*b.law, b.lidQ[ry] * b.lidDens, up);
+    lw = b.lidPb * fmn(1, wEff) * lw;
+  }
   return fmn(1, lw * coverage * (1 - b.pull[0] * us));
 }
 // The concave surface band's footprint at a rear-mark pixel — it overlaps the body by hw inside the profile:
@@ -1958,7 +1986,8 @@ bool __attribute__((noinline)) Mark::bandMark(int x, int y, int ry, uint16_t c, 
     t.wr(x, y, covT >= 256 ? c : blend565T(t.rd(x, y), c, covT));
     return true;
   }
-  const float wet = lid ? lidMarkWet(b, ry, u, us, wEff, coverage, lo, hi) : fmn(1, b.fill[side][ry] * coverage * (1 - b.pull[side] * us));
+  float deepT = -1;
+  const float wet = lid ? lidMarkWet(b, ry, u, us, wEff, coverage, lo, hi, deepT) : fmn(1, b.fill[side][ry] * coverage * (1 - b.pull[side] * us));
   const float cov = covT * (1 / 256.0f);
   const float aw = cov * wet * (rel ? T * (1 / 256.0f) : 1) * wallK, ad = cov * (1 - wet) * (t.pal.dryT[ry] * (1 / 256.0f));
   const float al = (aw + ad) * through;
@@ -1966,7 +1995,7 @@ bool __attribute__((noinline)) Mark::bandMark(int x, int y, int ry, uint16_t c, 
   const uint16_t bg = t.rd(x, y);
   RGB M = to888(c);
   if (aw > 0) {
-    const RGB CT = to888(throughLiquid(bg, c, T, C, m, cU));
+    const RGB CT = to888(throughLiquid(bg, c, deepT >= 0 ? (int)(deepT * 256 + 0.5f) : T, C, m, cU));   // (a deep lid's: past the body's)
     M = ad > 0 ? mix(M, CT, aw / (aw + ad)) : CT;
   }
   if (rel > 0) M = to888(embossHiM(q(M), m)); else if (rel < 0) M = to888(embossLo(q(M)));
@@ -1987,7 +2016,7 @@ float Tube::glassW(const Params &p, int y, int hiTop, float lam, const PalCache 
 // The 3e band's per-row colours (PalCache), after buildPalette and buildRowCache: the expressions drawTube's surface()
 // evaluated per row and edge.
 void Tube::buildBandRows(PalCache &pc) const {
-  auto tone = [&](uint16_t c) -> uint16_t { return rc.toneT > 0 ? blend565T(c, rc.toneC, rc.toneT) : c; };
+  auto tone = [&](uint16_t c) -> uint16_t { return rc.depthOn ? depthFilter(c, rc.depthK) : rc.toneT > 0 ? blend565T(c, rc.toneC, rc.toneT) : c; };   // sim toneD
   // A row's four colours are a function of its palette row and back row and rc (keyed on the same (gen, H) as pc).
   for (int ry = 0; ry < H; ry++) {
     if (pc.bandValid && pc.bandKeyRow[ry] == pal.rows[ry] && pc.bandKeyBack[ry] == pal.tubeBackRows[ry]) continue;
@@ -5576,8 +5605,9 @@ void Tube::buildRowCache(const Params &p, uint32_t gen) {
   RGB liquid888 = scale(hexToRgb(p.liquid), p.brightness * p.liquidBright);
   rc.lensC = q(mix(liquid888, hi888, 0.55f));
   rc.darkC = q(scale(liquid888, 0.35f));
-  // surfaceTone: a darker surface is its own colour scaled (to TONE_DARK at -1, hue kept), a lighter one goes to the highlight
-  rc.toneC = p.surfaceTone < 0 ? (uint16_t)0 : rc.hiC; rc.toneT = alphaT(fmn(1, fabsf(p.surfaceTone)) * (p.surfaceTone < 0 ? 1 - TONE_DARK : 1));
+  // surfaceTone >= 0: a lighter surface goes to the highlight; < 0: optical depth (model C, surfaceDepth), no black mix
+  rc.toneC = rc.hiC; rc.toneT = p.surfaceTone < 0 ? 0 : alphaT(fmn(1, fabsf(p.surfaceTone)));
+  surfaceDepth(p, rc.depthOn, rc.depthM, rc.depthK);
 }
 
 void Tube::applyLens(const Params &p) {
@@ -6019,7 +6049,9 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
   const bool band3e = hasLiquid && p.surfaceBand > 0;
   // interior opacity of the dish (surfaceFill; rim and blick keep their own) and the blick's per-row
   // weight: a tent centred at the light angle's highlight row, BLICK_H of the tube tall (see sim blickRow)
-  const float fill = clampf(p.surfaceFill, 0, 1);
+  const float fill0 = clampf(p.surfaceFill, 0, 1);
+  // model C: a deeper liquid fills more of the dish, fill' = 1 - (1 - fill) t^(M - 1) (sim; once a frame)
+  const float fill = rc.depthOn ? (float)(1 - (1 - (double)fill0) * pow((double)clampf(p.liquidTransparency, 0, 1), (double)rc.depthM - 1)) : fill0;
   float blickY = 0, blickInvH = 0;
   if (band3e) {
     // opaque from surfaceBand ~0.6 whatever the light; the unlit edge gets a darker stroke; motion
@@ -6055,7 +6087,8 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
   // the lid (desk view): its opacity a and per row its blick and front rim weights (lidTerms: the facts and lidRow)
   const float lidRimB = p.surfaceRim * (1 - pullR);   // the back contour's weight per a x min(1, w / 2)
   const float lidPb = lidT > 0 ? fmn(1, strokeA / LID_BAND_FULL) : 0.0f;   // surfaceBand's share of the lid's absorption (1 from 0.1 on)
-  if (lidT > 0) { lidLaw->pb = lidPb; lidLaw->dens = 1 + LID_DENS * strokeA * fill; }   // the lid's depth (sim lidDens)
+  const float lidDens0 = 1 + LID_DENS * strokeA * fill0;   // the lid's legacy depth (sim lidDens0)
+  if (lidT > 0) { lidLaw->pb = lidPb; lidLaw->dens = rc.depthOn ? lidDens0 * rc.depthM : lidDens0; }   // the lid's depth (sim lidDens; model C: x M)
   auto lidTerms = [&](int ry, float w, float lk, float &a, float &blickK, float &rimK) __attribute__((always_inline)) -> bool {
     a = strokeA * fmn(1, w);
     if (a < 1 / 255.0f) return false;
@@ -6099,7 +6132,8 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
   const BandInfo band{{edges, edgesL}, {strokeR, strokeL}, {bandFill[0], bandFill[1]}, {bandBlick[0], bandBlick[1]},
                       {bandRim[0], bandRim[1]}, {pullR, pullL}, softW * 0.5f, mir, L, lidT > 0, lidT > 0 ? lidRimB : 0.0f,
                       lidT > 0 ? &lidLaw->law : nullptr, lidQ, lidPb, lidT > 0 ? lidLaw->rimW : LID_BACK_W, lidT > 0 ? lidLaw->dens : 1.0f,
-                      lidT > 0 ? lidLaw->glR : nullptr};
+                      lidT > 0 ? lidLaw->glR : nullptr, lidDens0, lidT > 0 && rc.depthOn ? lidDens0 * (rc.depthM - 1) : 0.0f,
+                      1 - fmx(0.01f, fmn(1, p.liquidTransparency))};
   Edges bounds{boundLo, boundHi, hasLiquid && p.surfaceBand > 0 ? &band : nullptr};
   if (!p.ticksOnTop || !p.digitsOnTop) buildWetShare(bounds, H, wetShare, wetRun, wetKey, wetKeyH, lidT > 0 ? lidLaw : nullptr, lidR, lidK);
   TU_MARK(TU_BOUNDS);
@@ -6614,9 +6648,10 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
   if (band3e) {
     const float hw = softW * 0.5f, transK = clampf(p.liquidTransparency, 0, 1);
     const uint16_t blickN = rc.blickN;   // the blick reflects the room light: neutral, at liquidHi's luma (buildRowCache)
-    auto tone = [&](uint16_t c) -> uint16_t { return rc.toneT > 0 ? blend565T(c, rc.toneC, rc.toneT) : c; };
-    // the same toward the row's shaded tone colour (the convex nose mixes shaded colours)
-    auto toneS = [&](uint16_t c, int ry) -> uint16_t { return rc.toneT > 0 ? blend565T(c, sp ? sp->toneC[ry] : rc.toneC, rc.toneT) : c; };
+    auto tone = [&](uint16_t c) -> uint16_t { return rc.toneT > 0 ? blend565T(c, rc.toneC, rc.toneT) : c; };   // the lid's (model C: untoned at a negative tone)
+    auto toneD = [&](uint16_t c) -> uint16_t { return rc.depthOn ? depthFilter(c, rc.depthK) : tone(c); };   // the side band's (sim toneD)
+    // the same toward the row's shaded tone colour (the convex nose mixes shaded colours); a negative tone: the extra path
+    auto toneS = [&](uint16_t c, int ry) -> uint16_t { return rc.depthOn ? depthFilter(c, rc.depthK) : rc.toneT > 0 ? blend565T(c, sp ? sp->toneC[ry] : rc.toneC, rc.toneT) : c; };
     auto surface = [&](int ry, float xm, float xw, int dir, float lk, int xlo, int xhi) TUBE_IRAM {
       const int y = y0 + ry; const float tw = dir * (xw - xm);   // ring lead in the edge's own outward sense
       if (tw == 0) return;
@@ -6630,7 +6665,7 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
         const PalCache &pc = *palCache;   // per-row colours (buildBandRows)
         const uint16_t blickC = sp ? shade565(blickN, rc.shadeF[ry]) : blickN;   // the blick: neutral room light, row shaded (sim)
         const uint16_t inner = sp ? sp->bandInner[ry] : pc.bandInner[ry];
-        const uint16_t outer = sp ? shade565(tone(blend565(pc.bandLensMix[ry], rc.darkC, shade)), rc.shadeF[ry]) : tone(blend565(pc.bandLensMix[ry], rc.darkC, shade));
+        const uint16_t outer = sp ? shade565(toneD(blend565(pc.bandLensMix[ry], rc.darkC, shade)), rc.shadeF[ry]) : toneD(blend565(pc.bandLensMix[ry], rc.darkC, shade));
         const float invWidth = 1 / (wEff + hw);
         const float pull = dir > 0 ? pullR : pullL;
         // Float mixes once per row, like the sim's blend565.
@@ -6639,10 +6674,10 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
         {
           const float backK = pc.bandBackK[ry];
           const float backK0 = fmn(1, luma(to888(pal.tubeBackRows[ry])) / 255.0f);
-          const uint16_t inner0 = tone(blend565(pal.rows[ry], rc.darkC, 0.3f));
-          const uint16_t outer0 = tone(blend565(blend565(rc.lensC, pal.rows[ry], 0.2f), rc.darkC, shade));
+          const uint16_t inner0 = toneD(blend565(pal.rows[ry], rc.darkC, 0.3f));
+          const uint16_t outer0 = toneD(blend565(blend565(rc.lensC, pal.rows[ry], 0.2f), rc.darkC, shade));
           const uint16_t rimC0 = q(mix(to888(rc.hiC), to888(q(mix(to888(pal.rows[ry]), to888(rc.darkC), 0.75f))), backK0));
-          tubeVerify(TV_BAND, 4, (inner0 != pc.bandInner[ry]) + (outer0 != tone(blend565(pc.bandLensMix[ry], rc.darkC, shade))) + (rimC0 != pc.bandRimC[ry]) + (memcmp(&backK0, &backK, 4) != 0));
+          tubeVerify(TV_BAND, 4, (inner0 != pc.bandInner[ry]) + (outer0 != toneD(blend565(pc.bandLensMix[ry], rc.darkC, shade))) + (rimC0 != pc.bandRimC[ry]) + (memcmp(&backK0, &backK, 4) != 0));
         }
 #endif
         // Pixel-footprint coverage for the stroke and rim; no integer-column snapping. See sim.

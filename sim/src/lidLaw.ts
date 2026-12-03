@@ -161,6 +161,16 @@ export function lidWet(o: LidLaw, q: number, u: number): number {
   const l = F(q * at(o.lam, u));
   return Math.min(1, o.inv1t > 0 ? F(F(1 - att8(F(o.k8 * l))) * o.inv1t) : l);
 }
+/** A negative surfaceTone's deeper lid (model C of docs/fizz-meniscus/astra-model4-dark-overlap-tone.md; firmware
+ *  lidWetDeep): the rear mark's transmission T_m' = T_m0 exp(-tau q_x lam) on top of the legacy path's T_m0 = 1 - lidWet(q0)
+ *  (1 - t), as lidWet's share (1 - T_m') / (1 - t), which may pass 1 (the mark darker than through the body). q0: the
+ *  legacy path's scale (q lidDens0), qx: the extra (q lidDens0 (M - 1)); omt: 1 - t, the law's t. */
+export function lidWetDeep(o: LidLaw, q0: number, qx: number, u: number, omt: number): number {
+  const w0 = lidWet(o, q0, u);
+  if (!(o.inv1t > 0) || !(qx > 0)) return w0;
+  const T0 = F(1 - F(w0 * omt)), Tm = F(T0 * att8(F(F(o.k8 * qx) * at(o.lam, u))));
+  return F(F(1 - Tm) * o.inv1t);
+}
 
 /** sin / cos of φ ≥ 0 with float32 + − × only (firmware fizzSinCos, the same bits; |error| < 1e-6): the fizz's and the
  *  foam's under the lid (lidFoamPf). */

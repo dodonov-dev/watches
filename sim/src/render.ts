@@ -8,7 +8,7 @@ import {
 } from '@spec/layout';
 import type { Params } from './params';
 import { FIZZ_LIGHTS, FIZZ_RING_KEEP, fizzLightFrame, fizzLit, fizzTone, newFizzLit } from './fizzLight';
-import { type LidFloatShape, type LidLaw, type LidRows, LID_BAND_FULL, LID_DENS, LID_WARP_W26, fizzSinCos32, lidDS, lidFloatPf, lidFloatShape, lidFoam, lidGlossRow, lidKey, lidLawBuild, lidOpacity, lidRimW, lidRowsBuild, lidWet, newLidLaw, newLidRows } from './lidLaw';
+import { type LidFloatShape, type LidLaw, type LidRows, LID_BAND_FULL, LID_DENS, LID_WARP_W26, fizzSinCos32, lidDS, lidFloatPf, lidFloatShape, lidFoam, lidGlossRow, lidKey, lidLawBuild, lidOpacity, lidRimW, lidRowsBuild, lidWet, lidWetDeep, newLidLaw, newLidRows } from './lidLaw';
 import { BACK_TILT_MAX_DEG, boreR, columnLen, contactLeads, filmEta, filmFullPxS, mirrored, FILM_ETA_MAX, TRACE_FULL, type TubeState, type Pose } from './physics';
 
 export const fb = new Uint16Array(PANEL_W * PANEL_H);
@@ -613,7 +613,7 @@ function markFn(y0: number, edges: Edges, p: Params, onTop: boolean, contrast: n
       // profile: how much its rim and blick let through (they stay on top of every rear mark) and, past
       // the body, the fill's own opacity there. (Approximation: the layers' own colour also yields to the
       // mark by that share; exact compositing would need the back as it was before the band.)
-      let through = 1, wet = 0, under = false;
+      let through = 1, wet = 0, under = false, deepT = -1;   // deepT: a deep lid's mark transmission past the body's (model C; -1: t)
       if (band) {
         const xr = band.mirror ? band.L - 1 - x : x, hw = band.hw;
         // the edge whose footprint (hw inside the profile to the stroke width past it) can hold this pixel
@@ -637,7 +637,12 @@ function markFn(y0: number, edges: Edges, p: Params, onTop: boolean, contrast: n
               through = (1 - ab) * (1 - arF) * (1 - arB);
               // the liquid over the rear wall there: the lid's absorption path (lidWet) at the lid's depth (lidDens), surfaceBand's
               // share of it (the law's own coordinate: 0 at the front line itself, not hw inside it)
-              if (!inside) { wet = Math.min(1, (band.law ? band.lidPb * Math.min(1, wEff) * lidWet(band.law, band.lidQ![ry] * band.lidDens, upM) : 0) * coverage * (1 - band.pull[0] * us)); under = true; }
+              let lw = band.law ? lidWet(band.law, band.lidQ![ry] * band.lidDens, upM) : 0;
+              if (band.law && band.lidX > 0) {   // model C: the legacy path's transmission, then the extra path (may pass the body's)
+                lw = lidWetDeep(band.law, F(band.lidQ![ry] * band.lidDens0), F(band.lidQ![ry] * band.lidX), upM, band.omt);
+                if (lw > 1) { deepT = Math.max(0, F(1 - F(lw * band.omt))); lw = 1; }
+              }
+              if (!inside) { wet = Math.min(1, (band.law ? band.lidPb * Math.min(1, wEff) * lw : 0) * coverage * (1 - band.pull[0] * us)); under = true; }
             } else {
               const ar = Math.min(1, band.rim[side][ry] * Math.max(0, hi - Math.max(lo, Math.max(0, wEff - 1))));
               through = (1 - ab) * (1 - ar);
@@ -681,7 +686,7 @@ function markFn(y0: number, edges: Edges, p: Params, onTop: boolean, contrast: n
         if (al < 1 / 255) return;
         let M = rgb565to888(c);
         if (aw > 0) {
-          const CT = rgb565to888(throughLiquid(fb[i], c, p, contrast, transK, m, cU, bodyRows ? bodyRows[ry] : 0));
+          const CT = rgb565to888(throughLiquid(fb[i], c, p, contrast, deepT >= 0 ? deepT : transK, m, cU, bodyRows ? bodyRows[ry] : 0));
           M = ad > 0 ? mix(M, CT, aw / (aw + ad)) : CT;
         }
         if (rel !== 0) M = rgb565to888(embossOf(q(M), rel, m));
@@ -875,8 +880,12 @@ export interface BandInfo {
   lidRimW: number;
   /** The lid's rows (lidLaw.ts LidRows: its light per row, glR; null without a lid). */
   lidRows: LidRows | null;
-  /** The lid's optical depth factor 1 + LID_DENS x strokeA x surfaceFill (1 without a lid). */
+  /** The lid's optical depth factor 1 + LID_DENS x strokeA x surfaceFill (1 without a lid), x M under a negative
+   *  surfaceTone (model C: the lid draws and veils the foam at it). */
   lidDens: number;
+  /** Model C (surfaceTone < 0): the legacy depth lidDens0 (the rear marks' baseline path) and its extra lidDens0 (M - 1)
+   *  (0: tone >= 0, lidWet as before); omt: 1 - the law's t. */
+  lidDens0: number; lidX: number; omt: number;
 }
 /** Liquid body bounds per tube row (panel frame) plus, when drawn, the surface band past them. */
 export interface Edges { lo: Float32Array; hi: Float32Array; band?: BandInfo; }
@@ -1347,8 +1356,28 @@ export function fizzTestInputs(i: number, len: number, exposed: number, shift: n
 }
 /** Half-height of the surface blick's row tent as a fraction of the tube height (firmware BLICK_H). */
 const BLICK_H = 0.18;
-/** What a darkening surfaceTone of -1 leaves of the surface colour (firmware TONE_DARK): the colour scaled, its hue kept. */
-const TONE_DARK = 0.35;
+/** A negative surfaceTone as optical depth (impl3 step 4, model C of docs/fizz-meniscus/astra-model4-dark-overlap-tone.md;
+ *  firmware surfaceDepth): n = clamp(−tone, 0, 1), the path factor M = 1 + 0.65 n + 3.35 n² (float32), and per channel
+ *  the one-bore filter's exponent K_c = round(256 (M − 1) (−log2 T_c)), T_c = t + (1 − t) L_c (L the liquid's linear
+ *  colour, t its transparency): a colour C0 seen through it is C0 T^(M − 1) in linear light (FILM_LG / FILM_EX, integers).
+ *  null: tone >= 0 (today's path). */
+interface SurfaceDepth { M: number; K: [number, number, number]; }
+function surfaceDepth(p: Params): SurfaceDepth | null {
+  if (!(p.surfaceTone < 0)) return null;
+  const n = F(Math.min(1, -p.surfaceTone)), M = F(F(1 + F(F(0.65) * n)) + F(F(F(3.35) * n) * n)), t = Math.max(0, Math.min(1, p.liquidTransparency));
+  const L = hexToRgb(p.liquid);
+  const K = [0, 1, 2].map((c) => {
+    const T = t + (1 - t) * srgbLin(L[c] / 255);
+    return T > 0 ? Math.min(4095, Math.round(256 * (M - 1) * -Math.log2(T))) : 4095;
+  }) as [number, number, number];
+  return { M, K };
+}
+/** C0 T^(M − 1) per channel (linear light; a 0 channel stays 0). */
+function depthFilter(c: number, d: SurfaceDepth): number {
+  const C = rgb565to888(c);
+  const ch = (v: number, k: number): number => v > 0 ? FILM_EX[Math.min(4095, FILM_LG[v] + k)] : 0;
+  return rgb565(ch(C[0], d.K[0]), ch(C[1], d.K[1]), ch(C[2], d.K[2]));
+}
 
 /** Bubbles a column of `len` px holds: `fizzCount` is the count for a full tube; density stays constant as the
  *  column shortens. Shake nucleates bubbles: up to 2x with agitation, shrinking back as it decays. Past the
@@ -2855,12 +2884,16 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
   // the inner shoulder uses the body colour so the surface has depth across its width.
   const liquid888 = scale(hexToRgb(p.liquid), p.brightness * p.liquidBright);
   const lensC = q(mix(liquid888, hi888, 0.55));
-  // surfaceTone target: black (darker: the colour scaled to TONE_DARK at -1, hue kept) or the highlight (lighter); tone()
+  // surfaceTone >= 0: the highlight as its target (lighter); tone()
   // shifts a colour toward it
   const darkC = q(scale(liquid888, 0.35));   // deep liquid colour: the dark tone target, and the unlit stroke's shade
-  const toneC = p.surfaceTone < 0 ? 0 : hiC, toneK = Math.min(1, Math.abs(p.surfaceTone)) * (p.surfaceTone < 0 ? 1 - TONE_DARK : 1);
+  // model C: a negative tone is optical depth (surfaceDepth): no black mix; the side band's and the nose's colours through
+  // the extra path (toneD), the lid untoned and deeper (lidDens x M), the band's fill share fill'
+  const depth = surfaceDepth(p);
+  const toneC = hiC, toneK = depth ? 0 : Math.min(1, Math.abs(p.surfaceTone));
   const tone = (c: number): number => toneK > 0 ? blend565(c, toneC, toneK) : c;
-  const toneS = (c: number, ry: number): number => toneK > 0 ? blend565(c, shadeRow(toneC, ry), toneK) : c;   // toward the row's shaded tone (mixes of shaded colours)
+  const toneD = (c: number): number => depth ? depthFilter(c, depth) : tone(c);   // the side band's colours
+  const toneS = (c: number, ry: number): number => depth ? depthFilter(c, depth) : toneK > 0 ? blend565(c, shadeRow(toneC, ry), toneK) : c;   // toward the row's shaded tone (mixes of shaded colours)
   const rowKs = new Float32Array(H);
   { let lmax = 1;
     for (let ry = 0; ry < H; ry++) { rowKs[ry] = luma(rgb565to888(pal.rows[ry])); lmax = Math.max(lmax, rowKs[ry]); }
@@ -2963,7 +2996,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
   const bandFill: [Float32Array, Float32Array] = [new Float32Array(H), new Float32Array(H)];
   const bandBlick: [Float32Array, Float32Array] = [new Float32Array(H), new Float32Array(H)];
   const bandRim: [Float32Array, Float32Array] = [new Float32Array(H), new Float32Array(H)];
-  let strokeA = 0, pullR = 0, pullL = 0, veilA = 0, lidRimB = 0, lidDens = 1;   // the stroke's opacity; receding pull per edge; foam veil opacity; the lid's back contour weight; its depth
+  let strokeA = 0, pullR = 0, pullL = 0, veilA = 0, lidRimB = 0, lidDens = 1, lidDens0 = 1;   // the stroke's opacity; receding pull per edge; foam veil opacity; the lid's back contour weight; its depth
   if (hasLiquid && p.surfaceBand > 0) {
     const hw = softW / 2, transK = Math.max(0, Math.min(1, p.liquidTransparency));
     // Opaque from surfaceBand ~0.6 whatever the light (the edge lit by the opposite tilt gets a
@@ -2983,7 +3016,9 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
     // centred where the highlight sits for the light angle (the same cylinder point as highlightTop), its
     // own height (BLICK_H of the tube: independent of highlightH, so it exists with the body strip off),
     // peaking mid-dish across the band.
-    const fill = Math.max(0, Math.min(1, p.surfaceFill));
+    const fill0 = Math.max(0, Math.min(1, p.surfaceFill));
+    // model C: a deeper liquid fills more of the dish, fill' = 1 - (1 - fill) t^(M - 1) (the stroke's coverage and pull stay outside)
+    const fill = depth ? F(1 - (1 - fill0) * Math.pow(transK, depth.M - 1)) : fill0;
     veilA = FOAM_VEIL * strokeA * fill;   // a see-through dish does not veil the foam behind it
     const yc = (H - 1) / 2, blickY = yc - yc * Math.sin((s.light * Math.PI) / 180), blickInvH = 1 / Math.max(2, BLICK_H * H);
     // A reflection takes the light's colour, not the liquid's: the blick is neutral grey (no hue) at the luma of the
@@ -3009,8 +3044,8 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         const a = strokeA * Math.min(1, tw);
         if (a < 1 / 255) return 0;   // below visible opacity: no stroke, rim or band for the marks
         const shade = 0.6 * (1 - Math.min(1, lk));   // unlit edge: toward the deep liquid colour
-        const inner = shadeRow(tone(blend565(pal.rows[ry], darkC, 0.3)), ry);
-        const outer = shadeRow(tone(blend565(blend565(lensC, pal.rows[ry], 0.2), darkC, shade)), ry);
+        const inner = shadeRow(toneD(blend565(pal.rows[ry], darkC, 0.3)), ry);
+        const outer = shadeRow(toneD(blend565(blend565(lensC, pal.rows[ry], 0.2), darkC, shade)), ry);
         const wEff = Math.min(p.surfaceWidth, tw);
         const invWidth = 1 / (wEff + hw);
         const pull = dir > 0 ? pullR : pullL;
@@ -3077,7 +3112,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
     const lidLaw = lidLaws[idx], lidQ = lidQs[idx];   // (built with the lid's rows: the lid block of step 1)
     const lidPb = Math.min(1, strokeA / LID_BAND_FULL);   // surfaceBand's share of the absorption (1 from 0.1 on)
     // surfaceFill is the lid's body: the liquid's optical depth under it x lidDens (0: the liquid's own; 1: opaque to the rim)
-    if (lidT > 0) lidDens = 1 + LID_DENS * strokeA * fill;
+    if (lidT > 0) { lidDens0 = 1 + LID_DENS * strokeA * fill0; lidDens = depth ? F(F(lidDens0) * depth.M) : lidDens0; }   // model C: qD' = q lidDens0 M
     // The back contact band (the meniscus on the back wall, wider the more the liquid wets: lidRimW) and in front of it
     // the key light mirrored in the dish: weighted by how far the surface tilts toward the viewer (lidGlossRow: by the
     // contact angle, none on a flat one), on the blick's rows, the light's own colour (white through the panel dimmer, as
@@ -3171,7 +3206,8 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
   if (hasLiquid && p.surfaceBand > 0)
     bounds.band = { xm: [edges, edgesL], w: [strokeR, strokeL], fill: bandFill, blick: bandBlick, rim: bandRim, pull: [pullR, pullL], hw: softW / 2, mirror: mir, L,
       lid: lidT > 0, rimB: lidT > 0 ? lidRimB : 0, law: lidT > 0 ? lidLaws[idx] : null, lidQ: lidT > 0 ? lidQs[idx] : null, lidPb: Math.min(1, strokeA / LID_BAND_FULL), lidRimW: lidT > 0 ? lidRimW(lidLaws[idx], lidR) : LID_BACK_W, lidDens,
-      lidRows: lidT > 0 ? lidRowsT[idx] : null };
+      lidRows: lidT > 0 ? lidRowsT[idx] : null, lidDens0, lidX: lidT > 0 && depth ? F(F(lidDens0) * F(depth.M - 1)) : 0,
+      omt: F(1 - Math.max(0.01, Math.min(1, p.liquidTransparency))) };
   fizzStrokeR[idx] = strokeR; fizzStrokeL[idx] = strokeL;   // with fizzSurf / fizzSurfL: the vertical step's endpoint rule
   for (let ry = 0; ry < H; ry++) {
     const lo = edgesL[ry], hi = edges[ry];

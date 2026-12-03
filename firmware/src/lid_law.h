@@ -185,6 +185,16 @@ static inline float lidWet(const LidLaw &o, float q, float u) {
   return fizzMn(1, o.inv1t > 0 ? (1 - fizzAtt(o.k8, l)) * o.inv1t : l);
 }
 
+// A negative surfaceTone's deeper lid (model C; sim lidWetDeep): the rear mark's transmission T_m' = T_m0 exp(-tau qx lam)
+// past the legacy path's T_m0 = 1 - lidWet(q0) (1 - t), as lidWet's share (1 - T_m') / (1 - t) (may pass 1: the mark
+// darker than through the body). q0 = q lidDens0, qx = q lidDens0 (M - 1), omt = 1 - the law's t.
+static inline float lidWetDeep(const LidLaw &o, float q0, float qx, float u, float omt) {
+  const float w0 = lidWet(o, q0, u);
+  if (!(o.inv1t > 0) || !(qx > 0)) return w0;
+  const float T0 = 1 - w0 * omt, Tm = T0 * fizzAtt(o.k8 * qx, lidAt(o.lam, u));
+  return (1 - Tm) * o.inv1t;
+}
+
 // The foam's and the lid's rows' code below keeps the sim's roundings everywhere it is inlined (the fizz's sincos was
 // in render.cpp's fp-contract=off region; it moved here with that option).
 #pragma GCC push_options
