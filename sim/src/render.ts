@@ -2490,7 +2490,8 @@ for (let v = 0; v < 256; v++) FILM_LG[v] = Math.min(4095, Math.floor(-Math.log2(
 for (let m = 0; m < 4096; m++) FILM_EX[m] = Math.floor(255 * srgbEnc(Math.pow(2, -m / 256)) + 0.5);
 /** The fizz's dark targets (impl3 step 2, model A of docs/fizz-meniscus/astra-model4-dark-overlap-tone.md; firmware
  *  fizzDarkTargets): [D_wet, D_air] as RGB565. E = 0.03 I_room, the room's dark share (I_room: white through the panel
- *  dimmer, linear); D_air = E, the dry cap's outline (no bulk absorption); D_wet = [(1 − β) E + β B] T^ℓ per channel, the
+ *  dimmer, linear); D_air = 0.03 I_room in display space (~6/255: a linear E encoded read as a 50/255 grey outline), the dry
+ *  cap's outline (no bulk absorption); D_wet = [(1 − β) E + β B] T^ℓ per channel, the
  *  submerged dark (cores, the cavity) seeing that environment through the liquid: B the tube back (panel-dimmed, linear),
  *  T = t + (1 − t) L (L the liquid's linear colour, t its transparency), β 0.35, ℓ 2 bore diameters. Artistic
  *  approximations of the missing reflected-ray geometry; per look, no power in a pixel loop. */
@@ -2501,7 +2502,7 @@ export function fizzDarkTargets(p: Params): [number, number] {
     const T = t + (1 - t) * srgbLin(L[c] / 255), Bl = srgbLin(Math.max(0, Math.min(255, B[c])) / 255);
     return 255 * srgbEnc((0.65 * E + 0.35 * Bl) * (T * T));
   }) as [number, number, number];
-  const a = 255 * srgbEnc(E);
+  const a = 255 * 0.03 * Math.max(0, Math.min(1, p.brightness));   // D_air: 0.03 I_room in display space (near-black; linear E read 50/255 grey)
   return [q(wet), q([a, a, a])];
 }
 /** Channelwise min of two RGB565 colours (the submerged dark never lightens: min(X, D_wet)). */

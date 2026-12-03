@@ -893,7 +893,7 @@ static void buildFilmLuts() {
 // The fizz's dark targets (impl3 step 2, model A of docs/fizz-meniscus/astra-model4-dark-overlap-tone.md; sim
 // fizzDarkTargets, the same doubles): D_wet = [(1 - b) E + b B] T^l per channel (E = 0.03 I_room the room's dark share,
 // B the panel-dimmed tube back, T = t + (1 - t) L, linear light; b 0.35, l 2 bore diameters), the submerged dark; D_air =
-// E, the dry cap's outline. Per look (planFizz's depth levels), not per pixel.
+// 0.03 I_room in display space (~6/255), the dry cap's outline. Per look (planFizz's depth levels), not per pixel.
 static void fizzDarkTargets(const Params &p, uint16_t &wet, uint16_t &air) {
   const double E = 0.03 * srgbLin(clampf(p.brightness, 0, 1)), t = clampf(p.liquidTransparency, 0, 1);
   const RGB L = hexToRgb(p.liquid), B = scale(hexToRgb(p.tubeBack), p.brightness);
@@ -902,7 +902,7 @@ static void fizzDarkTargets(const Params &p, uint16_t &wet, uint16_t &air) {
     const double T = t + (1 - t) * srgbLin(Lc[c] / 255.0), Bl = srgbLin(clampf(Bc[c], 0, 255) / 255.0);
     w[c] = (float)(255 * srgbEnc((0.65 * E + 0.35 * Bl) * (T * T)));
   }
-  const float a = (float)(255 * srgbEnc(E));
+  const float a = 255 * 0.03f * clampf(p.brightness, 0, 1);   // D_air: 0.03 I_room in display space (near-black; sim)
   wet = q(RGB{w[0], w[1], w[2]}); air = q(RGB{a, a, a});
 }
 // The film path fraction through a row, 1/256, for thickness eta (sim filmRowT).
