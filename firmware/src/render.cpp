@@ -3583,7 +3583,9 @@ static_assert(sizeof(BubblePlan) == 64, "one cache line a bubble");
 // light's colour (white through the dimmer: the pinpoint's).
 struct DomePlan {
   float sd, axC, sxC, syC, Xc, oL, Aw, Bw, Lh, sW, kW, iW, jW, oA, axA, ayA, iA, jA, Xa, oH, iex2, iey2, hAmp, tR, qW, cavK, popD;
-  float oIn;                 // the outline band's inner edge over a pixel, 0.5 - fizzDomeWidth (-0.5: the 1 px band)
+  float wF, qO;              // the outline: fizzDomeWidth's fraction past wI (its band reads covD at o + wI, lerped toward o + wI + 1), its weight min(1, 2 q)
+  float mFx;                 // today's masked bubble's centre before the mask's rounding (its core and pinpoint; Astra impl3 finding 4)
+  int8_t wI;                 // fizzDomeWidth's whole px (1 or 2)
   float AwC, LhC, sWC, iWC;  // the cavity's own closing disc (its route's Ke rho r: semi-axis, capsule half-length, blend, 1 / AwC^2)
   float hand, act;           // the dome's share against today's masked bubble (FIZZ_DOME_HANDOFF_B; 1: none), the activation
   int16_t mq; int8_t mCls;   // today's masked bubble: its anchor qt (x = mq / FIZZ_MQ) and size class (-1: not masked)
@@ -6974,7 +6976,8 @@ static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f
   const float hx = (0.2f * (Ja * sh.F)) * r, hy = (0.25f * sh.rho) * r, ex2 = hx * hx + 0.25f, ey2 = hy * hy + 0.25f;
   dp.iex2 = 1 / ex2; dp.iey2 = 1 / ey2; dp.hAmp = 0.3f * (sh.q * fmn(1, (2 * (hx * hy)) * rsqrtApprox(ex2 * ey2)));
   dp.tR = fmn(0.45f, (0.18f * sh.rho) * r); dp.qW = sh.q; dp.cavK = 1 - FIZZ_CAVITY_FADE * sh.q; dp.popD = popD; dp.cLight = blickC;
-  dp.oIn = 0.5f - clampf(p.fizzDomeWidth, 1, 2); dp.tDark = (int16_t)(int)(clampf(p.fizzDomeDark, 0, 1) * 256 + 0.5f);   // (inside the cap: no wider support)
+  { const float Wd = clampf(p.fizzDomeWidth, 1, 2); dp.wI = (int8_t)(int)ffloor(Wd); dp.wF = Wd - dp.wI; }
+  dp.qO = fmn(1, 2 * sh.q); dp.mFx = fx; dp.tDark = (int16_t)(int)(clampf(p.fizzDomeDark, 0, 1) * 256 + 0.5f);   // (inside the cap: no wider support)
   // the support: every piece's reach (the cavity's AA 1 px, the waterline's and the dome's first-order distance 2 px)
   const float AwM = fmx(Aw, AwC), mk = masked ? 1.0f : 0.0f;   // (today's masked disc: within 1 px of the cavity's)
   const float oMax = fmx(fmx(axC * r + 1 + mk, oL + AwM + 2), oA + axA + 2), oMin = fmn(-axC * r - 1 - mk, oL - AwM - 2);
@@ -6999,7 +7002,7 @@ static inline float domeRecip(float x) { const float q = rsqrtApprox(x); return 
 // Today's masked bubble on one row (domeRows: maskRows's row set-up), for the dome's handoff: its mask row m (null: none
 // on this row) up to |FIZZ_MQ ix + base| <= xm, the wall's W256, the core's chord [c0, c1], the pinpoint's reach [p0, p1]
 // (its pixels and the veiled ones take maskPx's float tint, the rest maskRow's integer one) and its geometry at the
-// mask's anchor mfx.
+// centre before the mask's rounding mfx (its core and pinpoint; the coverage by the mask's anchor, base).
 struct DomeMask { const uint8_t *m; int base, xm, W256, tint256, c0, c1, p0, p1; float mfx, bdy2, bRem, bIn2, rbOut; };
 // One row of a floating foam bubble (domeRows; sim step 5's floating block): every piece composed, one write a pixel;
 // the row visits the union of its pieces' chords only. d: the cavity's disc (discOf, discRowOf's per-row fields: wallT
@@ -7007,7 +7010,7 @@ struct DomeMask { const uint8_t *m; int base, xm, W256, tint256, c0, c1, p0, p1;
 // dm today's masked bubble (null: none; its contribution x (1 - hand), the dome's cavity x hand). A pixel whose dry
 // pieces are all under 1e-3: the cavity's write alone, as discRowT. No division, no exact root per pixel (the core by its
 // chord, per row). Flash (few bubbles), noinline.
-static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, const DiscRow &d, const DomePlan &dp, float wallT0, uint16_t cLight, uint16_t cOut,
+static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, const DiscRow &d, const DomePlan &dp, float wallT0, float backK, uint16_t cLight, uint16_t cOut,
                                                const DomeMask *dm) {
   const float dy = d.dy, ady = fabsf(dy), Y = dy * dp.syC, Y2 = Y * Y, r = d.r, wallT = d.wallT, qW = dp.qW, hand = dp.hand;
   // the row's reach in o: the cavity's chord (today's masked disc: 1 px more), the waterline's box, the dome's box past Xa
@@ -7027,7 +7030,18 @@ static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, 
   const float dyL = fmx(0, ady - dp.Lh), dyL2 = dyL * dyL, dyC = fmx(0, ady - dp.LhC), dyC2 = dyC * dyC;
   // the core: dc^2 < kc^2 (discRowT's sqrt(dc^2) < kc without the root; per row its cy^2 and kc^2)
   const float cyq = Y - d.offY, cy2 = cyq * cyq, kc2 = d.core ? d.kc * d.kc : -1.0f;
-  for (int ix = ixa; ix <= ixb; ix++) {
+  if (ixa > ixb) return;
+  // the outline's band (sim step 5): covD(o) (1 - covD(o + Wd)), covD at o + wI (+ 1) the outward neighbours' on this row:
+  // the row runs inward (o falls) and keeps the last two covD (h[0]: o + 1, h[1]: o + 2), started on the pixels past its end
+  const int dir = dp.sd > 0 ? -1 : 1, ix0 = dir < 0 ? ixb : ixa, nPx = ixb - ixa;
+  float h[2] = {0, 0};
+  for (int k = dp.wI + (dp.wF > 0 ? 1 : 0); k >= 1; k--) {   // (the same expressions as covD below)
+    const float o = dp.sd * ((ix0 - dir * k) + 0.5f - d.fx), u = o - dp.oL;
+    float cW = domeCover(sqrtApprox(u * u + dyL2), dp.Aw);
+    if (dp.sW > 0) cW += (clampf(0.5f - domeDist(u, dy, dp.iW, dp.jW), 0, 1) - cW) * dp.sW;
+    h[k - 1] = fmx(clampf(0.5f - domeDist(o - dp.oA, dy, dp.iA, dp.jA), 0, 1) * clampf(o - dp.Xa + 0.5f, 0, 1), cW);
+  }
+  for (int n = 0, ix = ix0; n <= nPx; n++, ix += dir) {
     const float xr = ix + 0.5f - d.fx, o = dp.sd * xr, dx = xr * dp.sxC, d2 = dx * dx + Y2;
     // the waterline: its disc and its ring's stroke (the capsule's below a px of minor semi-axis); the cavity's own disc
     const float u = o - dp.oL, dS = sqrtApprox(u * u + dyL2);
@@ -7071,16 +7085,20 @@ static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, 
     // the dome (its outline, film, highlight) and the waterline ring, through dry air
     const float dA = domeDist(o - dp.oA, dy, dp.iA, dp.jA), clipA = clampf(o - dp.Xa + 0.5f, 0, 1), inA = clampf(0.5f - dA, 0, 1);
     const float covD = fmx(inA * clipA, covW);
-    const float aO = FIZZ_DOME_OUTLINE * qW * (inA - clampf(dp.oIn - dA, 0, 1)) * clipA * wallT0;
+    const float cW1 = h[dp.wI - 1], cWo = dp.wF > 0 ? cW1 + (h[dp.wI] - cW1) * dp.wF : cW1;   // covD at o + Wd
+    h[1] = h[0]; h[0] = covD;
+    float aO = FIZZ_DOME_OUTLINE * dp.qO * covD * (1 - cWo) * wallT0;
     const float uh = o - dp.oH, nh = uh * uh * dp.iex2 + dy * dy * dp.iey2;
     const float aF = 0.025f * qW * covD * wallT0, aH = dp.hAmp * fmx(0, 1 - nh) * covD * wallT0;
-    const float aR = qW * (0.35f + 0.35f * clampf(0.5f - u, 0, 1)) * sR * wallT0;
+    // the waterline ring: dark over a light back as the lid's rim (backK): its aR backK joins the outline's weight
+    const float aR0 = qW * (0.35f + 0.35f * clampf(0.5f - u, 0, 1)) * sR * wallT0, aR = aR0 * (1 - backK);
+    if (backK > 0) aO = 1 - (1 - aO) * (1 - aR0 * backK);
     const float aL = 1 - (1 - aF) * (1 - aH) * (1 - aR);
     uint16_t *const px = row + (x0 + step * ix);
     if (!(aO >= 1e-3f) && !(aL >= 1e-3f)) { if (a1 > 0) rowPxa(px, 0, c1, a1); continue; }   // the cavity alone: discRowT's write
-    const float wC = a1 * (1 - aO) * (1 - aL), wO = aO * (1 - aL), A = wC + wO + aL;
+    const float wL = aL * (1 - aO), wC = a1 * (1 - aO) * (1 - aL), wO = aO, A = wC + wO + wL;   // the dark over the light
     const uint16_t cX = wO > 0 ? (wC > 0 ? blend565(c1, cOut, wO * domeRecip(wC + wO)) : cOut) : c1;
-    rowPxa(px, 0, aL > 0 ? blend565(cX, cLight, aL * domeRecip(A)) : cX, A);
+    rowPxa(px, 0, wL > 0 ? blend565(cX, cLight, wL * domeRecip(A)) : cX, A);
   }
 }
 // The floating foam's gap in the front contact line (planFizz, after the bubbles are planned; sim fizzRimGap32): per row
@@ -7348,7 +7366,7 @@ void Tube::domeRows(const BubblePlan &b, int r0, int r1) {
       const uint8_t *const mk = look->mask + c.maskOff, *const wide = mk + c.dyl * c.xw;
       const float dyr = d.dy;
       const int dq = (int)(fabsf(dyr) * FIZZ_MDY + 0.5f), xm = dq < c.dyl ? wide[dq] : 255;
-      dm.m = xm != 255 ? mk + dq * c.xw : nullptr; dm.xm = xm; dm.base = FIZZ_MQ / 2 - dp.mq; dm.mfx = dp.mq * (1.0f / FIZZ_MQ);
+      dm.m = xm != 255 ? mk + dq * c.xw : nullptr; dm.xm = xm; dm.base = FIZZ_MQ / 2 - dp.mq; dm.mfx = dp.mFx;
       dm.W256 = pal.dryT[iy]; dm.tint256 = (int)(b.tintA * 256 + 0.5f); dm.bIn2 = c.bIn2; dm.rbOut = c.rbOut;
       dm.c0 = 1; dm.c1 = 0;
       if (c.core) { const float cy = dyr - b.offY, rem = c.kc * c.kc - cy * cy;
@@ -7360,7 +7378,7 @@ void Tube::domeRows(const BubblePlan &b, int r0, int r1) {
       dmp = &dm;
     }
     TCLIP(FB + iy * PANEL_W, PANEL_W);
-    domeRowT(FB + iy * PANEL_W, b.ixa, b.ixb, d, dp, wallT0, shF ? shade565(dp.cLight, shF[iy]) : dp.cLight,
+    domeRowT(FB + iy * PANEL_W, b.ixa, b.ixb, d, dp, wallT0, palCache->bandBackK[iy], shF ? shade565(dp.cLight, shF[iy]) : dp.cLight,
              dp.tDark > 0 ? blend565T(d.cRim, 0, dp.tDark) : d.cRim, dmp);   // the outline's colour (fizzDomeDark)
   }
 }
@@ -7518,6 +7536,9 @@ void Tube::planFizz(const Params &p, const FizzFrame &ff, float light) {
         BubblePlan &b = mp.bub[mp.nBub++]; const FizzBody *const bd = vb ? &body[k] : nullptr;
         const float fx = planBubble(fizz[k], p, ff, b, bd);
         if (fl.phys > 0) planBubbleLit(fizz[k], p, ff, b, bd, fx, k);   // fizzPhys: lit where it is
+        // by its mask (x on 1 / FIZZ_MQ px): its core and pinpoint stay at the centre before the rounding (Astra impl3
+        // finding 4: a snapped core turned whole dark rim pixels into background); maskRows reads them as b.fx + offset
+        if (b.cls >= 0 && fl.masks) { const float res = fx - b.fx; b.offX += res; if (b.blick) b.bX += res; }
       }
   if (mp.nDome && lid.on) fizzRimGap(fl, mp, H, fizzSurf);   // the domes at the front line break its rim (lidDraw)
 #if TILE_RENDER
