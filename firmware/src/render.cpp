@@ -5903,11 +5903,12 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
       const LidLawState &ls = *lidLaw;
       const float xw = wallX(ry, xe, tanR, capR) - capR.k * (capR.h - capR.cap), ring = xw - lidK * ls.rk.sB0, sF = ls.sF[ry];
       if (fabsf(ry - lidYc) <= lidR) {   // inside the bore: front and back line
-        // the back line, never behind the home profile; rolled sideways it leads the front line's skew by tanR dY (sim)
-        const float sB = ls.sB[ry] + tanR * ls.dY[ry];
-        const float xb = fmx(exL, ring + lidK * sB);
-        const float w = fmn((lidK * fmx(0, sB - sF)) * lidEnd, fmx(0, xb - exL));   // the lid: what is left of the body
-        ex = xb - w; strokeR[ry] = w;
+        const float xb = fmx(exL, ring + lidK * ls.sB[ry]);   // the back line, never behind the home profile
+        const float w = fmn((lidK * fmx(0, ls.sB[ry] - sF)) * lidEnd, fmx(0, xb - exL));   // the lid: what is left of the body
+        // rolled sideways the back line leads the front line's skew by tanR dY (sim lidRows dY), with the lid's fades; the
+        // front line (the body's edge) stays where it is
+        const float roll = (lidK * (tanR * ls.dY[ry])) * lidEnd;
+        ex = xb - w; strokeR[ry] = fmx(0, w + roll);
       } else {   // past the bore (seen through the glass only): no lid, the body's edge the front line carried outward
         ex = fmx(exL, ring + lidK * (ls.rk.sFr + (sF - ls.rk.sFr) * lidEnd)); strokeR[ry] = 0;
       }

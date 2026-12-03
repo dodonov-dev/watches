@@ -1335,3 +1335,4 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 ## 2026-12-03 surface corrections (surface-corrections)
 - Sim manual `across` tilt (URL / slider) in the desk view fades the lid out entirely (master too): the browser can't show the lid under a sideways roll; checked via `check_board_render.py --angle/--back-tilt --tolerance -1 --out` PNGs instead. Find why the manual pose kills lidT/lidK.
 - Lid tilt: the front line's skew stays tanA·b (screen rows); physically it is tan φ·Y_F (~0.89 b at b = 12 through 6 px glass). The back line's extra lead is calibrated against it, so only the overall tilt gain is approximate.
+- Review tooling: `check_lid_law.py` numerical checks pass here, but LeakSanitizer aborts under the sandbox's ptrace setup; rerun the sanitizer stage outside that environment.

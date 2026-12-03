@@ -2591,11 +2591,12 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
       const xw = F(F(wallX(ry, xe, tanR, p, capR, capK)) - F(F(capK) * F(F(capR.h) - F(capR.cap))));
       const ring = F(xw - F(lidK * lidRw.sB0)), sF = lidRw.sF[ry];
       if (F(Math.abs(F(ry - lidYc))) <= lidR) {   // inside the bore: front and back line
-        // the back line, never behind the home profile; rolled sideways it leads the front line's skew by tanR dY (lidRows dY)
-        const sB = F(lidRw.sB[ry] + F(tanR32 * lidRw.dY[ry]));
-        const xb = Math.max(exL32, F(ring + F(lidK * sB)));
-        const w = Math.min(F(F(lidK * Math.max(0, F(sB - sF))) * lidEnd), Math.max(0, F(xb - exL32)));   // the lid: what is left of the body
-        ex = F(xb - w); lidH[ry] = w;
+        const xb = Math.max(exL32, F(ring + F(lidK * lidRw.sB[ry])));   // the back line, never behind the home profile
+        const w = Math.min(F(F(lidK * Math.max(0, F(lidRw.sB[ry] - sF))) * lidEnd), Math.max(0, F(xb - exL32)));   // the lid: what is left of the body
+        // rolled sideways the back line leads the front line's skew by tanR dY (lidRows dY), with the lid's fades; the front
+        // line (the body's edge) stays where it is
+        const roll = F(F(lidK * F(tanR32 * lidRw.dY[ry])) * lidEnd);
+        ex = F(xb - w); lidH[ry] = Math.max(0, F(w + roll));
       } else {   // past the bore (seen through the glass only): no lid, the body's edge the front line carried outward
         ex = Math.max(exL32, F(ring + F(lidK * F(lidRw.sFr + F(F(sF - lidRw.sFr) * lidEnd)))));
         lidH[ry] = 0;
