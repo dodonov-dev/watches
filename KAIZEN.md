@@ -1331,3 +1331,7 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - `mkplate_merge.py` STL:/ENF:/SET: names go into the 3mf XML unescaped (`E&H` gives invalid metadata); escape them.
 - `docs/edge-shade-session/scripts/*` (archived) hardcode the removed `watches-edge-shade` worktree path.
 - `cad/desk/make_plate.py`'s template `_7_plate_roly_poly_pebble.3mf` (round 7, untracked until this merge) could be replaced by the tracked `_7_..._ringE.3mf` if their print settings agree.
+
+## 2026-12-03 surface corrections (surface-corrections)
+- Sim manual `across` tilt (URL / slider) in the desk view fades the lid out entirely (master too): the browser can't show the lid under a sideways roll; checked via `check_board_render.py --angle/--back-tilt --tolerance -1 --out` PNGs instead. Find why the manual pose kills lidT/lidK.
+- Lid tilt: the front line's skew stays tanA·b (screen rows); physically it is tan φ·Y_F (~0.89 b at b = 12 through 6 px glass). The back line's extra lead is calibrated against it, so only the overall tilt gain is approximate.

@@ -1347,6 +1347,8 @@ export function fizzTestInputs(i: number, len: number, exposed: number, shift: n
 }
 /** Half-height of the surface blick's row tent as a fraction of the tube height (firmware BLICK_H). */
 const BLICK_H = 0.18;
+/** What a darkening surfaceTone of -1 leaves of the surface colour (firmware TONE_DARK): the colour scaled, its hue kept. */
+const TONE_DARK = 0.35;
 
 /** Bubbles a column of `len` px holds: `fizzCount` is the count for a full tube; density stays constant as the
  *  column shortens. Shake nucleates bubbles: up to 2x with agitation, shrinking back as it decays. Past the
@@ -2580,6 +2582,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
     key[0] = kT; key[1] = kD; key[2] = p.contactAngle; key[3] = p.liquidTransparency; key[4] = lidR; key[5] = lidYc; key[6] = H;
     lidK = lidFade(p, state.backTilt);   // the presentation's bounded fade / gain: the rows are the keyed pose's px
   }
+  const tanR32 = F(tanR);
   for (let ry = 0; ry < H; ry++) {
     let ex: number, exS: number;   // exS: the home profile the stepper's surfL takes (the lid's: float32, as the front line's bound)
     const exL = p.freeLiquid ? edgeXL(ry, xs, tanL, p, capL, capKL) : 0;
@@ -2588,8 +2591,10 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
       const xw = F(F(wallX(ry, xe, tanR, p, capR, capK)) - F(F(capK) * F(F(capR.h) - F(capR.cap))));
       const ring = F(xw - F(lidK * lidRw.sB0)), sF = lidRw.sF[ry];
       if (F(Math.abs(F(ry - lidYc))) <= lidR) {   // inside the bore: front and back line
-        const xb = Math.max(exL32, F(ring + F(lidK * lidRw.sB[ry])));   // the back line, never behind the home profile
-        const w = Math.min(F(F(lidK * Math.max(0, F(lidRw.sB[ry] - sF))) * lidEnd), Math.max(0, F(xb - exL32)));   // the lid: what is left of the body
+        // the back line, never behind the home profile; rolled sideways it leads the front line's skew by tanR dY (lidRows dY)
+        const sB = F(lidRw.sB[ry] + F(tanR32 * lidRw.dY[ry]));
+        const xb = Math.max(exL32, F(ring + F(lidK * sB)));
+        const w = Math.min(F(F(lidK * Math.max(0, F(sB - sF))) * lidEnd), Math.max(0, F(xb - exL32)));   // the lid: what is left of the body
         ex = F(xb - w); lidH[ry] = w;
       } else {   // past the bore (seen through the glass only): no lid, the body's edge the front line carried outward
         ex = Math.max(exL32, F(ring + F(lidK * F(lidRw.sFr + F(F(sF - lidRw.sFr) * lidEnd)))));
@@ -2828,9 +2833,10 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
   // the inner shoulder uses the body colour so the surface has depth across its width.
   const liquid888 = scale(hexToRgb(p.liquid), p.brightness * p.liquidBright);
   const lensC = q(mix(liquid888, hi888, 0.55));
-  // surfaceTone target: the deep liquid colour (darker) or the highlight (lighter); tone() shifts a colour toward it
+  // surfaceTone target: black (darker: the colour scaled to TONE_DARK at -1, hue kept) or the highlight (lighter); tone()
+  // shifts a colour toward it
   const darkC = q(scale(liquid888, 0.35));   // deep liquid colour: the dark tone target, and the unlit stroke's shade
-  const toneC = p.surfaceTone < 0 ? darkC : hiC, toneK = Math.min(1, Math.abs(p.surfaceTone));
+  const toneC = p.surfaceTone < 0 ? 0 : hiC, toneK = Math.min(1, Math.abs(p.surfaceTone)) * (p.surfaceTone < 0 ? 1 - TONE_DARK : 1);
   const tone = (c: number): number => toneK > 0 ? blend565(c, toneC, toneK) : c;
   const toneS = (c: number, ry: number): number => toneK > 0 ? blend565(c, shadeRow(toneC, ry), toneK) : c;   // toward the row's shaded tone (mixes of shaded colours)
   const rowKs = new Float32Array(H);

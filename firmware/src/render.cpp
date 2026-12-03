@@ -338,6 +338,7 @@ TUBE_IRAM static void __attribute__((noinline)) traceFillRow(uint16_t *row, cons
   }
 }
 static inline int alphaT(float t) { return (int)(t * 256 + 0.5f); }
+static constexpr float TONE_DARK = 0.35f;   // what a darkening surfaceTone of -1 leaves of the surface colour (sim TONE_DARK)
 // Sheared dry residue of one strip row over [x0, x1) (drawTube step 3d): the imminent smear past an edge's
 // wet reach, sampled sh * w back (w = 1 - smoothstep(out * invZ), out = px outward of the edge at e),
 // linear between columns, tinted as the general zone loop does these pixels, where the midpoint share is
@@ -511,7 +512,8 @@ struct LidLawState { LidLaw law; float key[4]; float pb; float q[TUBE_HEIGHT_MAX
                      // and the lid rows' run (buildWetShare; sim lidOff16 / lidOffMax / wetRunL)
                      int16_t off[PANEL_W]; int16_t runL[PANEL_W + 1]; int offMax;
                      float cov[PANEL_W];   // cov: the lid rows' fractional overlap per column (sim lidCov)
-                     float uS[TUBE_HEIGHT_MAX]; };   // the meniscus seen from below: its band's height per row (sim lidRows uS)
+                     float uS[TUBE_HEIGHT_MAX];   // the meniscus seen from below: its band's height per row (sim lidRows uS)
+                     float dY[TUBE_HEIGHT_MAX]; };   // the back line's extra lead per unit of sideways skew (sim lidRows dY)
 struct BandVeil {
   float sR, sL, bR, bL, veilA, pullR, pullL;   // surface fronts, band widths, FOAM_VEIL x stroke opacity, pulls
   float pR, pL, hw, bkR, bkL, rmR, rmL, ivR, ivL;   // the band's profiles in the bubble's columns, its overlap into the body, blick / rim weights, 1 / (width + hw)
@@ -5545,7 +5547,8 @@ void Tube::buildRowCache(const Params &p, uint32_t gen) {
   RGB liquid888 = scale(hexToRgb(p.liquid), p.brightness * p.liquidBright);
   rc.lensC = q(mix(liquid888, hi888, 0.55f));
   rc.darkC = q(scale(liquid888, 0.35f));
-  rc.toneC = p.surfaceTone < 0 ? rc.darkC : rc.hiC; rc.toneT = alphaT(fmn(1, fabsf(p.surfaceTone)));
+  // surfaceTone: a darker surface is its own colour scaled (to TONE_DARK at -1, hue kept), a lighter one goes to the highlight
+  rc.toneC = p.surfaceTone < 0 ? (uint16_t)0 : rc.hiC; rc.toneT = alphaT(fmn(1, fabsf(p.surfaceTone)) * (p.surfaceTone < 0 ? 1 - TONE_DARK : 1));
 }
 
 void Tube::applyLens(const Params &p) {
@@ -5885,7 +5888,7 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
     if (!(ls.key[0] == kT && ls.key[1] == kD && ls.key[2] == p.contactAngle && ls.key[3] == p.liquidTransparency && ls.keyG[0] == lidR &&
           ls.keyG[1] == lidYc && ls.keyG[2] == (float)H)) {
       lidLawBuild(ls.law, kT, kD, p.contactAngle, p.liquidTransparency, lidYc > lidR ? lidYc / lidR : 1.0f);
-      lidRowsBuild(ls.sF, ls.sB, ls.q, ls.glR, H, ls.rk, ls.law, kT, kD, lidR, lidYc, ls.uS);
+      lidRowsBuild(ls.sF, ls.sB, ls.q, ls.glR, H, ls.rk, ls.law, kT, kD, lidR, lidYc, ls.uS, ls.dY);
     }
     ls.key[0] = kT; ls.key[1] = kD; ls.key[2] = p.contactAngle; ls.key[3] = p.liquidTransparency;
     ls.keyG[0] = lidR; ls.keyG[1] = lidYc; ls.keyG[2] = (float)H;
@@ -5900,8 +5903,10 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
       const LidLawState &ls = *lidLaw;
       const float xw = wallX(ry, xe, tanR, capR) - capR.k * (capR.h - capR.cap), ring = xw - lidK * ls.rk.sB0, sF = ls.sF[ry];
       if (fabsf(ry - lidYc) <= lidR) {   // inside the bore: front and back line
-        const float xb = fmx(exL, ring + lidK * ls.sB[ry]);   // the back line, never behind the home profile
-        const float w = fmn((lidK * fmx(0, ls.sB[ry] - sF)) * lidEnd, fmx(0, xb - exL));   // the lid: what is left of the body
+        // the back line, never behind the home profile; rolled sideways it leads the front line's skew by tanR dY (sim)
+        const float sB = ls.sB[ry] + tanR * ls.dY[ry];
+        const float xb = fmx(exL, ring + lidK * sB);
+        const float w = fmn((lidK * fmx(0, sB - sF)) * lidEnd, fmx(0, xb - exL));   // the lid: what is left of the body
         ex = xb - w; strokeR[ry] = w;
       } else {   // past the bore (seen through the glass only): no lid, the body's edge the front line carried outward
         ex = fmx(exL, ring + lidK * (ls.rk.sFr + (sF - ls.rk.sFr) * lidEnd)); strokeR[ry] = 0;
