@@ -2488,6 +2488,26 @@ const srgbEnc = (l: number): number => l <= 0.0031308 ? 12.92 * l : 1.055 * Math
 for (let i = 0; i <= 256; i++) FILM_PHI[i] = Math.floor(256 * (1 - Math.sqrt(1 - i / 256)) + 0.5);
 for (let v = 0; v < 256; v++) FILM_LG[v] = Math.min(4095, Math.floor(-Math.log2(srgbLin(Math.max(1, v) / 255)) * 256 + 0.5));
 for (let m = 0; m < 4096; m++) FILM_EX[m] = Math.floor(255 * srgbEnc(Math.pow(2, -m / 256)) + 0.5);
+/** The fizz's dark targets (impl3 step 2, model A of docs/fizz-meniscus/astra-model4-dark-overlap-tone.md; firmware
+ *  fizzDarkTargets): [D_wet, D_air] as RGB565. E = 0.03 I_room, the room's dark share (I_room: white through the panel
+ *  dimmer, linear); D_air = E, the dry cap's outline (no bulk absorption); D_wet = [(1 − β) E + β B] T^ℓ per channel, the
+ *  submerged dark (cores, the cavity) seeing that environment through the liquid: B the tube back (panel-dimmed, linear),
+ *  T = t + (1 − t) L (L the liquid's linear colour, t its transparency), β 0.35, ℓ 2 bore diameters. Artistic
+ *  approximations of the missing reflected-ray geometry; per look, no power in a pixel loop. */
+export function fizzDarkTargets(p: Params): [number, number] {
+  const E = 0.03 * srgbLin(Math.max(0, Math.min(1, p.brightness))), t = Math.max(0, Math.min(1, p.liquidTransparency));
+  const L = hexToRgb(p.liquid), B = scale(hexToRgb(p.tubeBack), p.brightness);
+  const wet = [0, 1, 2].map((c) => {
+    const T = t + (1 - t) * srgbLin(L[c] / 255), Bl = srgbLin(Math.max(0, Math.min(255, B[c])) / 255);
+    return 255 * srgbEnc((0.65 * E + 0.35 * Bl) * (T * T));
+  }) as [number, number, number];
+  const a = 255 * srgbEnc(E);
+  return [q(wet), q([a, a, a])];
+}
+/** Channelwise min of two RGB565 colours (the submerged dark never lightens: min(X, D_wet)). */
+const min565 = (a: number, b: number): number => Math.min(a & 0xf800, b & 0xf800) | Math.min(a & 0x07e0, b & 0x07e0) | Math.min(a & 0x1f, b & 0x1f);
+/** The framebuffer's pixel (0 off the panel: nothing is written there). */
+const fbAt = (x: number, y: number): number => x < 0 || y < 0 || x >= PANEL_W || y >= PANEL_H ? 0 : fb[y * PANEL_W + x];
 /** One channel of D^(1−f)·C^f, f = fT / 256 (0 < fT < 256), from the channels' Q8 logs. */
 function filmMix(lgD: number, lgC: number, fT: number): number {
   return FILM_EX[(lgD * (256 - fT) + lgC * fT + 128) >> 8];
@@ -3197,6 +3217,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
   if (p.fizz) {
     const mag = lensMagRows(H, p);
     const blickC = q(scale([255, 255, 255], p.brightness));   // pinpoint: neutral white through the panel dimmer only
+    const [dWet, dAir] = fizzDarkTargets(p);   // model A: the submerged dark (cores, cavity) and the dry cap's outline
     // Highlight row (continuous, from the light angle): the core shifts away from it, the pinpoint toward it.
     const yHi = (H - 1) / 2 * (1 - Math.sin((s.light * Math.PI) / 180));
     const lxS = -0.7, lxSign = mir ? -1 : 1;   // light from screen-left; the liquid frame is mirrored under remaining
@@ -3418,7 +3439,8 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
           if (wallT0 <= 0) continue;
           const cRimD = shadeRow(KT >= 0 ? blend565T(pal.rows[iy], blend565T(pal.bubbleRimRows[iy], rimLit, physT), KT)
             : depthK < 1 ? blend565(pal.rows[iy], pal.bubbleRimRows[iy], depthK) : pal.bubbleRimRows[iy], iy);
-          const cBlickR = shadeRow(cBlickD, iy), cLight = shadeRow(blickC, iy), cOut = tDark > 0 ? blend565T(cRimD, 0, tDark) : cRimD;
+          const cBlickR = shadeRow(cBlickD, iy), cLight = shadeRow(blickC, iy), cOut = tDark > 0 ? blend565T(cRimD, shadeRow(dAir, iy), tDark) : cRimD;
+          const cWetR = shadeRow(dWet, iy);
           const dy = (iy + 0.5 - f.y) * m, Y = dy * syC, backK = backKs[iy];
           const covDAt = (oo: number): number => {   // the silhouette's coverage at o = oo (as covD below)
             const uu = oo - oL, dSo = Math.sqrt(uu * uu + Math.max(0, Math.abs(dy) - Lh) ** 2);
@@ -3446,8 +3468,9 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
               let g = 0;
               if (blick) { const ex = dx - bX, ey = Y - bY; g = blickK * Math.max(0, Math.min(1, rb + 0.5 - Math.sqrt(ex * ex + ey * ey))); }
               if (inCore) {
-                if (g > 0) { const w = g + tintA * (1 - g); cC1 = tintA > 0 ? blend565T(0, cBlickR, opacityT(g / w)) : cBlickR; cOld = tintA > 0 ? blend565(0, cBlickR, g / w) : cBlickR; a1 = cov * w; }
-                else if (tintA > 0) { cC1 = cOld = 0; a1 = cov * tintA; }
+                const cD = tintA > 0 ? min565(fbAt(mapX(ix + xsI), y0 + iy), cWetR) : 0;   // the submerged dark: min(X, D_wet)
+                if (g > 0) { const w = g + tintA * (1 - g); cC1 = tintA > 0 ? blend565T(cD, cBlickR, opacityT(g / w)) : cBlickR; cOld = tintA > 0 ? blend565(cD, cBlickR, g / w) : cBlickR; a1 = cov * w; }
+                else if (tintA > 0) { cC1 = cOld = cD; a1 = cov * tintA; }
               } else { cC1 = g > 0 ? blend565T(cRimD, cBlickR, opacityT(g)) : cRimD; cOld = g > 0 ? blend565(cRimD, cBlickR, g) : cRimD; a1 = cov; }
             }
             // the dome, its film and highlight, the waterline ring (dry air)
@@ -3477,7 +3500,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         if (wallT <= 0) continue;
         const cRimD = shadeRow(KT >= 0 ? blend565T(pal.rows[iy], blend565T(pal.bubbleRimRows[iy], rimLit, physT), KT)
           : depthK < 1 ? blend565(pal.rows[iy], pal.bubbleRimRows[iy], depthK) : pal.bubbleRimRows[iy], iy);
-        const cBlickR = shadeRow(cBlickD, iy);   // the centre row's pinpoint in this row's shade
+        const cBlickR = shadeRow(cBlickD, iy), cWetR = shadeRow(dWet, iy);   // the centre row's pinpoint in this row's shade
         for (let ix = Math.floor(fxD - r - 1); ix <= Math.ceil(fxD + r); ix++) {
           const dx = (ix + 0.5 - fxD) * sxS, dy = (iy + 0.5 - f.y) * m;   // dx in the bubble's frame (sxS: the surface image's squash)
           const d = Math.sqrt(dx * dx + dy * dy);
@@ -3494,8 +3517,10 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
             // neutral room light, panel-dimmed, depth-tinted) or the dark tint is laid over, one write, nothing at tint 0.
             // Pinpoint and tint fused: out = bg·(1 − A) + blick·cov·g with A = cov·(g + tint·(1 − g)), as one blend of
             // blick·g/(g + tint·(1 − g)) at A — no untinted hole under the pinpoint's AA fringe (a division only there).
-            if (g > 0) { const w = g + tintA * (1 - g); pxa(mapX(ix + xsI), y0 + iy, tintA > 0 ? blend565(0, cBlickR, g / w) : cBlickR, cov * w); }
-            else if (tintA > 0) pxa(mapX(ix + xsI), y0 + iy, 0, cov * tintA);
+            // The tint's target: min(X, D_wet) (model A), the dark the bubble mirrors through the liquid, never lighter.
+            const cD = tintA > 0 ? min565(fbAt(mapX(ix + xsI), y0 + iy), cWetR) : 0;
+            if (g > 0) { const w = g + tintA * (1 - g); pxa(mapX(ix + xsI), y0 + iy, tintA > 0 ? blend565(cD, cBlickR, g / w) : cBlickR, cov * w); }
+            else if (tintA > 0) pxa(mapX(ix + xsI), y0 + iy, cD, cov * tintA);
             continue;
           }
           pxa(mapX(ix + xsI), y0 + iy, g > 0 ? blend565(cRimD, cBlickR, g) : cRimD, cov);
