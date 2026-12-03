@@ -1,0 +1,15 @@
+PEBBLE MAGNETS 3 x 1 (pebble_mag3.py, 2026-12-03; user: the 2 x 1 were hard to handle)
+[m] measured on the meshes. Holes D3.1 x 1.2 (magnet D3.0 x 1.0, glue room as before), the 4 spots moved 0.5 further inside along the rim's inward normal, bosses D4.7 x 3.0 (were D3.7), old holes filled
+the front pair also 1.0 along the rim towards the side walls (clear of the buttons' way in)
+spot          old (x, y)          new (x, y)          wall round the hole: shell at z 0.6, lid at the hole's floor (2D), lid in 3D (its rounded edge): old -> new
+              ( -21.85,  47.93)   ( -21.50,  47.58)   0.80 -> 0.80, 0.83 -> 0.83, 0.44 -> 0.44
+              ( -19.78,   8.43)   ( -20.40,   9.36)   0.80 -> 0.80, 0.83 -> 0.79, 0.44 -> 0.42
+              (  19.78,   8.43)   (  20.40,   9.36)   0.80 -> 0.80, 0.83 -> 0.79, 0.44 -> 0.42
+              (  21.85,  47.93)   (  21.50,  47.57)   0.80 -> 0.80, 0.83 -> 0.83, 0.44 -> 0.44
+shell         pebble-E-shell-relief-N1-mag3.stl: +44.2 mm3, one piece, nothing outside the old shell's hull; pebble-E-shell-relief-N1.stl unchanged
+lid           pebble-E-lid-mag3.stl: holes 1.2 deep from its inner face over its rounded edge (3D wall above); pebble-C-lid.stl unchanged
+bosses        smallest gap seated / on the way in (slid back down the face up to 110), old bosses on the way in: dummy-adapter.stl 12.41 / 12.05, 11.92; dummy-board.stl 11.23 / 1.37, 1.25; dummy-button-boot.stl 20.00 / 0.37, 0.25; dummy-button-rst.stl 20.00 / 0.37, 0.25; dummy-button-slide.stl 20.00 / 0.37, 0.25; dummy-fork.stl 3.38 / 3.23, 4.27; dummy-glass.stl 12.71 / 2.47, 2.33; dummy-plug-i2c.stl 20.00 / 3.16, 4.00; dummy-plug-j5.stl 20.00 / 3.16, 4.00; dummy-plug-rtc.stl 20.00 / 0.00, 0.00; dummy-plug-uart.stl 20.00 / 3.16, 4.00; dummy-rod-l.stl 20.00 / 6.54, 5.78; dummy-rod-r.stl 20.00 / 6.54, 5.78; ribs.stl 10.53 / 10.53, 12.06; stops.stl 8.79 / 8.79, 8.36 (RTC plug: crosses the old holes too, so it goes on after the board)
+plates        _30_plate_pebble_E_N1_mag3_fork.3mf (= _18 with this shell: seam paint 3885 of 3895, fork as it was); _31_plate_pebble_E_lid_mag3_flipped.3mf (= _11 with this lid, flipped)
+not updated   pebble-E-shell-relief-W.stl, pebble-E-shell.stl (smooth), smooth.py's own magnet numbers (still 2 x 1)
+sliced        (Bambu Studio 2.9.1 CLI, 2026-12-03) _30: 8 h 44 min, 74.4 g, supports only the slot-top trees (touch z 87.4..88.3), as _18;
+              _31: 35 min, 6.8 g, no supports

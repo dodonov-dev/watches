@@ -1,0 +1,6 @@
+Sliced 2026-12-03, after Astra round 2 (Bambu Studio 2.9.1 flatpak CLI, one at a time, the plates' own settings, 0.08 layers):
+  _27 pebble cut shell (3 x 1 magnets) + fork   8 h 43 min, 74.1 g, no colour change; supports: the slot-top trees only (touch z 87.4..88.3)
+  _28 roly-poly cut body                         6 h 26 min, 65.8 g; supports: the slot-top trees only
+  _29 both inserts, translucent                  19 min, 1.1 g, no supports
+Posts (round 1, by G-code layer plots: gcode-layers.png) print as short single-line walls in their holes; Astra's round 2
+overlay: on both housings all eight first overhang extrusions land on an earlier post bead across the designed gap.

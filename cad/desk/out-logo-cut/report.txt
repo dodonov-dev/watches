@@ -1,0 +1,29 @@
+LOGO CUT (logo_cut.py, 2026-12-03): E+H cut through the wall of dark bodies, one translucent insert pressed in from inside
+insert: letters less 0.1 a side (+0.2 at their tops), plate 0.6 thick = letters' box + 1.0 (R 1.0) less 0.1 (+0.2 at its top); posts 0.6 wide, 0.3 short of the outer face, through to the inner, 0.12 under the overhang (v)
+[m] measured on the meshes; w along the logo's axis n (0 = the tangent plane at the logo's centre, - = inward)
+
+pebble  (pebble-E-shell-relief-N1-mag3.stl)
+  hole        2 pieces of wall taken, 169.6 mm3; wall at the letters w 0.003..-1.686
+  wall        over the plate: outer w -0.361..0.003, inner w -1.686..-1.686; plate: back flat at w -2.286, front on the inner face
+  post        E lower arm tip           1.90 mm3, 2.38 tall (v), 1.37 deep (w)
+  post        E upper arm, left tip     1.94 mm3, 2.37 tall (v), 1.37 deep (w)
+  post        E upper arm, right tip    1.97 mm3, 2.37 tall (v), 1.39 deep (w)
+  post        H top notch (island)      1.93 mm3, 2.35 tall (v), 1.37 deep (w)
+  insert      246.8 mm3 (0.30 g); letters 1.33..1.69 long; face flush within 1.1e-07 (556 rays); the plate bears on 61 of the 61 mm2 round the letters
+  fit         letters to the hole's sides 0.100 (CLR 0.1); insert to the body 0.000; printed plate down: steepest overhang 0.0 deg
+  room        dummy-board.stl 5.50, dummy-glass.stl 1.68, dummy-fork.stl 11.26  (smallest gap from the seated insert)
+  plate       653478 faces, seam paint kept on 3885 of 3895 triangles
+
+rolypoly  (body.stl)
+  hole        2 pieces of wall taken, 229.3 mm3; wall at the letters w 0.004..-3.033
+  wall        over the plate: outer w -1.016..0.028, inner w -3.332..-2.162; plate: back flat at w -3.932, front on the inner face
+  post        E lower arm tip           2.71 mm3, 2.38 tall (v), 1.97 deep (w)
+  post        E upper arm, left tip     2.71 mm3, 2.37 tall (v), 1.95 deep (w)
+  post        E upper arm, right tip    2.71 mm3, 2.37 tall (v), 1.91 deep (w)
+  post        H top notch (island)      2.72 mm3, 2.35 tall (v), 1.98 deep (w)
+  insert      442.9 mm3 (0.54 g); letters 1.15..3.36 long; face flush within 7.1e-15 (556 rays); the plate bears on 61 of the 61 mm2 round the letters
+  fit         letters to the hole's sides 0.100 (CLR 0.1); insert to the body 0.000; printed plate down: steepest overhang 0.1 deg
+  room        dummy-board.stl 7.69, dummy-cell.stl 15.59, dummy-glass.stl 7.95, fork.stl 10.54  (smallest gap from the seated insert)
+  plate       149224 faces, seam paint kept on 0 of 0 triangles
+
+roly-poly pocket body (glow-through, light bodies): keeper body - round 8's pocket = -248.1 mm3; skin at the logo's centre 1.007  -> to-print/rolypoly-r8-body-pocket.stl (no plate)
