@@ -26,7 +26,7 @@ cd cad/desk/concept/pebble-amoled && ~/.venvs/cad/bin/python relief_small.py ../
 | Guard rails | As the big seat's: inner face \|x\| 12.40 (case + 0.15), 3.0 over the floor, 0.6 lead-in, filling the front corners to the side wall (+0.4 into it), s 8.0..71.46; lower end under-sloped 29.5° to the face, its inner face flared out 0.8 over the lowest 4 (the board's top enters there). `out-amoled/guards.stl`, inside the cavity: the relief is untouched |
 | Corner steps | The board's bottom support (replaces the lid pins, which needed glue): \|x\| 7.6..12.4 (outside the logo), 1.0 over the floor, flat top 0.05 under the case (s 13.66), 2.0 ramp below. The board's lower end rides 1.0 back over them (the tilt it already needs at the rim) and clicks forward; the tongues hold it. In the light shell the stencil pocket's 45° flare trims them to \|x\| 8.2..12.4 at the top |
 | USB-C | Slot 11 × 5.5 in the lid side, 2.5 above the rim |
-| Lid | 4 magnets D2 × 1 (holes D2.1 × 1.2), axes 3.8 inside the rim (the big one: 2.3); the front pair at −45° (−60° would come within 0.2 of the channel). The lid's underside curls up toward the edge, so only 0.80 covers each lid pocket (shell: 2.75). No pins any more (2026-12-04): the corner steps carry the board |
+| Lid | 4 magnets D3 × 1 (holes D3.1 × 1.2, as the big pebble's mag3 on translucent-logos; D2 × 1 until 2026-12-04), axes 4.3 inside the rim (were 3.8; the big one: 2.3 + 0.5), bosses R 2.35; the front pair at −45° (−60° would come within 0.2 of the channel). The lid's underside curls up toward the edge, so only 0.80 covers each lid pocket (shell: 2.75). No pins any more (2026-12-04): the corner steps carry the board |
 
 ## Logo versions
 

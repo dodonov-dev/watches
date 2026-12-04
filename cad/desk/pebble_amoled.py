@@ -16,7 +16,9 @@ Built on meshes (manifold3d), body frame as smooth.py (x across, t inwards from 
                        bump with its land at the tip and a 45 deg ramp below; a 45 deg corbel below each rail (as the big
                        ribs'), starting high enough to clear BOOT / RST; the slit's top a 45 deg roof (no bridge)
   USB-C slot           PEBBLE["USB_SLOT"] at real size (the extension's socket end): 11 x 5.5, 2.5 above the rim
-  magnets              real size (D2 x 1): holes MAG_DEPTH inside the small rim outline, bosses R BOSS_R, as the big one's
+  magnets              real size (D3 x 1, as the big one's pebble_mag3.py: the 2 x 1 were hard to handle): holes D3.1 x 1.2,
+                       their axes pushed inside the small rim outline until the lid and shell keep MAG_COVER, bosses R
+                       BOSS_R (the big one's + 0.5, as mag3)
   guard rails, steps   the big seat's side rails along the case's sides (|x| 12.4, 3.0 over the floor, lead-in), filling the
                        front corners to the side wall; two corner steps (|x| 7.6..12.55, outside the logo) 1.0 over the floor
                        with their flat top 0.05 under the case: the board's lower end rides back over them and clicks
@@ -94,7 +96,8 @@ STEP = dict(h=1.0, clr=0.05, x0=7.6, ramp=2.0)              # two corner steps o
                                                             # underside ramp rises h over `ramp`. The board clicks over them:
                                                             # its lower end rides h back (the tilt it already needs at the rim)
 USB_SLOT = sm.PEBBLE["USB_SLOT"]
-MAG_DEPTH, BOSS_R, BOSS_H = sm.PEBBLE["MAG_DEPTH"], sm.PEBBLE["BOSS_R"], sm.PEBBLE["BOSS_H"]
+MAG_DEPTH, BOSS_R, BOSS_H = sm.PEBBLE["MAG_DEPTH"], sm.PEBBLE["BOSS_R"] + 0.5, sm.PEBBLE["BOSS_H"]
+MAG_D, MAG_H = 3.0, 1.0                                     # user 2026-12-04: as the big pebble's mag3 (was hw.MAG_D 2.0)
 MAG_PHI = (-45.0, sm.PEBBLE["MAG_PHI"][1])                    # the front pair further round than the big one's -60: 3.8 inside
                                                              # the rim (MAG_COVER), at -60 they come within 0.2 of the board channel
 MAG_COVER = (0.8, 1.0)                                       # material between a magnet hole and the outside, at least: lid
@@ -253,7 +256,7 @@ Pr = m.shape.section(0.0, 150) * K
 d = np.roll(Pr, -1, axis=0) - np.roll(Pr, 1, axis=0)
 nrm = np.c_[d[:, 1], -d[:, 0]]; nrm /= np.linalg.norm(nrm, axis=1)[:, None]
 ang = np.degrees(np.arctan2(nrm[:, 1], nrm[:, 0]))
-hole_r, hole_h = (hw.MAG_D + hw.MAG_CLR_D) / 2, hw.MAG_H + hw.MAG_CLR_H
+hole_r, hole_h = (MAG_D + hw.MAG_CLR_D) / 2, MAG_H + hw.MAG_CLR_H
 
 
 def mag_spot(i, depth):
@@ -293,7 +296,7 @@ for i in range(4):
     d_ = MAG_DEPTH
     while True:
         c_ = mag_cover([mag_spot(i, d_)], SKS)[0]
-        if (c_[0] >= MAG_COVER[0] and c_[1] >= MAG_COVER[1]) or d_ > MAG_DEPTH + 2.0:
+        if (c_[0] >= MAG_COVER[0] and c_[1] >= MAG_COVER[1]) or d_ > MAG_DEPTH + 3.5:
             break
         d_ += 0.1
     check(c_[0] >= MAG_COVER[0] and c_[1] >= MAG_COVER[1], f"magnet {i}: cover {c_} < {MAG_COVER} even {d_:.1f} inside the rim")
@@ -310,7 +313,7 @@ for x, y in spots:
     holes = h if holes is None else holes + h
     holes_lid = hl if holes_lid is None else holes_lid + hl
 bosses = bosses ^ env
-log("magnets (x, y): " + ", ".join(f"({x:+.2f}, {y:.2f})" for x, y in spots) + f"; D{hw.MAG_D} x {hw.MAG_H}, holes D{2 * hole_r:.1f} x {hole_h:.1f}")
+log("magnets (x, y): " + ", ".join(f"({x:+.2f}, {y:.2f})" for x, y in spots) + f"; D{MAG_D} x {MAG_H}, holes D{2 * hole_r:.1f} x {hole_h:.1f}")
 
 # USB-C slot: real size, round-ended, level through the back wall at x 0
 w, h, z0 = USB_SLOT
