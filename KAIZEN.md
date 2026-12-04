@@ -1356,3 +1356,9 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - Logo cut plates: manifold's boolean re-meshes a few sliver triangles at the pebble's rim (z 0..2.5), which lose their seam paint (3885 of 3895 kept).
 - Bambu Studio flatpak CLI cannot write `--outputdir` under /tmp (private /tmp in the sandbox): slice into a folder under home.
 - Pebble magnets 3 x 1 (2026-12-03) live only in pebble_mag3.py's post-step (N1 shell + lid); smooth.py / housing.py still say 2 x 1 (MAG_D, BOSS_R), and the W relief and smooth E shells keep 2 x 1. The front pair also moved 1.0 along the rim (buttons' way in: 0.37, was 0.25). The lid's wall round the holes is set by its rounded edge, 0.42 in 3D (2 x 1: 0.44): any deeper magnet needs a thicker lid there. The RTC plug's way in crosses the magnet bores (old and new): it goes on after the board.
+
+## 2026-12-04 bone cup (dark shell, ivory cup): ideas parked
+- Scrimshaw on the cup's belt under the seam (front + side ends; back smooth, rolling zone untouched): printed grooves 0.2-0.4 deep,
+  fading to zero at the rim and toward the arc, filled dark by hand. Fill candidates: acrylic, UV resin, dark wax, other. Unknown:
+  pigment haze in the layer steps (the front prints facing up); try a coupon of the front belt in the cup's print orientation,
+  half as printed, half sealed / sanded. Fallback: AMS lines 0.6-0.8 wide (inlay look, a change on every layer they cross).
