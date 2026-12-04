@@ -37,6 +37,9 @@ LOGO_SC = LOGO_TOP - LOGO_H / 2
 SKIN_MIN = 1.0                                               # stencil version: the skin over the pocket, at least (big: 1.3;
                                                              # the small front is 2.54)
 STENCIL_T = 1.2                                              # PEBBLE["STENCIL_MIN_T"]
+STEP_H, STEP_CLR, STEP_RAMP = 1.0, 0.05, 2.0                 # pebble_amoled.STEP (the corner steps' height, top under the case, ramp)
+LIP_MIN = 0.8                                                # light version: the steps' inner ends cut back to where the pocket's
+                                                             # flare leaves at least this under them (Astra 2026-12-04: 0.05 at |x| 8)
 LINES = []
 
 
@@ -178,7 +181,17 @@ for w_, grow in ((0.0, 0.0), (dmax, dmax * k45)):
         s_ = LOGO_SC + v * vb[1] + w_ * nb[1]
         pts.append([u, t_, s_])
 pocket = m3.Manifold.hull_points(pts).transform(B2W)
-light = ok(shell - pocket, "light shell", 1)
+# the pocket's 45 deg flare undercuts the corner steps' inner ends: cut them back to |x| x_cut, where the flare at the steps'
+# top (t FRONT + STEP_H) plus LIP_MIN of material clears; the floor (t < FRONT) is not touched
+s_st = CASE_S0 - STEP_CLR
+s_sa = s_st - (STEP_H + 0.5) * STEP_RAMP / STEP_H
+slab = m3.Manifold.cube([40.0, STEP_H + LIP_MIN, s_st - s_sa + 1.0]).translate([-20.0, FRONT - LIP_MIN + STEP_H - STEP_H, s_sa - 0.5]).transform(B2W)
+fb = (pocket ^ slab).bounding_box()
+x_cut = max(abs(fb[0]), abs(fb[3])) + LIP_MIN
+trim = m3.Manifold.cube([2 * x_cut, STEP_H + 0.5, s_st - s_sa + 1.0]).translate([-x_cut, FRONT + 0.02, s_sa - 0.5]).transform(B2W)
+light = ok(shell - pocket - trim, "light shell", 1)
+log(f"light version: the corner steps cut back to |x| {x_cut:.2f} (the pocket's flare in t {FRONT - LIP_MIN:.2f}..{FRONT + STEP_H:.2f} "
+    f"reaches |x| {x_cut - LIP_MIN:.2f}, + {LIP_MIN}); {(shell ^ trim).volume():.1f} mm3 off the steps")
 proud = fa + np.array([-ph / 2, ph / 2]) * vb[0] + STENCIL_T - FRONT          # the stencil's back face vs the floor plane, at its ends
 log(f"stencil pocket: {pw} x {ph:.2f} (R {sm.STENCIL_R}), s {s0:.2f}..{s1:.2f}; floor plane t {fa:.3f} at s {LOGO_SC:.2f}, tilt "
     f"{math.degrees(th):+.2f} deg; skin (3D) {sk.min():.2f}..{sk.max():.2f} (min {SKIN_MIN}; big 1.3); stencil {STENCIL_T} thick, "

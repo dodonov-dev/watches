@@ -1,12 +1,12 @@
 small pebble: 49.50 W x 45.00 D x 80.23 H (+ lid 2.25); flat inner face t 2.544
-tilt at the rim: the case 1.51 back at s 1 -> 1.01 at the corbel's reach of the channel edge (s 20.21, lower gap 1.25), 0.23 at the upper face's start (s 49.75, gap 0.5); tongues not counted
-tilt over the steps: the case 1.0 back at its lower end -> 0.89 at the corbel's reach (gap 1.25), 0.38 at the upper face's start (gap 0.5); tongues not counted
+tilt at the rim (worst of s 1..2.5, the case against a guard): the case 1.69 back at s 1.5 -> 1.14 at the corbel's reach of the channel edge (s 20.21, lower gap 1.35), 0.27 at the upper face's start (s 49.85, gap 0.5); tongues not counted
+tilt over the steps: the case 1.0 back at its lower end -> 0.89 at the corbel's reach (gap 1.35), 0.37 at the upper face's start (gap 0.5); tongues not counted
 channel floor near the rim (body t at |x| 12.55 / 0): s 7: 2.56/2.56, s 6: 2.56/2.56, s 5: 2.73/2.56, s 4: 3.09/2.56, s 3: 3.63/2.56, s 2.5: 4.09/2.56, s 2: 4.09/2.75, s 1.5: 4.39/3.05, s 1: 4.39/3.05, s -3: 9.19/7.85
 slots: 6.1 x 43.42 at x +-6.75, s 25.24..68.66; land t 2.094; lips as round A's x 0.75
 magnet axes 4.3, 4.3, 4.3, 4.3 inside the rim outline (big: 2.3 x 1.0; the lid's underside curls up there): cover lid 0.80, shell 2.75 (min 0.8 / 1.0)
 magnets (x, y): (+15.29, 9.86), (-15.29, 9.86), (+14.58, 34.12), (-14.58, 34.12); D3.0 x 1.0, holes D3.1 x 1.2
-keeper C rails: t 8.89..10.89 (PCB back 8.39 + 0.5; below s 49.0: + 1.25), |x| 10.25..wall (15.99..21.46) + 1.0 in it, s 22.51..71.71, 45 deg corbel down to s 10.66
-tongue tip s 35.71: 12.0 x 1.0 x 2.5, bump 1.8 (preload 0.5): 0.87 N; bottomed 3.04 N, root strain 2.25 %
+keeper C rails: t 8.89..10.89 (PCB back 8.39 + 0.5; below s 49.0: + 1.35), |x| 10.25..wall (15.99..21.46) + 1.0 in it, s 22.51..71.71, 45 deg corbel down to s 10.66
+tongue tip s 35.71: 12.0 x 1.0 x 2.5, bump 1.9 (preload 0.5): 0.87 N; bottomed 3.21 N, root strain 2.38 %
 tongue tip s 62.71: 12.0 x 1.2 x 2.5, bump 1.0 (preload 0.5): 1.50 N; bottomed 3.00 N, root strain 1.54 %
 guard rails: inner face |x| 12.40 (case + 0.15), 3.0 over the floor (lead-in 0.6), filling the front corners to the side wall + 0.4, s 8.0..71.46 (under-slope 29.5 deg to the face; the lowest 4.0 flared out 0.8); corner steps |x| 7.6..12.40, 1.0 over the floor, flat top s 13.66 (0.05 under the case), ramp 2.0 below
 seated board (case + PCB box) vs shell: 4.992 mm3 overlap, of which the bumps' preload 4.992
@@ -15,14 +15,14 @@ seated rods vs shell: 0.0000 mm3 overlap
 guards vs the magnet holes + 1.0: 0.000 mm3
 channel vs bosses: 0.000 mm3 removed from them; vs the magnet holes + 1.0: 0.000 mm3
 channel breaches through the skin: 0 of 60000 surface samples
-channel wall near the rim (s < S_LOW): thinnest 0.94 at body (x -10.73, t 3.78, s 1.11)
-channel wall along the board: thinnest 1.24 at body (x +12.55, t 2.57, s 7.06)
+channel wall near the rim (s < S_LOW): thinnest 0.97 at body (x +10.24, t 3.71, s 1.07)
+channel wall along the board: thinnest 1.25 at body (x +12.55, t 2.55, s 57.90)
 channel wall top ramp: thinnest 1.34 at body (x +12.55, t 2.65, s 71.80)
 NAMED EXCEPTIONS (the big seat's 1.9 = 1.42 scaled): the channel's two long front edges (>= 1.2; the AMOLED case is 0.65 wider than the scaled glass seat and the bowed face curves back there) and its rim corners (>= 0.85); the relief lifts rather than carves where the wall is thin
-overhangs > 45 deg near the channel / rails: 197.07 mm2 in 2046 faces; at body s 1.0, 2.0, 69.0, 79.0, 80.0
-wrote out-amoled/shell-smooth.stl  21.38 cm3, 302420 triangles
-wrote out-amoled/keeper-rails.stl  1.73 cm3, 1472 triangles
+overhangs > 45 deg near the channel / rails: 228.04 mm2 in 2060 faces; at body s 1.0, 2.0, 69.0, 79.0, 80.0
+wrote out-amoled/shell-smooth.stl  21.38 cm3, 302414 triangles
+wrote out-amoled/keeper-rails.stl  1.66 cm3, 1480 triangles
 wrote out-amoled/guards.stl  1.03 cm3, 1352 triangles
-wrote out-amoled/shell-smooth-keeper.stl  23.40 cm3, 297168 triangles
+wrote out-amoled/shell-smooth-keeper.stl  23.34 cm3, 297312 triangles
 wrote out-amoled/lid.stl  3.15 cm3, 20364 triangles
 wrote out-amoled/usb-cutter.stl  1.32 cm3, 260 triangles

@@ -1,9 +1,10 @@
-shell: small-relief-final.stl + keeper C rails + guard rails / corner steps - USB-C slot: 23.63 cm3
+shell: small-relief-final.stl + keeper C rails + guard rails / corner steps - USB-C slot: 23.57 cm3
 translucent: letters 12.5 x 7.88, centre s 8.57 (top 12.51, case bottom 13.71); logo 203.2 mm3 in 2 pieces
-wrote to-print/pebble-amoled-N1-black-body.stl  23.43 cm3
+wrote to-print/pebble-amoled-N1-black-body.stl  23.37 cm3
 wrote to-print/pebble-amoled-N1-translucent-logo.stl  0.20 cm3
+light version: the corner steps cut back to |x| 10.29 (the pocket's flare in t 1.74..3.54 reaches |x| 9.49, + 0.8); 5.2 mm3 off the steps
 stencil pocket: 14.5 x 9.88 (R 1.0), s 3.63..13.51; floor plane t 1.507 at s 8.57, tilt -2.86 deg; skin (3D) 1.01..1.58 (min 1.0; big 1.3); stencil 1.2 thick, its back +0.41 / -0.08 off the floor (bottom / top; + = proud: it goes in after the board)
-wrote to-print/pebble-amoled-N1-light-shell.stl  23.47 cm3
+wrote to-print/pebble-amoled-N1-light-shell.stl  23.41 cm3
 wrote to-print/pebble-amoled-stencil.stl  14.30 x 9.48 x 1.2 (letters mirrored, bed face to the skin; strips 0.64)
 seated stencil vs light shell (corner steps, guards): 0.0000 mm3
 seated stencil vs seated board: 0.0000 mm3

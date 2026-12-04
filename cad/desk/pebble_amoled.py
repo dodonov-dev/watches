@@ -71,7 +71,7 @@ CASE_S0 = CASE_S1 - CASE_L
 CH_CLR, TOP_CLR, SEAT_TOP_DEG = 0.3, 0.3, 60.0
 CH_WALL_MIN = 1.2                                           # named exception: the channel's front edges (1.24 there)
 RAIL_GAP, RAIL_D, RAIL_EMBED = 0.5, 2.0, 1.0                # upper part: the rigid face this far off the PCB back
-RAIL_GAP_LO, RAIL_SPLIT = 1.25, 49.0                        # lower part (below s RAIL_SPLIT): further off, so the board can
+RAIL_GAP_LO, RAIL_SPLIT = 1.35, 49.0                        # lower part (below s RAIL_SPLIT): further off, so the board can
                                                             # tilt back while its lower end passes the rim (see W_RIM)
                                                             # and the steps (STEP)
 W_RIM, S_LOW, RIM_WIN, W_EDGE, TILT_MARGIN = 0.9, 7.0, 1.5, 0.3, 0.1                                    # below S_LOW the channel's floor keeps W_RIM of wall to the outer
@@ -218,17 +218,22 @@ for s0_, s1_ in zip(keys, keys[1:]):
     h = m3.Manifold.hull_points(pts)
     low = h if low is None else low + h
 channel = channel + low.transform(B2W)
-# the tilt: when the board's lower edge passes the rim (front edge at s ~1), its top is in the upper rails (pivot at the
-# board's top front edge); its case must be DELTA back there, so the lower rails' face at RAIL_S0 moves back by
-# DELTA (top - RAIL_S0) / (top - 1)
-k1 = int(np.argmin(np.abs(np.array(keys) - 1.0)))
-DELTA = float(fl[keys[k1]][np.abs(XS) <= CASE_W / 2].max() - GLASS_T0)
-top1 = 1.0 + CASE_L
+# the tilt: when the board's lower edge passes the rim (front edge at s ~1..2.5), its top is in the upper rails (pivot at
+# the board's top front edge); its case must be d back there (the floor under its edge, the case pushed sideways
+# against a guard rail: |x| <= case/2 + GUARD clr), so the lower rails' face at s moves back by d (top - s) / (top - s_e);
+# the worst rim section counts (Astra 2026-12-04: at s 1.5, |x| 12.4 it needed 1.13, not s 1's 1.01)
+x_e = CASE_W / 2 + GUARD["clr"]
 s_lo = RAIL_S0 - (xc - STRIP_X0)                            # the 45 deg corbel reaches the channel's edge (the board pushed
-s_hi = RAIL_SPLIT + (RAIL_GAP_LO - RAIL_GAP)                 # sideways); the upper (rigid 0.4) face starts after the 45 deg step
-need, need_hi = (DELTA * (top1 - s_) / (top1 - 1.0) for s_ in (s_lo, s_hi))
-log(f"tilt at the rim: the case {DELTA:.2f} back at s 1 -> {need:.2f} at the corbel's reach of the channel edge (s {s_lo:.2f}, "
-    f"lower gap {RAIL_GAP_LO}), {need_hi:.2f} at the upper face's start (s {s_hi:.2f}, gap {RAIL_GAP}); tongues not counted")
+s_hi = RAIL_SPLIT + (RAIL_GAP_LO - RAIL_GAP)                 # sideways); the upper (rigid) face starts after the 45 deg step
+need = need_hi = -1.0
+for s_e in (k_ for k_ in keys if 0.9 <= k_ <= 2.6):
+    d_ = max(float(fl[s_e][np.abs(XS) <= x_e].max()), *(float(np.interp(sx * x_e, XS, fl[s_e])) for sx in (-1, 1))) - GLASS_T0
+    n_lo, n_hi = (d_ * (s_e + CASE_L - s_) / CASE_L for s_ in (s_lo, s_hi))
+    if n_lo > need:
+        need, need_hi, DELTA, S_E = n_lo, n_hi, d_, s_e
+log(f"tilt at the rim (worst of s 1..2.5, the case against a guard): the case {DELTA:.2f} back at s {S_E:g} -> {need:.2f} at the "
+    f"corbel's reach of the channel edge (s {s_lo:.2f}, lower gap {RAIL_GAP_LO}), {need_hi:.2f} at the upper face's start "
+    f"(s {s_hi:.2f}, gap {RAIL_GAP}); tongues not counted")
 check(need <= RAIL_GAP_LO - TILT_MARGIN and need_hi <= RAIL_GAP - TILT_MARGIN, "the board cannot tilt past the rim")
 # the steps: seated but for its lower end, the case rides STEP h back over them (pivot at its top front edge, CASE_S1)
 st_lo, st_hi = (STEP["h"] * (CASE_S1 - s_) / CASE_L for s_ in (s_lo, s_hi))
