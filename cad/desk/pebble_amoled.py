@@ -15,7 +15,8 @@ Built on meshes (manifold3d), body frame as smooth.py (x across, t inwards from 
                        PCB back (a hard stop); in each two sprung tongues (U slit, root low, tip up, thinned behind), a
                        bump with its land at the tip and a 45 deg ramp below; a 45 deg corbel below each rail (as the big
                        ribs'), starting high enough to clear BOOT / RST; the slit's top a 45 deg roof (no bridge)
-  USB-C slot           PEBBLE["USB_SLOT"] at real size (the extension's socket end): 11 x 5.5, 2.5 above the rim
+  USB-C notch          the extension's socket end (11 x 5.5, round ends) in a notch open at the rim (user 2026-12-04: the
+                       closed slot at 2.5 printed too small): it sits on the lid, which squeezes it up into the notch's top
   magnets              real size (D3 x 1, as the big one's pebble_mag3.py: the 2 x 1 were hard to handle): holes D3.1 x 1.2,
                        their axes pushed inside the small rim outline until the lid and shell keep MAG_COVER, bosses R
                        BOSS_R (the big one's + 0.5, as mag3)
@@ -95,7 +96,8 @@ STEP = dict(h=1.0, clr=0.05, x0=7.6, ramp=2.0)              # two corner steps o
                                                             # outside the logo (|x| <= 7.25), flat top clr under the case;
                                                             # underside ramp rises h over `ramp`. The board clicks over them:
                                                             # its lower end rides h back (the tilt it already needs at the rim)
-USB_SLOT = sm.PEBBLE["USB_SLOT"]
+USB_SLOT = sm.PEBBLE["USB_SLOT"]                            # (w, h, z0): the socket end 11 x 5.5; z0 no longer used
+NOTCH = dict(clr_w=0.1, squeeze=0.05)                       # a side in width; the lid presses the socket up this much
 MAG_DEPTH, BOSS_R, BOSS_H = sm.PEBBLE["MAG_DEPTH"], sm.PEBBLE["BOSS_R"] + 0.5, sm.PEBBLE["BOSS_H"]
 MAG_D, MAG_H = 3.0, 1.0                                     # user 2026-12-04: as the big pebble's mag3 (was hw.MAG_D 2.0)
 MAG_PHI = (-45.0, sm.PEBBLE["MAG_PHI"][1])                    # the front pair further round than the big one's -60: 3.8 inside
@@ -320,14 +322,19 @@ for x, y in spots:
 bosses = bosses ^ env
 log("magnets (x, y): " + ", ".join(f"({x:+.2f}, {y:.2f})" for x, y in spots) + f"; D{MAG_D} x {MAG_H}, holes D{2 * hole_r:.1f} x {hole_h:.1f}")
 
-# USB-C slot: real size, round-ended, level through the back wall at x 0
-w, h, z0 = USB_SLOT
-r_, a_ = h / 2, (w - h) / 2
+# USB-C notch: the socket end's round-ended outline (+ clr_w a side, squeeze off its height) standing on the rim plane
+# (the lid's inner face), level through the back wall at x 0, open below the rim
+w, h, _ = USB_SLOT
+wn, hn = w + 2 * NOTCH["clr_w"], h - NOTCH["squeeze"]
+r_ = hn / 2; a_ = wn / 2 - r_
 y0, y1 = D_ * 0.5, D_ + 2.0
-usb = m3.Manifold.cube([2 * a_, y1 - y0, h]).translate([-a_, y0, z0])
+usb = m3.Manifold.cube([2 * a_, y1 - y0, hn + 1.0]).translate([-a_, y0, -1.0]) + \
+      m3.Manifold.cube([wn, y1 - y0, r_ + 1.0]).translate([-wn / 2, y0, -1.0])
 for sx in (-1, 1):
-    usb = usb + m3.Manifold.cylinder(y1 - y0, r_, r_, 64).transform([[1, 0, 0, sx * a_], [0, 0, 1, y0], [0, -1, 0, z0 + r_]])
-ok(usb, "usb slot", 1)
+    usb = usb + m3.Manifold.cylinder(y1 - y0, r_, r_, 64).transform([[1, 0, 0, sx * a_], [0, 0, 1, y0], [0, -1, 0, r_]])
+ok(usb, "usb notch", 1)
+log(f"USB-C notch: {wn:.1f} x {hn:.2f} (socket end {w} x {h}, + {NOTCH['clr_w']} a side, {NOTCH['squeeze']} squeezed by the lid), "
+    f"round ends R {r_:.3f}, open at the rim, back wall at x 0")
 
 shell0 = ok(((env - cav) + bosses) - channel, "shell core")                   # the walls the rails are read off
 smooth = ok(shell0 - slots - holes, "smooth shell")
@@ -478,6 +485,9 @@ for x, y in spots:
 v_g = (guards ^ grown).volume()
 log(f"guards vs the magnet holes + {MAG_COVER[1]}: {v_g:.3f} mm3")
 check(v_g < 1e-3, "a guard comes within MAG_COVER of a magnet hole")
+v_u = (usb ^ grown).volume()
+log(f"USB-C notch vs the magnet holes + {MAG_COVER[1]}: {v_u:.3f} mm3")
+check(v_u < 1e-3, "the USB-C notch comes within MAG_COVER of a magnet hole")
 v_ = (channel ^ grown).volume()
 log(f"channel vs bosses: {(channel ^ bosses).volume():.3f} mm3 removed from them; vs the magnet holes + {MAG_COVER[1]}: {v_:.3f} mm3")
 check(v_ < 1e-3, "the board channel comes within MAG_COVER of a magnet hole")

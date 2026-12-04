@@ -5,6 +5,7 @@ channel floor near the rim (body t at |x| 12.55 / 0): s 7: 2.56/2.56, s 6: 2.56/
 slots: 6.1 x 43.42 at x +-6.75, s 25.24..68.66; land t 2.094; lips as round A's x 0.75
 magnet axes 4.3, 4.3, 4.3, 4.3 inside the rim outline (big: 2.3 x 1.0; the lid's underside curls up there): cover lid 0.80, shell 2.75 (min 0.8 / 1.0)
 magnets (x, y): (+15.29, 9.86), (-15.29, 9.86), (+14.58, 34.12), (-14.58, 34.12); D3.0 x 1.0, holes D3.1 x 1.2
+USB-C notch: 11.2 x 5.45 (socket end 11.0 x 5.5, + 0.1 a side, 0.05 squeezed by the lid), round ends R 2.725, open at the rim, back wall at x 0
 keeper C rails: t 8.89..10.89 (PCB back 8.39 + 0.5; below s 49.0: + 1.35), |x| 10.25..wall (15.99..21.46) + 1.0 in it, s 22.51..71.71, 45 deg corbel down to s 10.66
 tongue tip s 35.71: 12.0 x 1.0 x 2.5, bump 1.9 (preload 0.5): 0.87 N; bottomed 3.21 N, root strain 2.38 %
 tongue tip s 62.71: 12.0 x 1.2 x 2.5, bump 1.0 (preload 0.5): 1.50 N; bottomed 3.00 N, root strain 1.54 %
@@ -13,6 +14,7 @@ seated board (case + PCB box) vs shell: 4.992 mm3 overlap, of which the bumps' p
 the floor under the board (t 2.524..2.539, slots apart) is 100.00 % solid
 seated rods vs shell: 0.0000 mm3 overlap
 guards vs the magnet holes + 1.0: 0.000 mm3
+USB-C notch vs the magnet holes + 1.0: 0.000 mm3
 channel vs bosses: 0.000 mm3 removed from them; vs the magnet holes + 1.0: 0.000 mm3
 channel breaches through the skin: 0 of 60000 surface samples
 channel wall near the rim (s < S_LOW): thinnest 0.97 at body (x +10.24, t 3.71, s 1.07)
@@ -25,4 +27,4 @@ wrote out-amoled/keeper-rails.stl  1.66 cm3, 1480 triangles
 wrote out-amoled/guards.stl  1.03 cm3, 1352 triangles
 wrote out-amoled/shell-smooth-keeper.stl  23.34 cm3, 297312 triangles
 wrote out-amoled/lid.stl  3.15 cm3, 20364 triangles
-wrote out-amoled/usb-cutter.stl  1.32 cm3, 260 triangles
+wrote out-amoled/usb-cutter.stl  1.69 cm3, 152 triangles
