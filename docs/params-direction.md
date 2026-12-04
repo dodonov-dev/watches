@@ -8,6 +8,6 @@ choices, not toward more sliders. Fewer params over time.
 - A param whose effect is invisible or dominated by other pieces is a bug in the model, not a tuning problem:
   fix the model or remove the param.
 - Physical presets already work this way (`docs/physical-renderer.md`: material + design -> Params).
-- Candidates to fold into derived behaviour once the board look settles: `fizzDomeDark`, `fizzDomeWidth`
-  (2026-12-04: they now drive the floating bubble's contour, the open C; before, `fizzDomeDark` changed a
-  sub-pixel cap band and had almost no visible effect).
+- Candidates to fold into derived behaviour once the board look settles: `fizzDomeDark`, `fizzDomeWidth` (the
+  dome's upper arc; its weight is the shape's q, so only floated bubbles show it). Their effect is modest: the rim
+  colour is already dark, so darker-of-dark changes little.

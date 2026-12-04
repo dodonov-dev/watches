@@ -3659,13 +3659,13 @@ static_assert(sizeof(BubblePlan) == 64, "one cache line a bubble");
 // light's colour (white through the dimmer: the pinpoint's).
 struct DomePlan {
   float sd, axC, sxC, syC, Xc, oL, Aw, Bw, Lh, sW, kW, iW, jW, oA, axA, ayA, iA, jA, Xa, oH, iex2, iey2, hAmp, tR, qW, cavK, popD;
-  float wd, rimK;            // the cavity's rim (the surface bubble's contour, a C): fizzDomeWidth px and its opacity's gain, x min(1, 2 q)
+  float oIn;                 // the cap's outline: its band's inner edge (dA = 0.5 - fizzDomeWidth)
   float mFx;                 // today's masked bubble's centre before the mask's rounding (its core and pinpoint; Astra impl3 finding 4)
   float AwC, LhC, sWC, iWC;  // the cavity's own closing disc (its route's Ke rho r: semi-axis, capsule half-length, blend, 1 / AwC^2)
   float hand, act;           // the dome's share against today's masked bubble (FIZZ_DOME_HANDOFF_B; 1: none), the activation
   int16_t mq; int8_t mCls;   // today's masked bubble: its anchor qt (x = mq / FIZZ_MQ) and size class (-1: not masked)
   int16_t mIyA, mIyB;        // its rows (planBubble's: maskRows draws only these)
-  uint16_t cLight; int16_t tDark;   // tDark: the cavity's rim colour toward black, fizzDomeDark x min(1, 2 q) in 1/256 (0: the rim colour)
+  uint16_t cLight; int16_t tDark;   // tDark: the cap's outline, the rim colour toward black, fizzDomeDark in 1/256 (0: the rim colour)
 };
 
 struct MarkPlan {
@@ -7060,10 +7060,8 @@ static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f
   const float hx = (0.2f * (Ja * sh.F)) * r, hy = (0.25f * sh.rho) * r, ex2 = hx * hx + 0.25f, ey2 = hy * hy + 0.25f;
   dp.iex2 = 1 / ex2; dp.iey2 = 1 / ey2; dp.hAmp = 0.3f * (sh.q * fmn(1, (2 * (hx * hy)) * rsqrtApprox(ex2 * ey2)));
   dp.tR = fmn(0.45f, (0.18f * sh.rho) * r); dp.qW = sh.q; dp.cavK = 1 - FIZZ_CAVITY_FADE * sh.q; dp.popD = popD; dp.cLight = blickC;
-  { const float qO = fmn(1, 2 * sh.q), dk = clampf(p.fizzDomeDark, 0, 1) * qO;   // the contour: faded in with the shape (sim)
-    dp.wd = 1 + (clampf(p.fizzDomeWidth, 1, 2) - 1) * qO; dp.tDark = (int16_t)(int)(dk * 256 + 0.5f);
-    dp.rimK = (dp.cavK + (1 - dp.cavK) * dk) / dp.cavK; }
-  dp.mFx = fx;   // (inside the cavity: no wider support)
+  dp.oIn = 0.5f - clampf(p.fizzDomeWidth, 1, 2); dp.tDark = (int16_t)(int)(clampf(p.fizzDomeDark, 0, 1) * 256 + 0.5f);
+  dp.mFx = fx;   // (inside the cap: no wider support)
   // the support: every piece's reach (the cavity's AA 1 px, the waterline's and the dome's first-order distance 2 px)
   const float AwM = fmx(Aw, AwC), mk = masked ? 1.0f : 0.0f;   // (today's masked disc: within 1 px of the cavity's)
   const float oMax = fmx(fmx(axC * r + 1 + mk, oL + AwM + 2), oA + axA + 2), oMin = fmn(-axC * r - 1 - mk, oL - AwM - 2);
@@ -7075,6 +7073,9 @@ static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f
   b.iyA = (int16_t)(masked && dp.mIyA < iyA ? dp.mIyA : iyA); b.iyB = (int16_t)(masked && dp.mIyB > iyB ? dp.mIyB : iyB);   // (and today's rows)
 }
 // The signed distance px of (u, w) to the ellipse u^2 iA + w^2 iB = 1, first order: (n^2 - 1) / |grad n^2|.
+// The cap's outline weight x q (bubble rim colour; a thin film reflects most near grazing: its silhouette is the
+// film's strongest feature; sim FIZZ_DOME_OUTLINE).
+#define FIZZ_DOME_OUTLINE 0.85f
 static inline float domeDist(float u, float w, float iA, float iB) {
   const float n2 = u * u * iA + w * w * iB, gx = u * iA, gy = w * iB, g2 = gx * gx + gy * gy;
   return g2 > 1e-12f ? (n2 - 1) * 0.5f * rsqrtApprox(g2) : -1e9f;
@@ -7093,7 +7094,7 @@ struct DomeMask { const uint8_t *m; int base, xm, W256, tint256, c0, c1, p0, p1;
 // dm today's masked bubble (null: none; its contribution x (1 - hand), the dome's cavity x hand). A pixel whose dry
 // pieces are all under 1e-3: the cavity's write alone, as discRowT. No division, no exact root per pixel (the core by its
 // chord, per row). Flash (few bubbles), noinline.
-static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, const DiscRow &d, const DomePlan &dp, float wallT0, uint16_t cLight,
+static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, const DiscRow &d, const DomePlan &dp, float wallT0, uint16_t cLight, uint16_t cOut,
                                                const DomeMask *dm) {
   const float dy = d.dy, ady = fabsf(dy), Y = dy * dp.syC, Y2 = Y * Y, r = d.r, wallT = d.wallT, qW = dp.qW, hand = dp.hand;
   // the row's reach in o: the cavity's chord (today's masked disc: 1 px more), the waterline's box, the dome's box past Xa
@@ -7133,7 +7134,7 @@ static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, 
       if (cxq * cxq + cy2 < kc2) {
         if (g > 0) { const float w = g + d.tintA * (1 - g); c1 = d.tintA > 0 ? blend565(cD, d.cBlick, g * domeRecip(w)) : d.cBlick; a1 = cov * w; }
         else if (d.tintA > 0) { c1 = cD; a1 = cov * d.tintA; }
-      } else { c1 = g > 0 ? blend565(d.cRim, d.cBlick, g) : d.cRim; a1 = fmn(1, cov * dp.rimK); }   // the rim: fizzDomeDark's contrast back
+      } else { c1 = g > 0 ? blend565(d.cRim, d.cBlick, g) : d.cRim; a1 = cov; }
     }
     if (dm) {   // today's masked bubble (maskRow / maskPx), handed over: (1 - hand) of it, hand of the dome's cavity
       float am = 0; uint16_t cm = 0;
@@ -7155,17 +7156,19 @@ static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, 
       const float aD = a1 * hand, aM = am * (1 - hand), aS = aM + aD;
       c1 = aD > 0 && aM > 0 ? blend565(cm, c1, aD * domeRecip(aS)) : aD > 0 ? c1 : cm; a1 = aS;
     }
-    // the dome (its film, highlight; no outline: the contour stays open on its side) and the waterline ring, through dry air
+    // the dome (its outline on the cap's arc only, film, highlight) and the waterline ring, through dry air
     const float dA = domeDist(o - dp.oA, dy, dp.iA, dp.jA), clipA = clampf(o - dp.Xa + 0.5f, 0, 1), inA = clampf(0.5f - dA, 0, 1);
     const float covD = fmx(inA * clipA, covW);
+    const float aO = FIZZ_DOME_OUTLINE * qW * (inA - clampf(dp.oIn - dA, 0, 1)) * clipA * wallT0;
     const float uh = o - dp.oH, nh = uh * uh * dp.iex2 + dy * dy * dp.iey2;
     const float aF = 0.025f * qW * covD * wallT0, aH = dp.hAmp * fmx(0, 1 - nh) * covD * wallT0;
     const float aR = qW * (0.35f + 0.35f * clampf(0.5f - u, 0, 1)) * sR * wallT0;
     const float aL = 1 - (1 - aF) * (1 - aH) * (1 - aR);
     uint16_t *const px = row + (x0 + step * ix);
-    if (!(aL >= 1e-3f)) { if (a1 > 0) rowPxa(px, 0, c1, a1); continue; }   // the cavity alone: discRowT's write
-    const float wC = a1 * (1 - aL), A = wC + aL;
-    rowPxa(px, 0, blend565(c1, cLight, aL * domeRecip(A)), A);
+    if (!(aO >= 1e-3f) && !(aL >= 1e-3f)) { if (a1 > 0) rowPxa(px, 0, c1, a1); continue; }   // the cavity alone: discRowT's write
+    const float wL = aL * (1 - aO), wC = a1 * (1 - aO) * (1 - aL), wO = aO, A = wC + wO + wL;   // the dark over the light
+    const uint16_t cX = wO > 0 ? (wC > 0 ? blend565(c1, cOut, wO * domeRecip(wC + wO)) : cOut) : c1;
+    rowPxa(px, 0, wL > 0 ? blend565(cX, cLight, wL * domeRecip(A)) : cX, A);
   }
 }
 // The floating foam's gap in the front contact line (planFizz, after the bubbles are planned; sim fizzRimGap32): per row
@@ -7414,10 +7417,6 @@ void Tube::domeRows(const BubblePlan &b, int r0, int r1) {
   const DomePlan &dp = plan->dome[b.qt];
   const int iy0 = b.iyA > r0 ? b.iyA : r0, iy1 = b.iyB < r1 - 1 ? b.iyB : r1 - 1;
   DiscRow d; discOf(b, d);
-  { // the contour fizzDomeWidth px wide: the core r - wd, shifted wd - 1 further away from the light (the C's open side as
-    // today's; an offset under 0.5 px shifts 2 offset more: a symmetric ring stays one; sim offXW / offYW / kcW)
-    const float offL = sqrtf(d.offX * d.offX + d.offY * d.offY), offK = 1 + (dp.wd - 1) * (offL > 0.5f ? 1 / offL : 2.0f);
-    d.offX *= offK; d.offY *= offK; d.kc = d.r - dp.wd; d.core = d.core && d.kc > 0; }
   for (int iy = iy0; iy <= iy1; iy++) {
     if (iy < 0 || iy >= H) continue;
     const float dry = pal.dryT[iy] / 256.0f, wallT0 = dry * dp.popD;
@@ -7430,7 +7429,6 @@ void Tube::domeRows(const BubblePlan &b, int r0, int r1) {
       if (d.v.bL > 0) { const int hi = (int)fceil(d.v.pL + d.v.hw); if (hi > d.veilHi) d.veilHi = hi; }
     }
     d.cRim = look->cRim[b.lvl][iy]; d.cWet = look->cWet[iy];
-    if (dp.tDark > 0) d.cRim = blend565T(d.cRim, 0, dp.tDark);   // the contour x (1 - fizzDomeDark), hue kept
     d.cBlick = shF ? shade565(b.cBlick, shF[iy]) : b.cBlick;
     DomeMask dm, *dmp = nullptr;
     if (dp.mCls >= 0 && dp.hand < 1 && iy >= dp.mIyA && iy <= dp.mIyB) {   // today's masked bubble on this row (maskRows's set-up), for the handoff
@@ -7450,7 +7448,8 @@ void Tube::domeRows(const BubblePlan &b, int r0, int r1) {
       dmp = &dm;
     }
     TCLIP(FB + iy * PANEL_W, PANEL_W);
-    domeRowT(FB + iy * PANEL_W, b.ixa, b.ixb, d, dp, wallT0, shF ? shade565(dp.cLight, shF[iy]) : dp.cLight, dmp);
+    domeRowT(FB + iy * PANEL_W, b.ixa, b.ixb, d, dp, wallT0, shF ? shade565(dp.cLight, shF[iy]) : dp.cLight,
+             dp.tDark > 0 ? blend565T(d.cRim, 0, dp.tDark) : d.cRim, dmp);   // the cap outline's colour (fizzDomeDark)
   }
 }
 static inline int ifloor(float x) { const int i = (int)x; return i - (x < i); }   // floor for |x| < 2^31
