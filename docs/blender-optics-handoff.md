@@ -8,9 +8,11 @@ glass thickness, objects and 2D images behind glass, and liquid appearance with 
 The agreed direction is Blender with Cycles, driven by Python; MCP is optional for
 interaction with a running Blender session.
 
-This delivery is a handoff only. No scene builder, Blender installation, MCP setup or
-render has been created. `command -v blender` found no executable on PATH at handoff
-time; check for other installations before installing anything.
+The optical bench is not implemented. A separate installer and installation smoke
+check are now available: `sudo bash tools/setup/blender-sudo.sh` (Ubuntu 24.04).
+They have not been run with sudo; no Blender installation, MCP setup or render has
+been created by this task. The package candidate is Blender 4.0.2+dfsg-1ubuntu8.
+See `tools/setup/README.md` for the CPU render check and its limits.
 
 - Date: 2026-12-04.
 - Branch: `blender-optics-bench`.

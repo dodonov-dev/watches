@@ -6,6 +6,9 @@
 - Next-session brief: [docs/blender-optics-handoff.md](docs/blender-optics-handoff.md).
 - Scope: Blender/Cycles driven by reproducible Python, optional MCP; a reference liquid vial and a
   display image behind the physical acrylic rod. Handoff only: implementation and renders pending.
+- Installer prepared: `sudo bash tools/setup/blender-sudo.sh` for the inspected Ubuntu 24.04 host;
+  installs the distro Blender package, then checks Python and a Cycles CPU render as the invoking user.
+  Includes fluid build-support detection; no fluid bake. Installation/rendering await the user's run.
 
 _Firmware/rendering status below last updated: 2026-11-29 (lid: the warp seen through the surface, the meniscus lit at the back and both sides, reviews 6-7 fixed, board look tuned)_
 

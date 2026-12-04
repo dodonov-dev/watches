@@ -1,5 +1,34 @@
 # Linux dev setup (Kubuntu / Ubuntu 26.04, amd64)
 
+## Blender only on Ubuntu 24.04
+
+For the optical bench, the inspected host runs Ubuntu 24.04. Use this separate
+installer rather than the full 26.04 development setup below:
+
+```bash
+sudo bash tools/setup/blender-sudo.sh
+```
+
+Installs the Ubuntu `blender` package and its dependencies (candidate at preparation:
+4.0.2+dfsg-1ubuntu8). Safe to rerun. Requires internet and the Universe repository
+(already enabled on the inspected host). Blender provides the Python API and fluid
+solver; this workflow needs no separate pip packages or MCP installation.
+
+After installation, runs a small background Cycles CPU render as the invoking user.
+Checks Blender 4.0+, Cycles and fluid build support, and glass/absorption shader nodes.
+Writes `smoke.png`, `smoke.blend` and `installation.json` to the printed user-owned
+temporary directory. This check does not bake fluids or validate GPU acceleration.
+
+Rerun the check without installing packages:
+
+```bash
+bash tools/setup/blender-sudo.sh --check
+```
+
+Launch `/usr/bin/blender` as your normal user for the GUI. Scene scripts should target
+the installed version's API. Setup has been prepared and syntax-checked; installation
+and actual rendering await the user's sudo run.
+
 ## Install everything
 
 From this checkout:
