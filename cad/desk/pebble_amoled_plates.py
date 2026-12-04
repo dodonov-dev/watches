@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Small pebble (AMOLED) print plates, from pebble_amoled_print.py's to-print STLs:
-  _27  black + translucent (AMS, filament 1 black matte, 2 translucent, as plates _23/_24): the N1 body with its letters
+  _34  black + translucent (AMS, filament 1 black matte, 2 translucent, as plates _23/_24): the N1 body with its letters
        through the wall, its lid (flipped) and the stencil for the light version
-  _28  light (the template's one filament, Bambu PLA Basic, set to white): the N1 shell with the stencil pocket, its lid (flipped)
+  _35  light (the template's one filament, Bambu PLA Basic, set to white): the N1 shell with the stencil pocket, its lid (flipped)
 Shells: manual tree supports from the plate (make_plate.SUP) with an enforcer over the two slot top end walls (the big
 pebble's, x 0.75); the painted seam along the relief's ridges at the back (seam_small.py's routes).
     ~/.venvs/cad/bin/python cad/desk/pebble_amoled_plates.py
@@ -31,14 +31,14 @@ def load(p):
 
 FIL = json.loads((TP / "filaments-black-translucent.json").read_text())
 plates = {
-    "_27_plate_pebble_amoled_N1_black_translucent.3mf": (
+    "_34_plate_pebble_amoled_N1_black_translucent.3mf": (
         [["pebble-amoled N1 black + translucent logo",
           [["pebble-amoled-N1-black-body.stl", 1, "body (black)"], ["pebble-amoled-N1-translucent-logo.stl", 2, "logo (translucent)"]],
           SUP, 80, 110, 0.75, "pebble-amoled-N1-black-body-seam-route.csv"],
          ["pebble-amoled lid (flipped)", [["pebble-amoled-lid.stl", 1, "lid"]], {}, 150, 80, False],
          ["pebble-amoled stencil (for the light shell)", [["pebble-amoled-stencil.stl", 1, "stencil"]], {}, 190, 80, False]],
         FIL),
-    "_28_plate_pebble_amoled_N1_light.3mf": (
+    "_35_plate_pebble_amoled_N1_light.3mf": (
         [["pebble-amoled N1 light (stencil pocket)", "pebble-amoled-N1-light-shell.stl", SUP, 80, 110, 0.75,
           "pebble-amoled-N1-light-shell-seam-route.csv"],
          ["pebble-amoled lid (flipped)", "pebble-amoled-lid.stl", {}, 150, 80, False]],

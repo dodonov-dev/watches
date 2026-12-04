@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Plate _29: every housing in black + translucent E+H (AMS: filament 1 black matte, 2 translucent, as _27):
-  small pebble (AMOLED)   plate _27's objects as they are: body + logo, lid, the light version's stencil
-  big pebble E N1         pebble-E-shell-relief-N1.stl with the letters through its 1.3 skin into the glow pocket (the
+"""Plate _36: every housing in black + translucent E+H (AMS: filament 1 black matte, 2 translucent, as _34):
+  small pebble (AMOLED)   plate _34's objects as they are: body + logo, lid, the light version's stencil
+  big pebble E N1         pebble-E-shell-relief-N1-mag3.stl (3 x 1 magnets, pebble_mag3.py) with the letters through its 1.3 skin into the glow pocket (the
                           coupons' frame, translucent_logo_coupons.pebble_frame), _18's settings and painted seam; its lid
-                          (pebble-C-lid.stl, unchanged since round C)
+                          (pebble-E-lid-mag3.stl, 3 x 1)
   roly-poly r8 keeper 3   out-rolypoly/keeper/body.stl with the letters through its closed wall (rolypoly.logo_axes);
                           _25's per-object settings and support enforcer (taken from the 3mf, same mesh: checked)
 The logo prism is the coupons' (letters 14 wide); body = shell - prism, logo = shell & prism (exact complement). Its
 depth stops just past the wall (pebble: 0.3 into the pocket; roly-poly: 1.0 behind the wall); a deeper prism must take
 nothing more (checked), so no rib or stop behind the logo turns translucent.
     [PARTS=RBbSlt] [LAYER=0.12] [PLATE_OUT=name.3mf] ~/.venvs/cad/bin/python cad/desk/black_translucent_plate.py   (see GROUP)
-Writes to-print/{pebble-E-N1,rolypoly-r8}-{black-body,translucent-logo}.stl, rolypoly-r8-body-enforcer.stl and
-to-print/_29_plate_all_black_translucent.3mf."""
+Writes to-print/{pebble-E-N1-mag3,rolypoly-r8}-{black-body,translucent-logo}.stl, rolypoly-r8-body-enforcer.stl and
+to-print/_36_plate_all_black_translucent.3mf."""
 import json, os, re, subprocess, sys, zipfile, pathlib
 import numpy as np
 import manifold3d as m3
@@ -24,7 +24,7 @@ import translucent_logo_coupons as tlc
 import rolypoly as rp
 import smooth as sm
 
-PLATE = "_29_plate_all_black_translucent.3mf"
+PLATE = "_36_plate_all_black_translucent.3mf"
 ROLY_PLATE = TP / "_25_plate_roly_poly_r8_keeper3_body.3mf"
 
 
@@ -50,10 +50,10 @@ def split(name, M, H, depth, deeper):
 
 
 # ---- big pebble E N1 ----
-PM = tlc.load(tlc.PEB_STL)
+PM = tlc.load(TP / "pebble-E-shell-relief-N1-mag3.stl")              # 3 x 1 magnets (pebble_mag3.py)
 Fp, pinfo = tlc.pebble_frame(PM)
 peb = tlc.Housing("pebble", "pebble E relief N1", PM, Fp, 0.0, ("plane", 0.0))
-split("pebble-E-N1", PM, peb, tlc.PEB_FLOOR + 0.3 - pinfo["t0"], tlc.PEB_FLOOR + 1.0 - pinfo["t0"])
+split("pebble-E-N1-mag3", PM, peb, tlc.PEB_FLOOR + 0.3 - pinfo["t0"], tlc.PEB_FLOOR + 1.0 - pinfo["t0"])
 
 # ---- roly-poly r8 keeper 3 (z 0 = the seam ring, as the coupons) ----
 RM = tlc.load(tlc.ROLY_STL, -rp.SEAM)
@@ -93,15 +93,15 @@ objs = [
      [["rolypoly-r8-black-body.stl", 1, "body (black)"], ["rolypoly-r8-translucent-logo.stl", 2, "logo (translucent)"]],
      ROLY_SET, 62, 205, "rolypoly-r8-body-enforcer.stl"],
     ["pebble-E N1 black + translucent logo",
-     [["pebble-E-N1-black-body.stl", 1, "body (black)"], ["pebble-E-N1-translucent-logo.stl", 2, "logo (translucent)"]],
+     [["pebble-E-N1-mag3-black-body.stl", 1, "body (black)"], ["pebble-E-N1-mag3-translucent-logo.stl", 2, "logo (translucent)"]],
      {**SUP, **SEAM}, 62, 130, True, "pebble-E-seam-route-N1.csv"],
-    ["pebble-C lid (flipped)", [["pebble-C-lid.stl", 1, "lid"]], {}, 142, 60, False],
+    ["pebble-E lid 3 x 1 (flipped)", [["pebble-E-lid-mag3.stl", 1, "lid"]], {}, 142, 60, False],
     ["pebble-amoled N1 black + translucent logo",
      [["pebble-amoled-N1-black-body.stl", 1, "body (black)"], ["pebble-amoled-N1-translucent-logo.stl", 2, "logo (translucent)"]],
      SMALL, 62, 58, 0.75, "pebble-amoled-N1-black-body-seam-route.csv"],
     ["pebble-amoled lid (flipped)", [["pebble-amoled-lid.stl", 1, "lid"]], {}, 142, 130, False],
     ["pebble-amoled stencil (for the light shell)", [["pebble-amoled-stencil.stl", 1, "stencil"]], {}, 200, 150, False],
-    ["pebble-C lid 2 (flipped)", [["pebble-C-lid.stl", 1, "lid"]], {}, 130, 195, False],
+    ["pebble-E lid 3 x 1 2 (flipped)", [["pebble-E-lid-mag3.stl", 1, "lid"]], {}, 130, 195, False],
     ["pebble-amoled N1 all black (geometry test)",
      [["pebble-amoled-N1-black-body.stl", 1, "body (black)"], ["pebble-amoled-N1-translucent-logo.stl", 1, "logo (black)"]],
      SMALL, 62, 58, 0.75, "pebble-amoled-N1-black-body-seam-route.csv"],
@@ -112,7 +112,7 @@ objs = [
 GROUP = "RBbSltcKWs"                    # R roly-poly, B big pebble, b its lid, S small pebble, l its lid, t stencil,
                                         # c a second big lid, K the small pebble all black (no colour changes),
                                         # W the small pebble's light shell, s its stencil in black (filament 2): with W the
-                                        # plate's filament 1 is light (white PLA Basic, as _28), 2 black matte:
+                                        # plate's filament 1 is light (white PLA Basic, as _35), 2 black matte:
                                         # PARTS=Bbl etc. for a part plate (not GROUPS: bash owns it)
 sel = os.environ.get("PARTS", "RBbSlt")
 objs = [o for o, g in zip(objs, GROUP) if g in sel]
