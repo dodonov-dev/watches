@@ -1,6 +1,13 @@
 # Liquid Watch — STATUS
 
-_Last update: 2026-11-29 (lid: the warp seen through the surface, the meniscus lit at the back and both sides, reviews 6-7 fixed, board look tuned)_
+## Blender optical bench handoff (2026-12-04)
+
+- Dedicated branch/worktree: `blender-optics-bench`, based on `surface-corrections` at `2aeee1c`.
+- Next-session brief: [docs/blender-optics-handoff.md](docs/blender-optics-handoff.md).
+- Scope: Blender/Cycles driven by reproducible Python, optional MCP; a reference liquid vial and a
+  display image behind the physical acrylic rod. Handoff only: implementation and renders pending.
+
+_Firmware/rendering status below last updated: 2026-11-29 (lid: the warp seen through the surface, the meniscus lit at the back and both sides, reviews 6-7 fixed, board look tuned)_
 
 ## Lid fill (2026-11-27), branch `fizz-light`: the desk-view lid's liquid by absorption; on the board (lcd316@320w8-8)
 
