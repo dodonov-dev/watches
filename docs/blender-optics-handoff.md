@@ -1,5 +1,7 @@
 # Blender optical bench handoff
 
+Continuing on another PC: start with [the transfer and next-phase checklist](optics-next-pc.md).
+
 ## Purpose and current state
 
 Build an independent optical reference for the liquid watch. The user currently judges

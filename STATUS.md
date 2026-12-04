@@ -2,6 +2,9 @@
 
 ## Blender optical bench phase one (2026-12-04)
 
+- Continue on the next PC: [docs/optics-next-pc.md](docs/optics-next-pc.md) covers checkout,
+  Blender/Pillow/font setup, regeneration of ignored scenes, checks, and the next physical-vial phase.
+  User will push the branch; the assistant's push was rejected by automatic approval review.
 - Dedicated branch/worktree: `blender-optics-bench`, based on `surface-corrections` at `2aeee1c`.
 - Next-session brief: [docs/blender-optics-handoff.md](docs/blender-optics-handoff.md).
 - Implemented: reproducible Blender/Cycles display + PMMA half-round, cover glass, mask, image import,
