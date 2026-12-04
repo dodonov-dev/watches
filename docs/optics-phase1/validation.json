@@ -1,0 +1,99 @@
+{
+  "passed": true,
+  "method": "CPU Cycles, linear EXR ramp R/G; reflection paths disabled for analytic comparison",
+  "cases": [
+    {
+      "case": "camera-up",
+      "poses_checked": 4,
+      "passed": true
+    },
+    {
+      "case": "bare",
+      "measured_magnification": 1.0000028164408177,
+      "expected": 1.0
+    },
+    {
+      "case": "index-one",
+      "measured_magnification": 1.000002623788746,
+      "max_source_error_mm": 1.7881393432617188e-06
+    },
+    {
+      "case": "rod-8-gap-0.05-cover-0",
+      "measured_magnification": 1.50347561959741,
+      "expected": 1.5037233552710423,
+      "relative_error": 0.00016474817177236645,
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128568933491,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.5100516208964585e-05
+      },
+      "max_source_error_mm": 6.200654375482229e-05
+    },
+    {
+      "case": "rod-8-gap-0.5-cover-0",
+      "measured_magnification": 1.6395476948765888,
+      "expected": 1.6396374090427654,
+      "relative_error": 5.47158571047035e-05,
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128485002937,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.510810596056956e-05
+      },
+      "max_source_error_mm": 8.340664979256118e-05
+    },
+    {
+      "case": "rod-8-gap-1-cover-0",
+      "measured_magnification": 1.822934589799995,
+      "expected": 1.8226857090430897,
+      "relative_error": 0.0001365461723161765,
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128398304991,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.5115945964215847e-05
+      },
+      "max_source_error_mm": 8.658782925102804e-05
+    },
+    {
+      "case": "rod-6-gap-0.5-cover-0",
+      "measured_magnification": 1.696462972698253,
+      "expected": 1.6964268771703448,
+      "relative_error": 2.1277385069629062e-05,
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 622.0197200095587,
+        "ideal_volume_mm3": 622.035345410779,
+        "relative_volume_error": 2.5119796383865634e-05
+      },
+      "max_source_error_mm": 6.404714578717163e-05
+    },
+    {
+      "case": "rod-8-gap-0.5-cover-0.7",
+      "measured_magnification": 1.8093707331793356,
+      "expected": 1.8092203454315665,
+      "relative_error": 8.312295854340235e-05,
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128352592423,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.5120079703566667e-05
+      }
+    },
+    {
+      "case": "refined-512",
+      "max_source_change_mm": 0.00014632940292358398
+    },
+    {
+      "case": "repeated-baseline",
+      "max_linear_radiance_change": 0.0
+    }
+  ],
+  "limits": "Near-axis normal view; no surface error, dispersion, pixel layout or liquid physics.",
+  "saved_scene_reopen": {
+    "fresh_blender_process": true,
+    "packed_target_verified": true,
+    "max_png_channel_difference": 0
+  }
+}

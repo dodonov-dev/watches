@@ -1,0 +1,1020 @@
+{
+  "note": "Rendering preceded the implementation commit; source_dirty is recorded honestly. Scene hash identifies the exact builder. Image paths are relative to this retained manifest.",
+  "runs": {
+    "above25": {
+      "config": {
+        "name": "View from above 25 deg",
+        "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+        "rod": {
+          "enabled": true,
+          "diameter_mm": 8.0,
+          "length_mm": 44.0,
+          "gap_mm": 0.5,
+          "ior": 1.49,
+          "roughness": 0.0,
+          "arc_segments": 256
+        },
+        "cover": {
+          "thickness_mm": 0.0,
+          "ior": 1.5
+        },
+        "display": {
+          "width_mm": 10.0,
+          "height_mm": 46.0,
+          "target": "diagnostic",
+          "image_path": "",
+          "emission": 1.0
+        },
+        "mask": {
+          "enabled": false,
+          "opening_mm": 8.0
+        },
+        "pose": {
+          "stand_tilt_deg": 0.0
+        },
+        "camera": {
+          "across_deg": 0.0,
+          "elevation_deg": 25,
+          "ortho_height_mm": 51.0,
+          "distance_mm": 150.0
+        },
+        "lighting": {
+          "world_strength": 0.12,
+          "studio": true
+        },
+        "render": {
+          "width": 384,
+          "height": 960,
+          "samples": 96,
+          "seed": 7,
+          "max_bounces": 16,
+          "transmission_bounces": 12,
+          "glossy_bounces": 8,
+          "denoise": false,
+          "exposure": 0.0
+        }
+      },
+      "blender": "4.0.2",
+      "device": "CPU",
+      "camera_frame_mm": {
+        "left": -10.200000368058681,
+        "right": 10.200000368058681,
+        "bottom": -25.499999523162842,
+        "top": 25.499999523162842
+      },
+      "colour_transform": "Standard / None / gamma 1; EXR is scene-linear",
+      "source_revision": "8c49c2c1560a4753a59e8b35a0400951a930e5e7",
+      "source_dirty": true,
+      "scene_script_sha256": "e9a3272aad29ab681780c3f32392b79d6ee18d58ff85f5ba3ca4f1cfbe9d0ff3",
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128485002937,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.510810596056956e-05
+      },
+      "elapsed_seconds": 4.806733786999757
+    },
+    "across15": {
+      "config": {
+        "name": "Side view 15 degrees",
+        "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+        "rod": {
+          "enabled": true,
+          "diameter_mm": 8.0,
+          "length_mm": 44.0,
+          "gap_mm": 0.5,
+          "ior": 1.49,
+          "roughness": 0.0,
+          "arc_segments": 256
+        },
+        "cover": {
+          "thickness_mm": 0.0,
+          "ior": 1.5
+        },
+        "display": {
+          "width_mm": 10.0,
+          "height_mm": 46.0,
+          "target": "diagnostic",
+          "image_path": "",
+          "emission": 1.0
+        },
+        "mask": {
+          "enabled": false,
+          "opening_mm": 8.0
+        },
+        "pose": {
+          "stand_tilt_deg": 0.0
+        },
+        "camera": {
+          "across_deg": 15,
+          "elevation_deg": 0.0,
+          "ortho_height_mm": 51.0,
+          "distance_mm": 150.0
+        },
+        "lighting": {
+          "world_strength": 0.12,
+          "studio": true
+        },
+        "render": {
+          "width": 384,
+          "height": 960,
+          "samples": 96,
+          "seed": 7,
+          "max_bounces": 16,
+          "transmission_bounces": 12,
+          "glossy_bounces": 8,
+          "denoise": false,
+          "exposure": 0.0
+        }
+      },
+      "blender": "4.0.2",
+      "device": "CPU",
+      "camera_frame_mm": {
+        "left": -10.200000368058681,
+        "right": 10.200000368058681,
+        "bottom": -25.499999523162842,
+        "top": 25.499999523162842
+      },
+      "colour_transform": "Standard / None / gamma 1; EXR is scene-linear",
+      "source_revision": "8c49c2c1560a4753a59e8b35a0400951a930e5e7",
+      "source_dirty": true,
+      "scene_script_sha256": "e9a3272aad29ab681780c3f32392b79d6ee18d58ff85f5ba3ca4f1cfbe9d0ff3",
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128485002937,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.510810596056956e-05
+      },
+      "elapsed_seconds": 4.711768799999845
+    },
+    "across30": {
+      "config": {
+        "name": "Side view 30 degrees",
+        "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+        "rod": {
+          "enabled": true,
+          "diameter_mm": 8.0,
+          "length_mm": 44.0,
+          "gap_mm": 0.5,
+          "ior": 1.49,
+          "roughness": 0.0,
+          "arc_segments": 256
+        },
+        "cover": {
+          "thickness_mm": 0.0,
+          "ior": 1.5
+        },
+        "display": {
+          "width_mm": 10.0,
+          "height_mm": 46.0,
+          "target": "diagnostic",
+          "image_path": "",
+          "emission": 1.0
+        },
+        "mask": {
+          "enabled": false,
+          "opening_mm": 8.0
+        },
+        "pose": {
+          "stand_tilt_deg": 0.0
+        },
+        "camera": {
+          "across_deg": 30,
+          "elevation_deg": 0.0,
+          "ortho_height_mm": 51.0,
+          "distance_mm": 150.0
+        },
+        "lighting": {
+          "world_strength": 0.12,
+          "studio": true
+        },
+        "render": {
+          "width": 384,
+          "height": 960,
+          "samples": 96,
+          "seed": 7,
+          "max_bounces": 16,
+          "transmission_bounces": 12,
+          "glossy_bounces": 8,
+          "denoise": false,
+          "exposure": 0.0
+        }
+      },
+      "blender": "4.0.2",
+      "device": "CPU",
+      "camera_frame_mm": {
+        "left": -10.200000368058681,
+        "right": 10.200000368058681,
+        "bottom": -25.499999523162842,
+        "top": 25.499999523162842
+      },
+      "colour_transform": "Standard / None / gamma 1; EXR is scene-linear",
+      "source_revision": "8c49c2c1560a4753a59e8b35a0400951a930e5e7",
+      "source_dirty": true,
+      "scene_script_sha256": "e9a3272aad29ab681780c3f32392b79d6ee18d58ff85f5ba3ca4f1cfbe9d0ff3",
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128485002937,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.510810596056956e-05
+      },
+      "elapsed_seconds": 4.777806718999273
+    },
+    "bare": {
+      "config": {
+        "name": "Bare display",
+        "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+        "rod": {
+          "enabled": false,
+          "diameter_mm": 8.0,
+          "length_mm": 44.0,
+          "gap_mm": 0.5,
+          "ior": 1.49,
+          "roughness": 0.0,
+          "arc_segments": 256
+        },
+        "cover": {
+          "thickness_mm": 0.0,
+          "ior": 1.5
+        },
+        "display": {
+          "width_mm": 10.0,
+          "height_mm": 46.0,
+          "target": "diagnostic",
+          "image_path": "",
+          "emission": 1.0
+        },
+        "mask": {
+          "enabled": false,
+          "opening_mm": 8.0
+        },
+        "pose": {
+          "stand_tilt_deg": 0.0
+        },
+        "camera": {
+          "across_deg": 0.0,
+          "elevation_deg": 0.0,
+          "ortho_height_mm": 51.0,
+          "distance_mm": 150.0
+        },
+        "lighting": {
+          "world_strength": 0.12,
+          "studio": true
+        },
+        "render": {
+          "width": 384,
+          "height": 960,
+          "samples": 96,
+          "seed": 7,
+          "max_bounces": 16,
+          "transmission_bounces": 12,
+          "glossy_bounces": 8,
+          "denoise": false,
+          "exposure": 0.0
+        }
+      },
+      "blender": "4.0.2",
+      "device": "CPU",
+      "camera_frame_mm": {
+        "left": -10.200000368058681,
+        "right": 10.200000368058681,
+        "bottom": -25.499999523162842,
+        "top": 25.499999523162842
+      },
+      "colour_transform": "Standard / None / gamma 1; EXR is scene-linear",
+      "source_revision": "8c49c2c1560a4753a59e8b35a0400951a930e5e7",
+      "source_dirty": true,
+      "scene_script_sha256": "e9a3272aad29ab681780c3f32392b79d6ee18d58ff85f5ba3ca4f1cfbe9d0ff3",
+      "mesh": null,
+      "elapsed_seconds": 4.225834146000125
+    },
+    "cover07": {
+      "config": {
+        "name": "8 mm / cover glass",
+        "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+        "rod": {
+          "enabled": true,
+          "diameter_mm": 8.0,
+          "length_mm": 44.0,
+          "gap_mm": 0.5,
+          "ior": 1.49,
+          "roughness": 0.0,
+          "arc_segments": 256
+        },
+        "cover": {
+          "thickness_mm": 0.7,
+          "ior": 1.5
+        },
+        "display": {
+          "width_mm": 10.0,
+          "height_mm": 46.0,
+          "target": "diagnostic",
+          "image_path": "",
+          "emission": 1.0
+        },
+        "mask": {
+          "enabled": false,
+          "opening_mm": 8.0
+        },
+        "pose": {
+          "stand_tilt_deg": 0.0
+        },
+        "camera": {
+          "across_deg": 0.0,
+          "elevation_deg": 0.0,
+          "ortho_height_mm": 51.0,
+          "distance_mm": 150.0
+        },
+        "lighting": {
+          "world_strength": 0.12,
+          "studio": true
+        },
+        "render": {
+          "width": 384,
+          "height": 960,
+          "samples": 96,
+          "seed": 7,
+          "max_bounces": 16,
+          "transmission_bounces": 12,
+          "glossy_bounces": 8,
+          "denoise": false,
+          "exposure": 0.0
+        }
+      },
+      "blender": "4.0.2",
+      "device": "CPU",
+      "camera_frame_mm": {
+        "left": -10.200000368058681,
+        "right": 10.200000368058681,
+        "bottom": -25.499999523162842,
+        "top": 25.499999523162842
+      },
+      "colour_transform": "Standard / None / gamma 1; EXR is scene-linear",
+      "source_revision": "8c49c2c1560a4753a59e8b35a0400951a930e5e7",
+      "source_dirty": true,
+      "scene_script_sha256": "e9a3272aad29ab681780c3f32392b79d6ee18d58ff85f5ba3ca4f1cfbe9d0ff3",
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128352592423,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.5120079703566667e-05
+      },
+      "elapsed_seconds": 6.3250807439999335
+    },
+    "desk15": {
+      "config": {
+        "name": "Desk pose",
+        "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+        "rod": {
+          "enabled": true,
+          "diameter_mm": 8.0,
+          "length_mm": 44.0,
+          "gap_mm": 0.5,
+          "ior": 1.49,
+          "roughness": 0.0,
+          "arc_segments": 256
+        },
+        "cover": {
+          "thickness_mm": 0.0,
+          "ior": 1.5
+        },
+        "display": {
+          "width_mm": 10.0,
+          "height_mm": 46.0,
+          "target": "diagnostic",
+          "image_path": "",
+          "emission": 1.0
+        },
+        "mask": {
+          "enabled": false,
+          "opening_mm": 8.0
+        },
+        "pose": {
+          "stand_tilt_deg": -15
+        },
+        "camera": {
+          "across_deg": 0.0,
+          "elevation_deg": 25,
+          "ortho_height_mm": 51.0,
+          "distance_mm": 150.0
+        },
+        "lighting": {
+          "world_strength": 0.12,
+          "studio": true
+        },
+        "render": {
+          "width": 384,
+          "height": 960,
+          "samples": 96,
+          "seed": 7,
+          "max_bounces": 16,
+          "transmission_bounces": 12,
+          "glossy_bounces": 8,
+          "denoise": false,
+          "exposure": 0.0
+        }
+      },
+      "blender": "4.0.2",
+      "device": "CPU",
+      "camera_frame_mm": {
+        "left": -10.200000368058681,
+        "right": 10.200000368058681,
+        "bottom": -25.499999523162842,
+        "top": 25.499999523162842
+      },
+      "colour_transform": "Standard / None / gamma 1; EXR is scene-linear",
+      "source_revision": "8c49c2c1560a4753a59e8b35a0400951a930e5e7",
+      "source_dirty": true,
+      "scene_script_sha256": "e9a3272aad29ab681780c3f32392b79d6ee18d58ff85f5ba3ca4f1cfbe9d0ff3",
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128485002937,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.510810596056956e-05
+      },
+      "elapsed_seconds": 5.470281489999252
+    },
+    "gap005": {
+      "config": {
+        "name": "8 mm / near contact",
+        "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+        "rod": {
+          "enabled": true,
+          "diameter_mm": 8.0,
+          "length_mm": 44.0,
+          "gap_mm": 0.05,
+          "ior": 1.49,
+          "roughness": 0.0,
+          "arc_segments": 256
+        },
+        "cover": {
+          "thickness_mm": 0.0,
+          "ior": 1.5
+        },
+        "display": {
+          "width_mm": 10.0,
+          "height_mm": 46.0,
+          "target": "diagnostic",
+          "image_path": "",
+          "emission": 1.0
+        },
+        "mask": {
+          "enabled": false,
+          "opening_mm": 8.0
+        },
+        "pose": {
+          "stand_tilt_deg": 0.0
+        },
+        "camera": {
+          "across_deg": 0.0,
+          "elevation_deg": 0.0,
+          "ortho_height_mm": 51.0,
+          "distance_mm": 150.0
+        },
+        "lighting": {
+          "world_strength": 0.12,
+          "studio": true
+        },
+        "render": {
+          "width": 384,
+          "height": 960,
+          "samples": 96,
+          "seed": 7,
+          "max_bounces": 16,
+          "transmission_bounces": 12,
+          "glossy_bounces": 8,
+          "denoise": false,
+          "exposure": 0.0
+        }
+      },
+      "blender": "4.0.2",
+      "device": "CPU",
+      "camera_frame_mm": {
+        "left": -10.200000368058681,
+        "right": 10.200000368058681,
+        "bottom": -25.499999523162842,
+        "top": 25.499999523162842
+      },
+      "colour_transform": "Standard / None / gamma 1; EXR is scene-linear",
+      "source_revision": "8c49c2c1560a4753a59e8b35a0400951a930e5e7",
+      "source_dirty": true,
+      "scene_script_sha256": "e9a3272aad29ab681780c3f32392b79d6ee18d58ff85f5ba3ca4f1cfbe9d0ff3",
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128568933491,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.5100516208964585e-05
+      },
+      "elapsed_seconds": 4.841150692000156
+    },
+    "gap1": {
+      "config": {
+        "name": "8 mm / larger gap",
+        "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+        "rod": {
+          "enabled": true,
+          "diameter_mm": 8.0,
+          "length_mm": 44.0,
+          "gap_mm": 1,
+          "ior": 1.49,
+          "roughness": 0.0,
+          "arc_segments": 256
+        },
+        "cover": {
+          "thickness_mm": 0.0,
+          "ior": 1.5
+        },
+        "display": {
+          "width_mm": 10.0,
+          "height_mm": 46.0,
+          "target": "diagnostic",
+          "image_path": "",
+          "emission": 1.0
+        },
+        "mask": {
+          "enabled": false,
+          "opening_mm": 8.0
+        },
+        "pose": {
+          "stand_tilt_deg": 0.0
+        },
+        "camera": {
+          "across_deg": 0.0,
+          "elevation_deg": 0.0,
+          "ortho_height_mm": 51.0,
+          "distance_mm": 150.0
+        },
+        "lighting": {
+          "world_strength": 0.12,
+          "studio": true
+        },
+        "render": {
+          "width": 384,
+          "height": 960,
+          "samples": 96,
+          "seed": 7,
+          "max_bounces": 16,
+          "transmission_bounces": 12,
+          "glossy_bounces": 8,
+          "denoise": false,
+          "exposure": 0.0
+        }
+      },
+      "blender": "4.0.2",
+      "device": "CPU",
+      "camera_frame_mm": {
+        "left": -10.200000368058681,
+        "right": 10.200000368058681,
+        "bottom": -25.499999523162842,
+        "top": 25.499999523162842
+      },
+      "colour_transform": "Standard / None / gamma 1; EXR is scene-linear",
+      "source_revision": "8c49c2c1560a4753a59e8b35a0400951a930e5e7",
+      "source_dirty": true,
+      "scene_script_sha256": "e9a3272aad29ab681780c3f32392b79d6ee18d58ff85f5ba3ca4f1cfbe9d0ff3",
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128398304991,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.5115945964215847e-05
+      },
+      "elapsed_seconds": 4.859316468999168
+    },
+    "image-angle": {
+      "config": {
+        "name": "Image viewed from side",
+        "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+        "rod": {
+          "enabled": true,
+          "diameter_mm": 8.0,
+          "length_mm": 44.0,
+          "gap_mm": 0.5,
+          "ior": 1.49,
+          "roughness": 0.0,
+          "arc_segments": 256
+        },
+        "cover": {
+          "thickness_mm": 0.0,
+          "ior": 1.5
+        },
+        "display": {
+          "width_mm": 18,
+          "height_mm": 36,
+          "target": "image",
+          "image_path": "../../images/reference-liquid.jpg",
+          "emission": 1.0
+        },
+        "mask": {
+          "enabled": false,
+          "opening_mm": 8.0
+        },
+        "pose": {
+          "stand_tilt_deg": 0.0
+        },
+        "camera": {
+          "across_deg": 25,
+          "elevation_deg": 0.0,
+          "ortho_height_mm": 51.0,
+          "distance_mm": 150.0
+        },
+        "lighting": {
+          "world_strength": 0.12,
+          "studio": true
+        },
+        "render": {
+          "width": 384,
+          "height": 960,
+          "samples": 96,
+          "seed": 7,
+          "max_bounces": 16,
+          "transmission_bounces": 12,
+          "glossy_bounces": 8,
+          "denoise": false,
+          "exposure": 0.0
+        }
+      },
+      "blender": "4.0.2",
+      "device": "CPU",
+      "camera_frame_mm": {
+        "left": -10.200000368058681,
+        "right": 10.200000368058681,
+        "bottom": -25.499999523162842,
+        "top": 25.499999523162842
+      },
+      "colour_transform": "Standard / None / gamma 1; EXR is scene-linear",
+      "source_revision": "8c49c2c1560a4753a59e8b35a0400951a930e5e7",
+      "source_dirty": true,
+      "scene_script_sha256": "e9a3272aad29ab681780c3f32392b79d6ee18d58ff85f5ba3ca4f1cfbe9d0ff3",
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128485002937,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.510810596056956e-05
+      },
+      "elapsed_seconds": 3.8079072239997913,
+      "image_sha256": "8d5da1460f24e17b1373a57a903787fa37878099fd15b6c6104cc35397b8dc19"
+    },
+    "image-bare": {
+      "config": {
+        "name": "2D reference image",
+        "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+        "rod": {
+          "enabled": false,
+          "diameter_mm": 8.0,
+          "length_mm": 44.0,
+          "gap_mm": 0.5,
+          "ior": 1.49,
+          "roughness": 0.0,
+          "arc_segments": 256
+        },
+        "cover": {
+          "thickness_mm": 0.0,
+          "ior": 1.5
+        },
+        "display": {
+          "width_mm": 18,
+          "height_mm": 36,
+          "target": "image",
+          "image_path": "../../images/reference-liquid.jpg",
+          "emission": 1.0
+        },
+        "mask": {
+          "enabled": false,
+          "opening_mm": 8.0
+        },
+        "pose": {
+          "stand_tilt_deg": 0.0
+        },
+        "camera": {
+          "across_deg": 0.0,
+          "elevation_deg": 0.0,
+          "ortho_height_mm": 51.0,
+          "distance_mm": 150.0
+        },
+        "lighting": {
+          "world_strength": 0.12,
+          "studio": true
+        },
+        "render": {
+          "width": 384,
+          "height": 960,
+          "samples": 96,
+          "seed": 7,
+          "max_bounces": 16,
+          "transmission_bounces": 12,
+          "glossy_bounces": 8,
+          "denoise": false,
+          "exposure": 0.0
+        }
+      },
+      "blender": "4.0.2",
+      "device": "CPU",
+      "camera_frame_mm": {
+        "left": -10.200000368058681,
+        "right": 10.200000368058681,
+        "bottom": -25.499999523162842,
+        "top": 25.499999523162842
+      },
+      "colour_transform": "Standard / None / gamma 1; EXR is scene-linear",
+      "source_revision": "8c49c2c1560a4753a59e8b35a0400951a930e5e7",
+      "source_dirty": true,
+      "scene_script_sha256": "e9a3272aad29ab681780c3f32392b79d6ee18d58ff85f5ba3ca4f1cfbe9d0ff3",
+      "mesh": null,
+      "elapsed_seconds": 1.9885678549999284,
+      "image_sha256": "8d5da1460f24e17b1373a57a903787fa37878099fd15b6c6104cc35397b8dc19"
+    },
+    "image-rod": {
+      "config": {
+        "name": "Image behind the rod",
+        "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+        "rod": {
+          "enabled": true,
+          "diameter_mm": 8.0,
+          "length_mm": 44.0,
+          "gap_mm": 0.5,
+          "ior": 1.49,
+          "roughness": 0.0,
+          "arc_segments": 256
+        },
+        "cover": {
+          "thickness_mm": 0.0,
+          "ior": 1.5
+        },
+        "display": {
+          "width_mm": 18,
+          "height_mm": 36,
+          "target": "image",
+          "image_path": "../../images/reference-liquid.jpg",
+          "emission": 1.0
+        },
+        "mask": {
+          "enabled": false,
+          "opening_mm": 8.0
+        },
+        "pose": {
+          "stand_tilt_deg": 0.0
+        },
+        "camera": {
+          "across_deg": 0.0,
+          "elevation_deg": 0.0,
+          "ortho_height_mm": 51.0,
+          "distance_mm": 150.0
+        },
+        "lighting": {
+          "world_strength": 0.12,
+          "studio": true
+        },
+        "render": {
+          "width": 384,
+          "height": 960,
+          "samples": 96,
+          "seed": 7,
+          "max_bounces": 16,
+          "transmission_bounces": 12,
+          "glossy_bounces": 8,
+          "denoise": false,
+          "exposure": 0.0
+        }
+      },
+      "blender": "4.0.2",
+      "device": "CPU",
+      "camera_frame_mm": {
+        "left": -10.200000368058681,
+        "right": 10.200000368058681,
+        "bottom": -25.499999523162842,
+        "top": 25.499999523162842
+      },
+      "colour_transform": "Standard / None / gamma 1; EXR is scene-linear",
+      "source_revision": "8c49c2c1560a4753a59e8b35a0400951a930e5e7",
+      "source_dirty": true,
+      "scene_script_sha256": "e9a3272aad29ab681780c3f32392b79d6ee18d58ff85f5ba3ca4f1cfbe9d0ff3",
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128485002937,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.510810596056956e-05
+      },
+      "elapsed_seconds": 3.986879822001356,
+      "image_sha256": "8d5da1460f24e17b1373a57a903787fa37878099fd15b6c6104cc35397b8dc19"
+    },
+    "mask7": {
+      "config": {
+        "name": "Masked display",
+        "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+        "rod": {
+          "enabled": true,
+          "diameter_mm": 8.0,
+          "length_mm": 44.0,
+          "gap_mm": 0.5,
+          "ior": 1.49,
+          "roughness": 0.0,
+          "arc_segments": 256
+        },
+        "cover": {
+          "thickness_mm": 0.0,
+          "ior": 1.5
+        },
+        "display": {
+          "width_mm": 10.0,
+          "height_mm": 46.0,
+          "target": "diagnostic",
+          "image_path": "",
+          "emission": 1.0
+        },
+        "mask": {
+          "enabled": true,
+          "opening_mm": 7
+        },
+        "pose": {
+          "stand_tilt_deg": 0.0
+        },
+        "camera": {
+          "across_deg": 0.0,
+          "elevation_deg": 0.0,
+          "ortho_height_mm": 51.0,
+          "distance_mm": 150.0
+        },
+        "lighting": {
+          "world_strength": 0.12,
+          "studio": true
+        },
+        "render": {
+          "width": 384,
+          "height": 960,
+          "samples": 96,
+          "seed": 7,
+          "max_bounces": 16,
+          "transmission_bounces": 12,
+          "glossy_bounces": 8,
+          "denoise": false,
+          "exposure": 0.0
+        }
+      },
+      "blender": "4.0.2",
+      "device": "CPU",
+      "camera_frame_mm": {
+        "left": -10.200000368058681,
+        "right": 10.200000368058681,
+        "bottom": -25.499999523162842,
+        "top": 25.499999523162842
+      },
+      "colour_transform": "Standard / None / gamma 1; EXR is scene-linear",
+      "source_revision": "8c49c2c1560a4753a59e8b35a0400951a930e5e7",
+      "source_dirty": true,
+      "scene_script_sha256": "e9a3272aad29ab681780c3f32392b79d6ee18d58ff85f5ba3ca4f1cfbe9d0ff3",
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128485002937,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.510810596056956e-05
+      },
+      "elapsed_seconds": 9.82261641399964
+    },
+    "rod6": {
+      "config": {
+        "name": "6 mm acrylic",
+        "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+        "rod": {
+          "enabled": true,
+          "diameter_mm": 6,
+          "length_mm": 44.0,
+          "gap_mm": 0.5,
+          "ior": 1.49,
+          "roughness": 0.0,
+          "arc_segments": 256
+        },
+        "cover": {
+          "thickness_mm": 0.0,
+          "ior": 1.5
+        },
+        "display": {
+          "width_mm": 10.0,
+          "height_mm": 46.0,
+          "target": "diagnostic",
+          "image_path": "",
+          "emission": 1.0
+        },
+        "mask": {
+          "enabled": false,
+          "opening_mm": 8.0
+        },
+        "pose": {
+          "stand_tilt_deg": 0.0
+        },
+        "camera": {
+          "across_deg": 0.0,
+          "elevation_deg": 0.0,
+          "ortho_height_mm": 51.0,
+          "distance_mm": 150.0
+        },
+        "lighting": {
+          "world_strength": 0.12,
+          "studio": true
+        },
+        "render": {
+          "width": 384,
+          "height": 960,
+          "samples": 96,
+          "seed": 7,
+          "max_bounces": 16,
+          "transmission_bounces": 12,
+          "glossy_bounces": 8,
+          "denoise": false,
+          "exposure": 0.0
+        }
+      },
+      "blender": "4.0.2",
+      "device": "CPU",
+      "camera_frame_mm": {
+        "left": -10.200000368058681,
+        "right": 10.200000368058681,
+        "bottom": -25.499999523162842,
+        "top": 25.499999523162842
+      },
+      "colour_transform": "Standard / None / gamma 1; EXR is scene-linear",
+      "source_revision": "8c49c2c1560a4753a59e8b35a0400951a930e5e7",
+      "source_dirty": true,
+      "scene_script_sha256": "e9a3272aad29ab681780c3f32392b79d6ee18d58ff85f5ba3ca4f1cfbe9d0ff3",
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 622.0197200095587,
+        "ideal_volume_mm3": 622.035345410779,
+        "relative_volume_error": 2.5119796383865634e-05
+      },
+      "elapsed_seconds": 4.929427181999927
+    },
+    "rod8": {
+      "config": {
+        "name": "8 mm acrylic",
+        "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+        "rod": {
+          "enabled": true,
+          "diameter_mm": 8.0,
+          "length_mm": 44.0,
+          "gap_mm": 0.5,
+          "ior": 1.49,
+          "roughness": 0.0,
+          "arc_segments": 256
+        },
+        "cover": {
+          "thickness_mm": 0.0,
+          "ior": 1.5
+        },
+        "display": {
+          "width_mm": 10.0,
+          "height_mm": 46.0,
+          "target": "diagnostic",
+          "image_path": "",
+          "emission": 1.0
+        },
+        "mask": {
+          "enabled": false,
+          "opening_mm": 8.0
+        },
+        "pose": {
+          "stand_tilt_deg": 0.0
+        },
+        "camera": {
+          "across_deg": 0.0,
+          "elevation_deg": 0.0,
+          "ortho_height_mm": 51.0,
+          "distance_mm": 150.0
+        },
+        "lighting": {
+          "world_strength": 0.12,
+          "studio": true
+        },
+        "render": {
+          "width": 384,
+          "height": 960,
+          "samples": 96,
+          "seed": 7,
+          "max_bounces": 16,
+          "transmission_bounces": 12,
+          "glossy_bounces": 8,
+          "denoise": false,
+          "exposure": 0.0
+        }
+      },
+      "blender": "4.0.2",
+      "device": "CPU",
+      "camera_frame_mm": {
+        "left": -10.200000368058681,
+        "right": 10.200000368058681,
+        "bottom": -25.499999523162842,
+        "top": 25.499999523162842
+      },
+      "colour_transform": "Standard / None / gamma 1; EXR is scene-linear",
+      "source_revision": "8c49c2c1560a4753a59e8b35a0400951a930e5e7",
+      "source_dirty": true,
+      "scene_script_sha256": "e9a3272aad29ab681780c3f32392b79d6ee18d58ff85f5ba3ca4f1cfbe9d0ff3",
+      "mesh": {
+        "manifold": true,
+        "volume_mm3": 1105.8128485002937,
+        "ideal_volume_mm3": 1105.840614063607,
+        "relative_volume_error": 2.510810596056956e-05
+      },
+      "elapsed_seconds": 4.869422450999991
+    }
+  }
+}

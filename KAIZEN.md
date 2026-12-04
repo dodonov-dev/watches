@@ -1,5 +1,8 @@
 # Kaizen — continuous-improvement backlog
 
+- Blender bench: use `-noaudio` for headless runs after PulseAudio sandbox warnings; audio setup left alone.
+- Blender bench: one full comparison batch ended with SIGTERM; grouped renders completed. Cause uninvestigated.
+
 - AMOLED: QSPI pushes get no panel ack, so a dead/disconnected panel looks healthy (fps, `x`). Add a serial panel-ID read
   (RDDID over QSPI) to tell no response from a controller that answers but shows nothing.
 - Host parity checks: sandboxed Node `spawnSync` can hang or report EPERM despite child output;

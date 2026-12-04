@@ -26,8 +26,9 @@ bash tools/setup/blender-sudo.sh --check
 ```
 
 Launch `/usr/bin/blender` as your normal user for the GUI. Scene scripts should target
-the installed version's API. Setup has been prepared and syntax-checked; installation
-and actual rendering await the user's sudo run.
+the installed version's API. The user installed Blender 4.0.2; the CPU render smoke
+check subsequently passed. The first optical model is documented in
+[`../optics/README.md`](../optics/README.md).
 
 ## Install everything
 

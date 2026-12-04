@@ -8,11 +8,12 @@ glass thickness, objects and 2D images behind glass, and liquid appearance with 
 The agreed direction is Blender with Cycles, driven by Python; MCP is optional for
 interaction with a running Blender session.
 
-The optical bench is not implemented. A separate installer and installation smoke
-check are now available: `sudo bash tools/setup/blender-sudo.sh` (Ubuntu 24.04).
-They have not been run with sudo; no Blender installation, MCP setup or render has
-been created by this task. The package candidate is Blender 4.0.2+dfsg-1ubuntu8.
-See `tools/setup/README.md` for the CPU render check and its limits.
+Phase one is implemented in `tools/optics/`: the display/solid-rod scene, optional
+cover and mask, independent camera/assembly angles, diagnostic and imported images,
+and rendered-image optical checks. See `tools/optics/README.md` for commands and
+`docs/optics-phase1/` for retained results. The separate hollow-vial scene and liquid
+motion are still pending. Blender 4.0.2 was installed by the user; its CPU render
+smoke check passed. MCP is not configured or required.
 
 - Date: 2026-12-04.
 - Branch: `blender-optics-bench`.
@@ -91,7 +92,7 @@ Use a documented conversion from millimetres to Blender coordinates; absorption
 coefficients must use the corresponding inverse length unit. Merely changing the
 unit label must not change optical depth.
 
-Suggested layout, to be created during implementation:
+Layout (rod scene and comparisons implemented; vial is the next phase):
 
 ```text
 tools/optics/
@@ -108,11 +109,11 @@ settings and source revision alongside the images. Keep large generated outputs
 ignored; retain selected review images with their configurations. Fail clearly on
 missing assets, invalid dimensions or unavailable requested render settings.
 
-Proposed command interface, not implemented yet:
+Current command interface:
 
 ```bash
 blender --background --python tools/optics/scene.py -- \
-  --config tools/optics/configs/vial.json --out tools/optics/out/vial
+  --config tools/optics/configs/rod.json --out tools/optics/out/rod
 ```
 
 ## Optical correctness

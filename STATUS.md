@@ -1,14 +1,20 @@
 # Liquid Watch — STATUS
 
-## Blender optical bench handoff (2026-12-04)
+## Blender optical bench phase one (2026-12-04)
 
 - Dedicated branch/worktree: `blender-optics-bench`, based on `surface-corrections` at `2aeee1c`.
 - Next-session brief: [docs/blender-optics-handoff.md](docs/blender-optics-handoff.md).
-- Scope: Blender/Cycles driven by reproducible Python, optional MCP; a reference liquid vial and a
-  display image behind the physical acrylic rod. Handoff only: implementation and renders pending.
+- Implemented: reproducible Blender/Cycles display + PMMA half-round, cover glass, mask, image import,
+  independent camera and stand angles, comparison sheets and rendered-image validation.
+- Commands and limits: [tools/optics/README.md](tools/optics/README.md). Selected results:
+  [docs/optics-phase1/](docs/optics-phase1/). Liquid-vial geometry and fluid motion are the next phase.
+- 14 presentation cases rendered and reviewed. Five central-magnification comparisons agree within
+  0.02%; identity, mesh refinement, camera-up and same-seed rebuild checks pass. Saved `.blend` reopened
+  in a fresh process with packed textures and identical PNG pixels. Scene outputs stay in ignored `out/`.
 - Installer prepared: `sudo bash tools/setup/blender-sudo.sh` for the inspected Ubuntu 24.04 host;
   installs the distro Blender package, then checks Python and a Cycles CPU render as the invoking user.
-  Includes fluid build-support detection; no fluid bake. Installation/rendering await the user's run.
+  User installed Blender 4.0.2; the Python/Cycles render check passed. Fluid build support detected;
+  fluid baking has not been tested. Firmware and the on-device look are unchanged.
 
 _Firmware/rendering status below last updated: 2026-11-29 (lid: the warp seen through the surface, the meniscus lit at the back and both sides, reviews 6-7 fixed, board look tuned)_
 

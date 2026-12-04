@@ -1,0 +1,41 @@
+{
+  "name": "8 mm PMMA rod over diagnostic display",
+  "assumptions": "Exploratory dimensions, nominal PMMA index; not a calibrated assembly.",
+  "rod": {
+    "enabled": true,
+    "diameter_mm": 8.0,
+    "length_mm": 44.0,
+    "gap_mm": 0.5,
+    "ior": 1.49,
+    "roughness": 0.0,
+    "arc_segments": 256
+  },
+  "cover": {"thickness_mm": 0.0, "ior": 1.5},
+  "display": {
+    "width_mm": 10.0,
+    "height_mm": 46.0,
+    "target": "diagnostic",
+    "image_path": "",
+    "emission": 1.0
+  },
+  "mask": {"enabled": false, "opening_mm": 8.0},
+  "pose": {"stand_tilt_deg": 0.0},
+  "camera": {
+    "across_deg": 0.0,
+    "elevation_deg": 0.0,
+    "ortho_height_mm": 51.0,
+    "distance_mm": 150.0
+  },
+  "lighting": {"world_strength": 0.12, "studio": true},
+  "render": {
+    "width": 384,
+    "height": 960,
+    "samples": 48,
+    "seed": 7,
+    "max_bounces": 16,
+    "transmission_bounces": 12,
+    "glossy_bounces": 8,
+    "denoise": false,
+    "exposure": 0.0
+  }
+}
