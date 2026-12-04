@@ -891,9 +891,9 @@ static void buildFilmLuts() {
 }
 // The fizz's dark targets (impl3 step 2, model A of docs/fizz-meniscus/astra-model4-dark-overlap-tone.md; sim
 // fizzDarkTargets, the same doubles): D_wet = [(1 - b) E + b B] T^l per channel (E = 0.03 I_room the room's dark share,
-// B the panel-dimmed tube back, T = t + (1 - t) L, linear light; b 0.35, l 2 bore diameters), the submerged dark; D_air =
-// 0.03 I_room in display space (~6/255), the dry cap's outline. Per look (planFizz's depth levels), not per pixel.
-static void fizzDarkTargets(const Params &p, uint16_t &wet, uint16_t &air) {
+// B the panel-dimmed tube back, T = t + (1 - t) L, linear light; b 0.35, l 2 bore diameters), the submerged dark. Per look
+// (planFizz's depth levels), not per pixel.
+static uint16_t fizzDarkTargets(const Params &p) {
   const double E = 0.03 * srgbLin(clampf(p.brightness, 0, 1)), t = clampf(p.liquidTransparency, 0, 1);
   const RGB L = hexToRgb(p.liquid), B = scale(hexToRgb(p.tubeBack), p.brightness);
   const float Lc[3] = {L.r, L.g, L.b}, Bc[3] = {B.r, B.g, B.b}; float w[3];
@@ -901,8 +901,7 @@ static void fizzDarkTargets(const Params &p, uint16_t &wet, uint16_t &air) {
     const double T = t + (1 - t) * srgbLin(Lc[c] / 255.0), Bl = srgbLin(clampf(Bc[c], 0, 255) / 255.0);
     w[c] = (float)(255 * srgbEnc((0.65 * E + 0.35 * Bl) * (T * T)));
   }
-  const float a = 255 * 0.03f * clampf(p.brightness, 0, 1);   // D_air: 0.03 I_room in display space (near-black; sim)
-  wet = q(RGB{w[0], w[1], w[2]}); air = q(RGB{a, a, a});
+  return q(RGB{w[0], w[1], w[2]});
 }
 // A negative surfaceTone as optical depth (impl3 step 4, model C of docs/fizz-meniscus/astra-model4-dark-overlap-tone.md;
 // sim surfaceDepth): n = clamp(-tone, 0, 1), M = 1 + 0.65 n + 3.35 n^2, per channel K_c = round(256 (M - 1) (-log2 T_c)),
@@ -3613,9 +3612,9 @@ struct FizzLook {
   float tintA[FIZZ_DEPTHS];
   // rim per row and level (fizzPhys 0: FIZZ_DEPTHS depth levels; > 0: FIZZ_LIGHTS light levels); pinpoint by the centre row
   uint16_t cRim[FIZZ_RIM_LEVELS][TUBE_HEIGHT_MAX], cBlick[FIZZ_DEPTHS][TUBE_HEIGHT_MAX];
-  // model A's dark targets per row in the edge shade (fizzDarkTargets): the submerged dark D_wet (cores, the cavity: toward
-  // min(X, D_wet)) and the dry cap's outline D_air; built with cRim
-  uint16_t cWet[TUBE_HEIGHT_MAX], cAir[TUBE_HEIGHT_MAX];
+  // model A's dark target per row in the edge shade (fizzDarkTargets): the submerged dark D_wet (cores, the cavity: toward
+  // min(X, D_wet)); built with cRim
+  uint16_t cWet[TUBE_HEIGHT_MAX];
   // what tintA / cRim / cBlick were built from (planFizz): the palette build, the edge shade's (0: none), the rows and the
   // params and colour they mix with, fizzPhys's light levels (-1: the depth levels; else physT); depthValid false = not built yet
   uint32_t depthPalVer, depthShadeVer; int depthH; float depthKey[3]; uint16_t depthBlickC; bool depthValid, depthShaded; int depthPhysT;
@@ -3660,14 +3659,13 @@ static_assert(sizeof(BubblePlan) == 64, "one cache line a bubble");
 // light's colour (white through the dimmer: the pinpoint's).
 struct DomePlan {
   float sd, axC, sxC, syC, Xc, oL, Aw, Bw, Lh, sW, kW, iW, jW, oA, axA, ayA, iA, jA, Xa, oH, iex2, iey2, hAmp, tR, qW, cavK, popD;
-  float wF, qO;              // the outline: fizzDomeWidth's fraction past wI (its band reads covD at o + wI, lerped toward o + wI + 1), its weight min(1, 2 q)
+  float wd, rimK;            // the cavity's rim (the surface bubble's contour, a C): fizzDomeWidth px and its opacity's gain, x min(1, 2 q)
   float mFx;                 // today's masked bubble's centre before the mask's rounding (its core and pinpoint; Astra impl3 finding 4)
-  int8_t wI;                 // fizzDomeWidth's whole px (1 or 2)
   float AwC, LhC, sWC, iWC;  // the cavity's own closing disc (its route's Ke rho r: semi-axis, capsule half-length, blend, 1 / AwC^2)
   float hand, act;           // the dome's share against today's masked bubble (FIZZ_DOME_HANDOFF_B; 1: none), the activation
   int16_t mq; int8_t mCls;   // today's masked bubble: its anchor qt (x = mq / FIZZ_MQ) and size class (-1: not masked)
   int16_t mIyA, mIyB;        // its rows (planBubble's: maskRows draws only these)
-  uint16_t cLight; int16_t tDark;   // tDark: the outline's rim colour toward black, fizzDomeDark in 1/256 (0: the rim colour)
+  uint16_t cLight; int16_t tDark;   // tDark: the cavity's rim colour toward black, fizzDomeDark x min(1, 2 q) in 1/256 (0: the rim colour)
 };
 
 struct MarkPlan {
@@ -7062,8 +7060,10 @@ static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f
   const float hx = (0.2f * (Ja * sh.F)) * r, hy = (0.25f * sh.rho) * r, ex2 = hx * hx + 0.25f, ey2 = hy * hy + 0.25f;
   dp.iex2 = 1 / ex2; dp.iey2 = 1 / ey2; dp.hAmp = 0.3f * (sh.q * fmn(1, (2 * (hx * hy)) * rsqrtApprox(ex2 * ey2)));
   dp.tR = fmn(0.45f, (0.18f * sh.rho) * r); dp.qW = sh.q; dp.cavK = 1 - FIZZ_CAVITY_FADE * sh.q; dp.popD = popD; dp.cLight = blickC;
-  { const float Wd = clampf(p.fizzDomeWidth, 1, 2); dp.wI = (int8_t)(int)ffloor(Wd); dp.wF = Wd - dp.wI; }
-  dp.qO = fmn(1, 2 * sh.q); dp.mFx = fx; dp.tDark = (int16_t)(int)(clampf(p.fizzDomeDark, 0, 1) * 256 + 0.5f);   // (inside the cap: no wider support)
+  { const float qO = fmn(1, 2 * sh.q), dk = clampf(p.fizzDomeDark, 0, 1) * qO;   // the contour: faded in with the shape (sim)
+    dp.wd = 1 + (clampf(p.fizzDomeWidth, 1, 2) - 1) * qO; dp.tDark = (int16_t)(int)(dk * 256 + 0.5f);
+    dp.rimK = (dp.cavK + (1 - dp.cavK) * dk) / dp.cavK; }
+  dp.mFx = fx;   // (inside the cavity: no wider support)
   // the support: every piece's reach (the cavity's AA 1 px, the waterline's and the dome's first-order distance 2 px)
   const float AwM = fmx(Aw, AwC), mk = masked ? 1.0f : 0.0f;   // (today's masked disc: within 1 px of the cavity's)
   const float oMax = fmx(fmx(axC * r + 1 + mk, oL + AwM + 2), oA + axA + 2), oMin = fmn(-axC * r - 1 - mk, oL - AwM - 2);
@@ -7074,9 +7074,6 @@ static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f
   const int iyA = (int)ffloor(f.y - latR / m), iyB = (int)fceil(f.y + latR / m);
   b.iyA = (int16_t)(masked && dp.mIyA < iyA ? dp.mIyA : iyA); b.iyB = (int16_t)(masked && dp.mIyB > iyB ? dp.mIyB : iyB);   // (and today's rows)
 }
-// The dome's outline weight x q (bubble rim colour; a thin film reflects most near grazing: its silhouette is the film's
-// strongest feature; sim FIZZ_DOME_OUTLINE).
-#define FIZZ_DOME_OUTLINE 0.85f
 // The signed distance px of (u, w) to the ellipse u^2 iA + w^2 iB = 1, first order: (n^2 - 1) / |grad n^2|.
 static inline float domeDist(float u, float w, float iA, float iB) {
   const float n2 = u * u * iA + w * w * iB, gx = u * iA, gy = w * iB, g2 = gx * gx + gy * gy;
@@ -7096,7 +7093,7 @@ struct DomeMask { const uint8_t *m; int base, xm, W256, tint256, c0, c1, p0, p1;
 // dm today's masked bubble (null: none; its contribution x (1 - hand), the dome's cavity x hand). A pixel whose dry
 // pieces are all under 1e-3: the cavity's write alone, as discRowT. No division, no exact root per pixel (the core by its
 // chord, per row). Flash (few bubbles), noinline.
-static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, const DiscRow &d, const DomePlan &dp, float wallT0, float backK, uint16_t cLight, uint16_t cOut,
+static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, const DiscRow &d, const DomePlan &dp, float wallT0, uint16_t cLight,
                                                const DomeMask *dm) {
   const float dy = d.dy, ady = fabsf(dy), Y = dy * dp.syC, Y2 = Y * Y, r = d.r, wallT = d.wallT, qW = dp.qW, hand = dp.hand;
   // the row's reach in o: the cavity's chord (today's masked disc: 1 px more), the waterline's box, the dome's box past Xa
@@ -7116,18 +7113,7 @@ static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, 
   const float dyL = fmx(0, ady - dp.Lh), dyL2 = dyL * dyL, dyC = fmx(0, ady - dp.LhC), dyC2 = dyC * dyC;
   // the core: dc^2 < kc^2 (discRowT's sqrt(dc^2) < kc without the root; per row its cy^2 and kc^2)
   const float cyq = Y - d.offY, cy2 = cyq * cyq, kc2 = d.core ? d.kc * d.kc : -1.0f;
-  if (ixa > ixb) return;
-  // the outline's band (sim step 5): covD(o) (1 - covD(o + Wd)), covD at o + wI (+ 1) the outward neighbours' on this row:
-  // the row runs inward (o falls) and keeps the last two covD (h[0]: o + 1, h[1]: o + 2), started on the pixels past its end
-  const int dir = dp.sd > 0 ? -1 : 1, ix0 = dir < 0 ? ixb : ixa, nPx = ixb - ixa;
-  float h[2] = {0, 0};
-  for (int k = dp.wI + (dp.wF > 0 ? 1 : 0); k >= 1; k--) {   // (the same expressions as covD below)
-    const float o = dp.sd * ((ix0 - dir * k) + 0.5f - d.fx), u = o - dp.oL;
-    float cW = domeCover(sqrtApprox(u * u + dyL2), dp.Aw);
-    if (dp.sW > 0) cW += (clampf(0.5f - domeDist(u, dy, dp.iW, dp.jW), 0, 1) - cW) * dp.sW;
-    h[k - 1] = fmx(clampf(0.5f - domeDist(o - dp.oA, dy, dp.iA, dp.jA), 0, 1) * clampf(o - dp.Xa + 0.5f, 0, 1), cW);
-  }
-  for (int n = 0, ix = ix0; n <= nPx; n++, ix += dir) {
+  for (int ix = ixa; ix <= ixb; ix++) {
     const float xr = ix + 0.5f - d.fx, o = dp.sd * xr, dx = xr * dp.sxC, d2 = dx * dx + Y2;
     // the waterline: its disc and its ring's stroke (the capsule's below a px of minor semi-axis); the cavity's own disc
     const float u = o - dp.oL, dS = sqrtApprox(u * u + dyL2);
@@ -7147,7 +7133,7 @@ static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, 
       if (cxq * cxq + cy2 < kc2) {
         if (g > 0) { const float w = g + d.tintA * (1 - g); c1 = d.tintA > 0 ? blend565(cD, d.cBlick, g * domeRecip(w)) : d.cBlick; a1 = cov * w; }
         else if (d.tintA > 0) { c1 = cD; a1 = cov * d.tintA; }
-      } else { c1 = g > 0 ? blend565(d.cRim, d.cBlick, g) : d.cRim; a1 = cov; }
+      } else { c1 = g > 0 ? blend565(d.cRim, d.cBlick, g) : d.cRim; a1 = fmn(1, cov * dp.rimK); }   // the rim: fizzDomeDark's contrast back
     }
     if (dm) {   // today's masked bubble (maskRow / maskPx), handed over: (1 - hand) of it, hand of the dome's cavity
       float am = 0; uint16_t cm = 0;
@@ -7169,24 +7155,17 @@ static void __attribute__((noinline)) domeRowT(uint16_t *row, int ixa, int ixb, 
       const float aD = a1 * hand, aM = am * (1 - hand), aS = aM + aD;
       c1 = aD > 0 && aM > 0 ? blend565(cm, c1, aD * domeRecip(aS)) : aD > 0 ? c1 : cm; a1 = aS;
     }
-    // the dome (its outline, film, highlight) and the waterline ring, through dry air
+    // the dome (its film, highlight; no outline: the contour stays open on its side) and the waterline ring, through dry air
     const float dA = domeDist(o - dp.oA, dy, dp.iA, dp.jA), clipA = clampf(o - dp.Xa + 0.5f, 0, 1), inA = clampf(0.5f - dA, 0, 1);
     const float covD = fmx(inA * clipA, covW);
-    const float cW1 = h[dp.wI - 1], cWo = dp.wF > 0 ? cW1 + (h[dp.wI] - cW1) * dp.wF : cW1;   // covD at o + Wd
-    h[1] = h[0]; h[0] = covD;
-    const float aO = FIZZ_DOME_OUTLINE * dp.qO * covD * (1 - cWo) * wallT0;
     const float uh = o - dp.oH, nh = uh * uh * dp.iex2 + dy * dy * dp.iey2;
     const float aF = 0.025f * qW * covD * wallT0, aH = dp.hAmp * fmx(0, 1 - nh) * covD * wallT0;
-    // the waterline ring: dark over a light back as the lid's rim (backK): its aR backK joins the outline's weight
-    // (its dark a wet reflection: toward D_wet, its own layer over the cap's outline; sim)
-    const float aR0 = qW * (0.35f + 0.35f * clampf(0.5f - u, 0, 1)) * sR * wallT0, aR = aR0 * (1 - backK), aW = aR0 * backK;
+    const float aR = qW * (0.35f + 0.35f * clampf(0.5f - u, 0, 1)) * sR * wallT0;
     const float aL = 1 - (1 - aF) * (1 - aH) * (1 - aR);
     uint16_t *const px = row + (x0 + step * ix);
-    if (!(aO >= 1e-3f) && !(aL >= 1e-3f) && !(aW >= 1e-3f)) { if (a1 > 0) rowPxa(px, 0, c1, a1); continue; }   // the cavity alone: discRowT's write
-    const float kD = 1 - aW, wL = aL * (1 - aO) * kD, wC = a1 * (1 - aO) * (1 - aL) * kD, wO = aO * kD, A = wC + wO + wL + aW;   // the dark over the light
-    uint16_t cX = wO > 0 ? (wC > 0 ? blend565(c1, cOut, wO * domeRecip(wC + wO)) : cOut) : c1;
-    if (aW > 0) cX = wC + wO > 0 ? blend565(cX, d.cWet, aW * domeRecip(wC + wO + aW)) : d.cWet;
-    rowPxa(px, 0, wL > 0 ? blend565(cX, cLight, wL * domeRecip(A)) : cX, A);
+    if (!(aL >= 1e-3f)) { if (a1 > 0) rowPxa(px, 0, c1, a1); continue; }   // the cavity alone: discRowT's write
+    const float wC = a1 * (1 - aL), A = wC + aL;
+    rowPxa(px, 0, blend565(c1, cLight, aL * domeRecip(A)), A);
   }
 }
 // The floating foam's gap in the front contact line (planFizz, after the bubbles are planned; sim fizzRimGap32): per row
@@ -7435,6 +7414,10 @@ void Tube::domeRows(const BubblePlan &b, int r0, int r1) {
   const DomePlan &dp = plan->dome[b.qt];
   const int iy0 = b.iyA > r0 ? b.iyA : r0, iy1 = b.iyB < r1 - 1 ? b.iyB : r1 - 1;
   DiscRow d; discOf(b, d);
+  { // the contour fizzDomeWidth px wide: the core r - wd, shifted wd - 1 further away from the light (the C's open side as
+    // today's; an offset under 0.5 px shifts 2 offset more: a symmetric ring stays one; sim offXW / offYW / kcW)
+    const float offL = sqrtf(d.offX * d.offX + d.offY * d.offY), offK = 1 + (dp.wd - 1) * (offL > 0.5f ? 1 / offL : 2.0f);
+    d.offX *= offK; d.offY *= offK; d.kc = d.r - dp.wd; d.core = d.core && d.kc > 0; }
   for (int iy = iy0; iy <= iy1; iy++) {
     if (iy < 0 || iy >= H) continue;
     const float dry = pal.dryT[iy] / 256.0f, wallT0 = dry * dp.popD;
@@ -7447,6 +7430,7 @@ void Tube::domeRows(const BubblePlan &b, int r0, int r1) {
       if (d.v.bL > 0) { const int hi = (int)fceil(d.v.pL + d.v.hw); if (hi > d.veilHi) d.veilHi = hi; }
     }
     d.cRim = look->cRim[b.lvl][iy]; d.cWet = look->cWet[iy];
+    if (dp.tDark > 0) d.cRim = blend565T(d.cRim, 0, dp.tDark);   // the contour x (1 - fizzDomeDark), hue kept
     d.cBlick = shF ? shade565(b.cBlick, shF[iy]) : b.cBlick;
     DomeMask dm, *dmp = nullptr;
     if (dp.mCls >= 0 && dp.hand < 1 && iy >= dp.mIyA && iy <= dp.mIyB) {   // today's masked bubble on this row (maskRows's set-up), for the handoff
@@ -7466,8 +7450,7 @@ void Tube::domeRows(const BubblePlan &b, int r0, int r1) {
       dmp = &dm;
     }
     TCLIP(FB + iy * PANEL_W, PANEL_W);
-    domeRowT(FB + iy * PANEL_W, b.ixa, b.ixb, d, dp, wallT0, palCache->bandBackK[iy], shF ? shade565(dp.cLight, shF[iy]) : dp.cLight,
-             dp.tDark > 0 ? blend565T(d.cRim, look->cAir[iy], dp.tDark) : d.cRim, dmp);   // the outline's colour: toward D_air by fizzDomeDark
+    domeRowT(FB + iy * PANEL_W, b.ixa, b.ixb, d, dp, wallT0, shF ? shade565(dp.cLight, shF[iy]) : dp.cLight, dmp);
   }
 }
 static inline int ifloor(float x) { const int i = (int)x; return i - (x < i); }   // floor for |x| < 2^31
@@ -7585,8 +7568,8 @@ void Tube::planFizz(const Params &p, const FizzFrame &ff, float light) {
   fl.depthValid = true; fl.depthPalVer = pal.ver; fl.depthShaded = shF != nullptr; fl.depthShadeVer = shadeKey; fl.depthH = H;
   fl.depthKey[0] = p.fizzDepth; fl.depthKey[1] = p.liquidTransparency; fl.depthKey[2] = p.bubbleDark; fl.depthBlickC = ff.blickC;
   fl.depthPhysT = physKey;
-  { uint16_t dWet, dAir; fizzDarkTargets(p, dWet, dAir);   // model A (sim fizzDarkTargets)
-    for (int iy = 0; iy < H; iy++) { fl.cWet[iy] = shF ? shade565(dWet, shF[iy]) : dWet; fl.cAir[iy] = shF ? shade565(dAir, shF[iy]) : dAir; } }
+  { const uint16_t dWet = fizzDarkTargets(p);   // model A (sim fizzDarkTargets)
+    for (int iy = 0; iy < H; iy++) fl.cWet[iy] = shF ? shade565(dWet, shF[iy]) : dWet; }
   // fizzPhys > 0: the ring's FIZZ_LIGHTS light levels, liquid .. the rim mixed toward the lit rim by phys (sim KT, cRimD);
   // the pinpoint (blickC) and the tint are per bubble then (planBubbleLit): cBlick / tintA are not read
   if (physKey >= 0) for (int l = 0; l < FIZZ_LIGHTS; l++) {

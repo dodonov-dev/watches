@@ -1615,10 +1615,7 @@ const fizzLidV32 = (l: FizzLid | null, v: number): FizzLid | null => l && l.view
  *  shape (lidLaw.ts lidFloatShape); rebuilt when fizzFloat, fizzSize, fizzSizeVar or capLength change. null: fizzFloat 0
  *  (every bubble round, today's pf). Firmware fizzFloatCls (FizzLook flCls). */
 const FIZZ_MM_PX = F(F(DESIGN_MM_PER_PX) / F(PX_SCALE_FIZZ));
-/** The floating dome's outline weight x q (bubble rim colour; a thin film reflects most near grazing, so its silhouette is
- *  the film's strongest feature). Firmware FIZZ_DOME_OUTLINE. */
-const FIZZ_DOME_OUTLINE = 0.85;
-/** The floating cavity's contrast x (1 - this q): the dome's lower contour (firmware FIZZ_CAVITY_FADE). */
+/** The floating cavity's contrast x (1 - this q) (its rim: fizzDomeDark takes it back; firmware FIZZ_CAVITY_FADE). */
 const FIZZ_CAVITY_FADE = 0.8;
 /** Test switch (render-ref job floatDrawOff; firmware -DFIZZ_FLOAT_DRAW_OFF): floating foam parks at pf(b) but is drawn as today. */
 let fizzFloatDrawOff = false;
@@ -2537,21 +2534,19 @@ for (let i = 0; i <= 256; i++) FILM_PHI[i] = Math.floor(256 * (1 - Math.sqrt(1 -
 for (let v = 0; v < 256; v++) FILM_LG[v] = Math.min(4095, Math.floor(-Math.log2(srgbLin(Math.max(1, v) / 255)) * 256 + 0.5));
 for (let m = 0; m < 4096; m++) FILM_EX[m] = Math.floor(255 * srgbEnc(Math.pow(2, -m / 256)) + 0.5);
 /** The fizz's dark targets (impl3 step 2, model A of docs/fizz-meniscus/astra-model4-dark-overlap-tone.md; firmware
- *  fizzDarkTargets): [D_wet, D_air] as RGB565. E = 0.03 I_room, the room's dark share (I_room: white through the panel
- *  dimmer, linear); D_air = 0.03 I_room in display space (~6/255: a linear E encoded read as a 50/255 grey outline), the dry
- *  cap's outline (no bulk absorption); D_wet = [(1 − β) E + β B] T^ℓ per channel, the
- *  submerged dark (cores, the cavity) seeing that environment through the liquid: B the tube back (panel-dimmed, linear),
+ *  fizzDarkTargets): D_wet as RGB565. E = 0.03 I_room, the room's dark share (I_room: white through the panel
+ *  dimmer, linear); D_wet = [(1 − β) E + β B] T^ℓ per channel, the submerged dark (cores, the cavity and its rim, the
+ *  surface bubble's contour) seeing that environment through the liquid: B the tube back (panel-dimmed, linear),
  *  T = t + (1 − t) L (L the liquid's linear colour, t its transparency), β 0.35, ℓ 2 bore diameters. Artistic
  *  approximations of the missing reflected-ray geometry; per look, no power in a pixel loop. */
-export function fizzDarkTargets(p: Params): [number, number] {
+export function fizzDarkTargets(p: Params): number {
   const E = 0.03 * srgbLin(Math.max(0, Math.min(1, p.brightness))), t = Math.max(0, Math.min(1, p.liquidTransparency));
   const L = hexToRgb(p.liquid), B = scale(hexToRgb(p.tubeBack), p.brightness);
   const wet = [0, 1, 2].map((c) => {
     const T = t + (1 - t) * srgbLin(L[c] / 255), Bl = srgbLin(Math.max(0, Math.min(255, B[c])) / 255);
     return 255 * srgbEnc((0.65 * E + 0.35 * Bl) * (T * T));
   }) as [number, number, number];
-  const a = 255 * 0.03 * Math.max(0, Math.min(1, p.brightness));   // D_air: 0.03 I_room in display space (near-black; linear E read 50/255 grey)
-  return [q(wet), q([a, a, a])];
+  return q(wet);
 }
 /** Channelwise min of two RGB565 colours (the submerged dark never lightens: min(X, D_wet)). */
 const min565 = (a: number, b: number): number => Math.min(a & 0xf800, b & 0xf800) | Math.min(a & 0x07e0, b & 0x07e0) | Math.min(a & 0x1f, b & 0x1f);
@@ -3275,7 +3270,7 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
   if (p.fizz) {
     const mag = lensMagRows(H, p);
     const blickC = q(scale([255, 255, 255], p.brightness));   // pinpoint: neutral white through the panel dimmer only
-    const [dWet, dAir] = fizzDarkTargets(p);   // model A: the submerged dark (cores, cavity) and the dry cap's outline
+    const dWet = fizzDarkTargets(p);   // model A: the submerged dark (cores, the cavity and its rim)
     // Highlight row (continuous, from the light angle): the core shifts away from it, the pinpoint toward it.
     const yHi = (H - 1) / 2 * (1 - Math.sin((s.light * Math.PI) / 180));
     const lxS = -0.7, lxSign = mir ? -1 : 1;   // light from screen-left; the liquid frame is mirrored under remaining
@@ -3448,12 +3443,17 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         //   at its clip line Xc (no stroke), with the waterline disc (faded in over rho r 0 .. 1 px); contrast x (1 - FIZZ_CAVITY_FADE q)
         //   (and the surface's 1 - sF R). Under the lid its centre takes today's pivot (fx + (1 - axC) r / 2: Astra's c_s
         //   at sF 1); the side chart (no lid, or the home edge: J 1, K 0) pins the waterline to today's disc top, fx + r;
+        //   its rim (the surface bubble's contour: a C, open where the core, shifted away from the light, meets the edge)
+        //   fizzDomeWidth px Wd wide: the core r - Wd, shifted Wd - 1 further (the open side as today's; less for an offset
+        //   under 0.5 px: x 2 offset); both faded in with
+        //   the shape, x min(1, 2 q) (b_draw -> 0: today's rim); its colour x (1 - fizzDomeDark) (hue kept; D_wet
+        //   is lighter than the rim on a light back), which also takes back the contrast fade on it: x (cavK + (1 - cavK) dark) / cavK
+        //   (0 / 1 px: today's rim);
         // - the waterline ring: the dry-air chart's E(L, K rho r, rho r), stroke tR = min(0.45, 0.18 rho r) px, near half
         //   0.70 q, far 0.35 q, in the light's colour; a minor semi-axis under a px blends to its capsule (one stroke edge-on);
         // - the dome (dry air, no lid loss, no veil): the cap's E(L + Ja (F - R_f) r, R_f r / cos delta, R_f r) past Xa
-        //   with the waterline disc: outline FIZZ_DOME_OUTLINE min(1, 2 q) (rim colour x (1 - fizzDomeDark), fizzDomeWidth px on
-        //   the silhouette), film 0.025 q and a soft highlight 0.30 q (light colour); the ring's dark share (backK) joins the outline,
-        //   the dark over the light.
+        //   with the waterline disc: film 0.025 q and a soft highlight 0.30 q (light colour), no outline (the contour stays
+        //   open on the dome's side: a closed one read as a ring around the whole bubble).
         // One write a pixel: cavity, film, highlight, ring composed first (the firmware's integer blends; a pixel of the
         // cavity alone: today's write). Firmware planDome / domeRowT.
         const sd = f.life > 0 ? 1 : -1, lfD = lidRule && sd > 0 ? lidRule.lf : null, rr = F(r);
@@ -3476,12 +3476,14 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         const oH = F(oL + F(F(F(0.7) * F(Ja * flS.F)) * rr)), hx = F(F(F(0.2) * F(Ja * flS.F)) * rr), hy = F(F(F(0.25) * flS.rho) * rr);
         const ex2 = F(F(hx * hx) + 0.25), ey2 = F(F(hy * hy) + 0.25), hAmp = F(F(0.3) * F(flS.q * Math.min(1, F(F(2 * F(hx * hy)) / F(Math.sqrt(F(ex2 * ey2)))))));
         const tR = Math.min(F(0.45), F(F(F(0.18) * flS.rho) * rr)), qW = flS.q, cavK = F(1 - F(F(FIZZ_CAVITY_FADE) * qW));
-        // the outline (brief-impl3 step 1): a band of fizzDomeWidth px Wd on the silhouette of cap + waterline disc, measured
-        // along the tube from the outside: covD(o) (1 - covD(o + Wd)), covD at o + Wd the outward neighbours' at whole px
-        // (Wd fractional: their lerp; firmware domeRowT's history), weight min(1, 2 q) (0 at b -> 0); in the rim colour x
-        // (1 - fizzDomeDark) (firmware DomePlan wI / wF / qO / tDark)
-        const Wd = clamp32(F(p.fizzDomeWidth), 1, 2), wI = Math.floor(Wd), wF = F(Wd - wI), qO = Math.min(1, F(2 * qW));
-        const tDark = opacityT(clamp32(F(p.fizzDomeDark), 0, 1));
+        // the contour (the cavity's rim): fizzDomeWidth px Wd, x (1 - fizzDomeDark), its opacity x rimK, both x min(1, 2 q)
+        // (firmware DomePlan wd / rimK / tDark)
+        const qO = Math.min(1, F(2 * qW)), Wd = F(1 + F(F(clamp32(F(p.fizzDomeWidth), 1, 2) - 1) * qO));
+        const dkR = F(clamp32(F(p.fizzDomeDark), 0, 1) * qO), tDark = opacityT(dkR);
+        const rimK = F(F(cavK + F(F(1 - cavK) * dkR)) / cavK), kcW = F(r - Wd);
+        // (the shift's growth Wd - 1 where the core's offset is 0.5 px or more, less below: a symmetric ring stays one)
+        const offL = F(Math.sqrt(F(F(offX * offX) + F(offY * offY)))), offK = F(1 + F(F(Wd - 1) * (offL > 0.5 ? F(1 / offL) : 2)));
+        const offXW = F(offX * offK), offYW = F(offY * offK);
         const AwM = Math.max(Aw, AwC);
         const oMax = Math.max(F(F(axC * rr) + 1), F(F(oL + AwM) + 2), F(F(oA + axA) + 2)), oMin = Math.min(F(F(-axC * rr) - 1), F(F(oL - AwM) - 2));
         const latR = Math.max(F(F(flS.m * rr) + 1), F(Bw + 2), F(ayA + 2)), popD = vPop ? popA : pop;
@@ -3497,15 +3499,9 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
           if (wallT0 <= 0) continue;
           const cRimD = shadeRow(KT >= 0 ? blend565T(pal.rows[iy], blend565T(pal.bubbleRimRows[iy], rimLit, physT), KT)
             : depthK < 1 ? blend565(pal.rows[iy], pal.bubbleRimRows[iy], depthK) : pal.bubbleRimRows[iy], iy);
-          const cBlickR = shadeRow(cBlickD, iy), cLight = shadeRow(blickC, iy), cOut = tDark > 0 ? blend565T(cRimD, shadeRow(dAir, iy), tDark) : cRimD;
-          const cWetR = shadeRow(dWet, iy);
-          const dy = (iy + 0.5 - f.y) * m, Y = dy * syC, backK = backKs[iy];
-          const covDAt = (oo: number): number => {   // the silhouette's coverage at o = oo (as covD below)
-            const uu = oo - oL, dSo = Math.sqrt(uu * uu + Math.max(0, Math.abs(dy) - Lh) ** 2);
-            let cW = cover(dSo, Aw);
-            if (sW > 0) cW += (Math.max(0, Math.min(1, 0.5 - ell(uu, dy, Aw, Bw))) - cW) * sW;
-            return Math.max(Math.max(0, Math.min(1, 0.5 - ell(oo - oA, dy, axA, ayA))) * Math.max(0, Math.min(1, oo - Xa + 0.5)), cW);
-          };
+          const cBlickR = shadeRow(cBlickD, iy), cLight = shadeRow(blickC, iy);
+          const cWetR = shadeRow(dWet, iy), cRimS = tDark > 0 ? blend565T(cRimD, 0, tDark) : cRimD;
+          const dy = (iy + 0.5 - f.y) * m, Y = dy * syC;
           for (let ix = Math.floor(xa); ix <= Math.ceil(xb); ix++) {
             const xr = ix + 0.5 - cC, o = sd * xr, dx = xr * sxC, d = Math.sqrt(dx * dx + Y * Y);
             // the waterline: its disc's coverage and its ring's stroke (the capsule's below a px of minor semi-axis)
@@ -3521,34 +3517,27 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
             let a1 = 0, cC1 = 0, cOld = 0;
             if (cov > 0) {
               cov = bandVeil(ix, iy, cov, popV, kV);
-              const cx = dx - offX, cy = Y - offY, dc = Math.sqrt(cx * cx + cy * cy);
-              const inCore = r >= 1.5 && dc < r - 1;
+              const cx = dx - offXW, cy = Y - offYW, dc = Math.sqrt(cx * cx + cy * cy);
+              const inCore = r >= 1.5 && dc < kcW;   // (Wd 1: today's)
               let g = 0;
               if (blick) { const ex = dx - bX, ey = Y - bY; g = blickK * Math.max(0, Math.min(1, rb + 0.5 - Math.sqrt(ex * ex + ey * ey))); }
               if (inCore) {
                 const cD = tintA > 0 ? min565(fbAt(mapX(ix + xsI), y0 + iy), cWetR) : 0;   // the submerged dark: min(X, D_wet)
                 if (g > 0) { const w = g + tintA * (1 - g); cC1 = tintA > 0 ? blend565T(cD, cBlickR, opacityT(g / w)) : cBlickR; cOld = tintA > 0 ? blend565(cD, cBlickR, g / w) : cBlickR; a1 = cov * w; }
                 else if (tintA > 0) { cC1 = cOld = cD; a1 = cov * tintA; }
-              } else { cC1 = g > 0 ? blend565T(cRimD, cBlickR, opacityT(g)) : cRimD; cOld = g > 0 ? blend565(cRimD, cBlickR, g) : cRimD; a1 = cov; }
+              } else { cC1 = g > 0 ? blend565T(cRimS, cBlickR, opacityT(g)) : cRimS; cOld = g > 0 ? blend565(cRimS, cBlickR, g) : cRimS; a1 = Math.min(1, cov * rimK); }
             }
             // the dome, its film and highlight, the waterline ring (dry air)
             const dA = ell(o - oA, dy, axA, ayA), clipA = Math.max(0, Math.min(1, o - Xa + 0.5));
             const covD = Math.max(Math.max(0, Math.min(1, 0.5 - dA)) * clipA, covW);
-            const cW1 = covD > 0 ? covDAt(o + wI) : 0, cWo = wF > 0 && covD > 0 ? cW1 + (covDAt(o + wI + 1) - cW1) * wF : cW1;
-            const aO = FIZZ_DOME_OUTLINE * qO * covD * (1 - cWo) * wallT0;
             const uh = o - oH, nh = uh * uh / ex2 + dy * dy / ey2;
             const aF = 0.025 * qW * covD * wallT0, aH = hAmp * Math.max(0, 1 - nh) * covD * wallT0;
-            // the waterline ring: dark over a light back as the lid's rim (backK), its aR backK joins the outline's weight
-            // (its dark a wet reflection: toward D_wet, its own layer over the cap's outline)
-            const aR0 = qW * (0.35 + 0.35 * Math.max(0, Math.min(1, 0.5 - u))) * sR * wallT0, aR = aR0 * (1 - backK), aW = aR0 * backK;
+            const aR = qW * (0.35 + 0.35 * Math.max(0, Math.min(1, 0.5 - u))) * sR * wallT0;
             const aL = 1 - (1 - aF) * (1 - aH) * (1 - aR);
-            if (!(aO >= 1e-3) && !(aL >= 1e-3) && !(aW >= 1e-3)) { if (a1 > 0) pxa(mapX(ix + xsI), y0 + iy, cOld, a1); continue; }   // the cavity alone (dry pieces under 1e-3): today's write
-            // the dark drawn after the light: cavity, light aL, the cap's outline aO, the waterline's dark aW over it
-            const kD = 1 - aW, wL = aL * (1 - aO) * kD, wC = a1 * (1 - aO) * (1 - aL) * kD, wO = aO * kD, A = wC + wO + wL + aW;
-            // composed in the firmware's integer blends (blend565T, its opacity rounding): one rounding chain, as domeRowT
-            let cX = wO > 0 ? (wC > 0 ? blend565T(cC1, cOut, opacityT(wO / (wC + wO))) : cOut) : cC1;
-            if (aW > 0) cX = wC + wO > 0 ? blend565T(cX, cWetR, opacityT(aW / (wC + wO + aW))) : cWetR;
-            pxaT(mapX(ix + xsI), y0 + iy, wL > 0 ? blend565T(cX, cLight, opacityT(wL / A)) : cX, A);
+            if (!(aL >= 1e-3)) { if (a1 > 0) pxa(mapX(ix + xsI), y0 + iy, cOld, a1); continue; }   // the cavity alone (dry pieces under 1e-3): today's write
+            // the cavity under the light: composed in the firmware's integer blends (blend565T, its opacity rounding), as domeRowT
+            const wC = a1 * (1 - aL), A = wC + aL;
+            pxaT(mapX(ix + xsI), y0 + iy, blend565T(cC1, cLight, opacityT(aL / A)), A);
           }
         }
         continue;

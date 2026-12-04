@@ -1,0 +1,13 @@
+# Params direction: fewer knobs, engine-like behaviour
+
+Goal (user, 2026-12-04): the look moves toward an engine that derives behaviour from physics and a few design
+choices, not toward more sliders. Fewer params over time.
+
+- New look features: derive from what the engine already knows (shape weight q, liquid colour / transparency,
+  back luma, depth). Add a param only for a real taste choice, with a visible effect over its whole range.
+- A param whose effect is invisible or dominated by other pieces is a bug in the model, not a tuning problem:
+  fix the model or remove the param.
+- Physical presets already work this way (`docs/physical-renderer.md`: material + design -> Params).
+- Candidates to fold into derived behaviour once the board look settles: `fizzDomeDark`, `fizzDomeWidth`
+  (2026-12-04: they now drive the floating bubble's contour, the open C; before, `fizzDomeDark` changed a
+  sub-pixel cap band and had almost no visible effect).
