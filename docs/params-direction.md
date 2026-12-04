@@ -11,3 +11,6 @@ choices, not toward more sliders. Fewer params over time.
 - Candidates to fold into derived behaviour once the board look settles: `fizzDomeDark`, `fizzDomeWidth` (the
   dome's upper arc; its weight is the shape's q, so only floated bubbles show it). Their effect is modest: the rim
   colour is already dark, so darker-of-dark changes little.
+- Done 2026-12-04: the surfaced bubble's lower ring fades by q_c = sqrt(1 - rho^2 / m^2) from the shape (how far the
+  cavity bulges past the waterline), not a hand-set constant (was 1 - 0.8 q). fizzFloat stays the one lever: it
+  exaggerates the Bond number so small fizz reaches the surface, and the ring follows the shape it gives.

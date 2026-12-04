@@ -1618,8 +1618,6 @@ const FIZZ_MM_PX = F(F(DESIGN_MM_PER_PX) / F(PX_SCALE_FIZZ));
 /** The floating dome's outline weight x q (bubble rim colour; a thin film reflects most near grazing, so its
  *  silhouette is the film's strongest feature). Firmware FIZZ_DOME_OUTLINE. */
 const FIZZ_DOME_OUTLINE = 0.85;
-/** The floating cavity's contrast x (1 - this q): the dome's lower contour (firmware FIZZ_CAVITY_FADE). */
-const FIZZ_CAVITY_FADE = 0.8;
 /** Test switch (render-ref job floatDrawOff; firmware -DFIZZ_FLOAT_DRAW_OFF): floating foam parks at pf(b) but is drawn as today. */
 let fizzFloatDrawOff = false;
 export const setFizzFloatDrawOff = (off: boolean): void => { fizzFloatDrawOff = off; };
@@ -3443,11 +3441,12 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         // frame), all relative to the drawn centre (so x - x_target moves every piece together):
         // - the cavity: today's disc squashed to the clipped ellipsoid's projection (axial axC r: the route's (Je v, Ke m),
         //   d438da4's sF lerp between the wall (Jw, Kw) and the surface (Js, K) scaled to today's squash; lateral m r), cut
-        //   at its clip line Xc (no stroke), with the waterline disc (faded in over rho r 0 .. 1 px); contrast x (1 - FIZZ_CAVITY_FADE q)
+        //   at its clip line Xc (no stroke), with the waterline disc (faded in over rho r 0 .. 1 px); contrast x q_c = sqrt(1 - rho^2 / m^2)
         //   (and the surface's 1 - sF R). Under the lid its centre takes today's pivot (fx + (1 - axC) r / 2: Astra's c_s
         //   at sF 1); the side chart (no lid, or the home edge: J 1, K 0) pins the waterline to today's disc top, fx + r;
-        //   its rim faded with it (the surfaced bubble's lower contour stays faint: floated bubbles read apart from the
-        //   ones hanging under);
+        //   its rim faded with it: q_c is how far the cavity bulges past the waterline (1: a free sphere, its own ring; -> 0:
+        //   a bowl hanging from the waterline, whose outline is the waterline's: no lower ring seen from above), so the
+        //   lower contour follows the shape fizzFloat gives (floated bubbles read apart from the ones hanging under);
         // - the waterline ring: the dry-air chart's E(L, K rho r, rho r), stroke tR = min(0.45, 0.18 rho r) px, near half
         //   0.70 q, far 0.35 q, in the light's colour; a minor semi-axis under a px blends to its capsule (one stroke edge-on);
         // - the dome (dry air, no lid loss, no veil): the cap's E(L + Ja (F - R_f) r, R_f r / cos delta, R_f r) past Xa
@@ -3476,7 +3475,8 @@ export function drawTube(idx: number, y0: number, state: TubeState, p: Params, p
         const Xa = F(oL + F(F(F(F(flS.Rf - flS.F) * F(Kd * Kd)) / Ja) * rr));
         const oH = F(oL + F(F(F(0.7) * F(Ja * flS.F)) * rr)), hx = F(F(F(0.2) * F(Ja * flS.F)) * rr), hy = F(F(F(0.25) * flS.rho) * rr);
         const ex2 = F(F(hx * hx) + 0.25), ey2 = F(F(hy * hy) + 0.25), hAmp = F(F(0.3) * F(flS.q * Math.min(1, F(F(2 * F(hx * hy)) / F(Math.sqrt(F(ex2 * ey2)))))));
-        const tR = Math.min(F(0.45), F(F(F(0.18) * flS.rho) * rr)), qW = flS.q, cavK = F(1 - F(F(FIZZ_CAVITY_FADE) * qW));
+        const tR = Math.min(F(0.45), F(F(F(0.18) * flS.rho) * rr)), qW = flS.q;
+        const cavK = F(Math.sqrt(Math.max(0, F(1 - F(F(flS.rho * flS.rho) / F(flS.m * flS.m))))));   // q_c (firmware DomePlan cavK)
         // the cap's outline: a band of fizzDomeWidth px just inside its arc (inner edge at dA = 0.5 - width over the pixel),
         // past Xa, weight q (0 at b -> 0), in the rim colour x (1 - fizzDomeDark) (firmware DomePlan oIn / tDark)
         const oIn = F(0.5 - clamp32(F(p.fizzDomeWidth), 1, 2)), tDark = opacityT(clamp32(F(p.fizzDomeDark), 0, 1));

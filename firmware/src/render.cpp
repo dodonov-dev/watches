@@ -3655,7 +3655,7 @@ static_assert(sizeof(BubblePlan) == 64, "one cache line a bubble");
 // disc (the round disc's DiscRow), cut at o <= Xc, with the waterline disc (semi-axes Aw, Bw; its capsule's half-length
 // Lh, blended to the ellipse (iW, jW) by sW; in the cavity x kW); the dome (dry air, semi-axes axA, ayA): ((o - oA)^2 iA + dy^2 jA
 // <= 1) at o >= Xa, with that disc; its highlight at oH (1 / ex^2, 1 / ey^2, peak hAmp); the ring's stroke tR; the
-// weight qW; the cavity's contrast cavK; popD the fade without the surface's transmission (the dry pieces); cLight the
+// weight qW; the cavity's contrast cavK (q_c = sqrt(1 - rho^2 / m^2): its bulge past the waterline); popD the fade without the surface's transmission (the dry pieces); cLight the
 // light's colour (white through the dimmer: the pinpoint's).
 struct DomePlan {
   float sd, axC, sxC, syC, Xc, oL, Aw, Bw, Lh, sW, kW, iW, jW, oA, axA, ayA, iA, jA, Xa, oH, iex2, iey2, hAmp, tR, qW, cavK, popD;
@@ -7004,8 +7004,6 @@ static float __attribute__((noinline, optimize("fp-contract=off"))) fizzEndClamp
 // The b_draw over which a masked bubble hands over to its dome (planDome, domeRowT; the sim has no masks: its limit is
 // today's analytic disc).
 #define FIZZ_DOME_HANDOFF_B 0.02f
-// The floating cavity's contrast x (1 - this q): the dome's lower contour (sim FIZZ_CAVITY_FADE).
-#define FIZZ_CAVITY_FADE 0.8f
 // Floating foam (fizzFloat; docs/fizz-meniscus/brief-impl2.md; Astra astra-model3.md; sim step 5's floating block): a
 // parked bubble's activation act = smoothstep(clamp(t x 1.1))^2 (t: the stepped body from its capture boundary to its target) (stateless; 0 far from its endpoint
 // target; 1 within 0.09 r of it: the render's target and the stepper's differ by the lens), its size class's b x act its
@@ -7059,7 +7057,7 @@ static void __attribute__((noinline)) planDome(const FizzLook &fl, const Fizz &f
   dp.oH = oL + ((0.7f * (Ja * sh.F)) * r);
   const float hx = (0.2f * (Ja * sh.F)) * r, hy = (0.25f * sh.rho) * r, ex2 = hx * hx + 0.25f, ey2 = hy * hy + 0.25f;
   dp.iex2 = 1 / ex2; dp.iey2 = 1 / ey2; dp.hAmp = 0.3f * (sh.q * fmn(1, (2 * (hx * hy)) * rsqrtApprox(ex2 * ey2)));
-  dp.tR = fmn(0.45f, (0.18f * sh.rho) * r); dp.qW = sh.q; dp.cavK = 1 - FIZZ_CAVITY_FADE * sh.q; dp.popD = popD; dp.cLight = blickC;
+  dp.tR = fmn(0.45f, (0.18f * sh.rho) * r); dp.qW = sh.q; dp.cavK = sqrtf(fmx(0, 1 - (sh.rho * sh.rho) / (sh.m * sh.m))); dp.popD = popD; dp.cLight = blickC;
   dp.oIn = 0.5f - clampf(p.fizzDomeWidth, 1, 2); dp.tDark = (int16_t)(int)(clampf(p.fizzDomeDark, 0, 1) * 256 + 0.5f);
   dp.mFx = fx;   // (inside the cap: no wider support)
   // the support: every piece's reach (the cavity's AA 1 px, the waterline's and the dome's first-order distance 2 px)
