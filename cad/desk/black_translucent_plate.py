@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Plate _29: every housing in black + translucent E+H (AMS: filament 1 black matte, 2 translucent, as _27):
-  small pebble (AMOLED)   plate _27's objects as they are: body + logo, lid, pins, the light version's stencil
+  small pebble (AMOLED)   plate _27's objects as they are: body + logo, lid, the light version's stencil
   big pebble E N1         pebble-E-shell-relief-N1.stl with the letters through its 1.3 skin into the glow pocket (the
                           coupons' frame, translucent_logo_coupons.pebble_frame), _18's settings and painted seam; its lid
                           (pebble-C-lid.stl, unchanged since round C)
@@ -9,7 +9,7 @@
 The logo prism is the coupons' (letters 14 wide); body = shell - prism, logo = shell & prism (exact complement). Its
 depth stops just past the wall (pebble: 0.3 into the pocket; roly-poly: 1.0 behind the wall); a deeper prism must take
 nothing more (checked), so no rib or stop behind the logo turns translucent.
-    [PARTS=RBbSlpt] [LAYER=0.12] [PLATE_OUT=name.3mf] ~/.venvs/cad/bin/python cad/desk/black_translucent_plate.py   (see GROUP)
+    [PARTS=RBbSlt] [LAYER=0.12] [PLATE_OUT=name.3mf] ~/.venvs/cad/bin/python cad/desk/black_translucent_plate.py   (see GROUP)
 Writes to-print/{pebble-E-N1,rolypoly-r8}-{black-body,translucent-logo}.stl, rolypoly-r8-body-enforcer.stl and
 to-print/_29_plate_all_black_translucent.3mf."""
 import json, os, re, subprocess, sys, zipfile, pathlib
@@ -100,7 +100,6 @@ objs = [
      [["pebble-amoled-N1-black-body.stl", 1, "body (black)"], ["pebble-amoled-N1-translucent-logo.stl", 2, "logo (translucent)"]],
      SMALL, 62, 58, 0.75, "pebble-amoled-N1-black-body-seam-route.csv"],
     ["pebble-amoled lid (flipped)", [["pebble-amoled-lid.stl", 1, "lid"]], {}, 142, 130, False],
-    ["pebble-amoled lid pins", [["pebble-amoled-lid-pins-flat.stl", 1, "pins"]], {}, 200, 125, False],
     ["pebble-amoled stencil (for the light shell)", [["pebble-amoled-stencil.stl", 1, "stencil"]], {}, 200, 150, False],
     ["pebble-C lid 2 (flipped)", [["pebble-C-lid.stl", 1, "lid"]], {}, 130, 195, False],
     ["pebble-amoled N1 all black (geometry test)",
@@ -110,18 +109,18 @@ objs = [
      "pebble-amoled-N1-light-shell-seam-route.csv"],
     ["pebble-amoled stencil (black, for the light shell)", [["pebble-amoled-stencil.stl", 2, "stencil (black)"]], {}, 200, 150, False],
 ]
-GROUP = "RBbSlptcKWs"                   # R roly-poly, B big pebble, b its lid, S small pebble, l its lid, p pins, t stencil,
+GROUP = "RBbSltcKWs"                    # R roly-poly, B big pebble, b its lid, S small pebble, l its lid, t stencil,
                                         # c a second big lid, K the small pebble all black (no colour changes),
                                         # W the small pebble's light shell, s its stencil in black (filament 2): with W the
                                         # plate's filament 1 is light (white PLA Basic, as _28), 2 black matte:
                                         # PARTS=Bbl etc. for a part plate (not GROUPS: bash owns it)
-sel = os.environ.get("PARTS", "RBbSlpt")
+sel = os.environ.get("PARTS", "RBbSlt")
 objs = [o for o, g in zip(objs, GROUP) if g in sel]
 PLATE = os.environ.get("PLATE_OUT", PLATE)
 FIL = json.loads((TP / "filaments-black-translucent.json").read_text())
 if "W" in sel:
     FIL = [dict(settings_id="Bambu PLA Basic @BBL X1C", filament_id="GFA00", colour="#FFFFFF", set={})] + \
-          ([FIL[0]] if any(part[1] == 2 for o in objs for part in o[1]) else [])     # PARTS=Wlpt: all light, one filament
+          ([FIL[0]] if any(part[1] == 2 for o in objs for part in o[1]) else [])     # PARTS=Wlt: all light, one filament
 elif not any(part[1] == 2 for o in objs for part in o[1]):
     FIL = FIL[:1]                                               # black only: one filament, no prime tower
 if os.environ.get("LAYER"):                                     # LAYER=0.12: every object's layer height (default: the template's 0.08)

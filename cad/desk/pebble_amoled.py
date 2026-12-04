@@ -17,8 +17,11 @@ Built on meshes (manifold3d), body frame as smooth.py (x across, t inwards from 
                        ribs'), starting high enough to clear BOOT / RST; the slit's top a 45 deg roof (no bridge)
   USB-C slot           PEBBLE["USB_SLOT"] at real size (the extension's socket end): 11 x 5.5, 2.5 above the rim
   magnets              real size (D2 x 1): holes MAG_DEPTH inside the small rim outline, bosses R BOSS_R, as the big one's
-  lid                  PebbleModel's lid scaled K (2.25), real magnet holes, two posts 0.3 under the module's lower edge
-                       (stop the board sliding out down; the cable's pull goes into the USB slot, not the board)
+  guard rails, steps   the big seat's side rails along the case's sides (|x| 12.4, 3.0 over the floor, lead-in), filling the
+                       front corners to the side wall; two corner steps (|x| 7.6..12.55, outside the logo) 1.0 over the floor
+                       with their flat top 0.05 under the case: the board's lower end rides back over them and clicks
+                       forward, the tongues hold it there. Out as guards.stl (inside the cavity: the relief is not touched)
+  lid                  PebbleModel's lid scaled K (2.25), real magnet holes (the board rests on the steps: no lid pins)
 The logo is not cut here yet (stencil or translucent through the wall: the user's pick).
 
     ~/.venvs/cad/bin/python cad/desk/pebble_amoled.py      -> out-amoled/{shell-smooth,keeper-rails,lid}.stl, report.txt,
@@ -62,12 +65,13 @@ SLOT_S1 = 91.55 * K                                         # the slots' top end
 SLOT_S0 = SLOT_S1 - SLOT_L
 CASE_S1 = SLOT_S1 + 0.4 + AA_TOP                            # rods 0.1 short of each slot end; AA 0.1 beyond the rods
 CASE_S0 = CASE_S1 - CASE_L
-# ---- channel, keeper, lid posts ----
+# ---- channel, keeper ----
 CH_CLR, TOP_CLR, SEAT_TOP_DEG = 0.3, 0.3, 60.0
 CH_WALL_MIN = 1.2                                           # named exception: the channel's front edges (1.24 there)
-RAIL_GAP, RAIL_D, RAIL_EMBED = 0.4, 2.0, 1.0                # upper part: the rigid face this far off the PCB back
-RAIL_GAP_LO, RAIL_SPLIT = 1.25, 48.0                        # lower part (below s RAIL_SPLIT): further off, so the board can
+RAIL_GAP, RAIL_D, RAIL_EMBED = 0.5, 2.0, 1.0                # upper part: the rigid face this far off the PCB back
+RAIL_GAP_LO, RAIL_SPLIT = 1.25, 49.0                        # lower part (below s RAIL_SPLIT): further off, so the board can
                                                             # tilt back while its lower end passes the rim (see W_RIM)
+                                                            # and the steps (STEP)
 W_RIM, S_LOW, RIM_WIN, W_EDGE, TILT_MARGIN = 0.9, 7.0, 1.5, 0.3, 0.1                                    # below S_LOW the channel's floor keeps W_RIM of wall to the outer
                                                             # skin (the face curves back towards the rim): NAMED EXCEPTION
 T_RAMP = 3.0                                                # the channel's top ramp only this deep (it breached the dome)
@@ -76,10 +80,19 @@ RAIL_S1 = CASE_S1 + TOP_CLR
 TONGUE = dict(L=12.0, w=2.5, slit=0.6, land=(1.2, 0.2), r_root=0.3)
 TONGUE_TIPS = (CASE_S0 + HOLE_S[0] + 10.0, CASE_S0 + HOLE_S[1] - 1.0)
 TONGUE_TH = (1.0, 1.2)                                      # lower (in the 1.0-off part), upper
-TONGUE_BUMP = (RAIL_GAP_LO + 0.3, RAIL_GAP + 0.3)           # preload 0.3 each
-POST = dict(x=(9.0, 11.5), t=(GLASS_T0 + 0.5, GLASS_T0 + 3.5), gap=0.3,
-            peg=(2.0, 1.8, 1.0), clr=0.15)                  # separate pins (the lid prints inner face down): a rectangular
-                                                            # peg (keyed) into a socket in the lid
+TONGUE_PRELOAD = 0.5                                        # user 2026-12-04: 0.3 held, "can be a little tighter"
+TONGUE_BUMP = (RAIL_GAP_LO + TONGUE_PRELOAD, RAIL_GAP + TONGUE_PRELOAD)
+# ---- guard rails + corner steps (user 2026-12-04: they replace the lid pins, which needed glue) ----
+GUARD = dict(clr=0.15, h=3.0, lead=0.6, embed=0.4, s0=8.0, slope=29.5, flare=(0.8, 4.0))
+                                                            # the big seat's rails: inner face clr off the case, h over the
+                                                            # floor, lead-in on the inner top edge; embed into the side wall;
+                                                            # from s0 (floor) up, the lower end's under-slope `slope` to the
+                                                            # face (+ the 15 deg lean = 44.5 printed); its inner face flared
+                                                            # out by flare[0] over the lowest flare[1] (the board's top enters)
+STEP = dict(h=1.0, clr=0.05, x0=7.6, ramp=2.0)              # two corner steps on the floor under the case's bottom edge,
+                                                            # outside the logo (|x| <= 7.25), flat top clr under the case;
+                                                            # underside ramp rises h over `ramp`. The board clicks over them:
+                                                            # its lower end rides h back (the tilt it already needs at the rim)
 USB_SLOT = sm.PEBBLE["USB_SLOT"]
 MAG_DEPTH, BOSS_R, BOSS_H = sm.PEBBLE["MAG_DEPTH"], sm.PEBBLE["BOSS_R"], sm.PEBBLE["BOSS_H"]
 MAG_PHI = (-45.0, sm.PEBBLE["MAG_PHI"][1])                    # the front pair further round than the big one's -60: 3.8 inside
@@ -131,8 +144,8 @@ def ok(M, what, pieces=None):
     return M
 
 
-def save(M, path):
-    M = M.simplify(1e-4)                                       # sub-0.1 um slivers from the booleans weld into non-manifold
+def save(M, path, tol=1e-4):
+    M = M.simplify(tol) if tol else M                                      # sub-0.1 um slivers from the booleans weld into non-manifold
     sm.write_manifold_stl(M, path)                             # edges in the float32 STL
     tm = trimesh.load(str(path))
     check(tm.is_watertight, f"{path.name}: not watertight after writing (coincident faces in a boolean?)")
@@ -214,6 +227,11 @@ need, need_hi = (DELTA * (top1 - s_) / (top1 - 1.0) for s_ in (s_lo, s_hi))
 log(f"tilt at the rim: the case {DELTA:.2f} back at s 1 -> {need:.2f} at the corbel's reach of the channel edge (s {s_lo:.2f}, "
     f"lower gap {RAIL_GAP_LO}), {need_hi:.2f} at the upper face's start (s {s_hi:.2f}, gap {RAIL_GAP}); tongues not counted")
 check(need <= RAIL_GAP_LO - TILT_MARGIN and need_hi <= RAIL_GAP - TILT_MARGIN, "the board cannot tilt past the rim")
+# the steps: seated but for its lower end, the case rides STEP h back over them (pivot at its top front edge, CASE_S1)
+st_lo, st_hi = (STEP["h"] * (CASE_S1 - s_) / CASE_L for s_ in (s_lo, s_hi))
+log(f"tilt over the steps: the case {STEP['h']} back at its lower end -> {st_lo:.2f} at the corbel's reach (gap {RAIL_GAP_LO}), "
+    f"{st_hi:.2f} at the upper face's start (gap {RAIL_GAP}); tongues not counted")
+check(st_lo <= RAIL_GAP_LO - TILT_MARGIN and st_hi <= RAIL_GAP - TILT_MARGIN, "the board cannot tilt over the steps")
 log(f"channel floor near the rim (body t at |x| {xc:.2f} / 0): " + ", ".join(f"s {k_:g}: {fl[k_][0]:.2f}/{fl[k_][20]:.2f}" for k_ in keys[::-1]))
 ok(channel, "channel", 1)
 
@@ -375,52 +393,55 @@ for tip, th, bh, g in zip(TONGUE_TIPS, TONGUE_TH, TONGUE_BUMP, (RAIL_GAP_LO, RAI
     log(f"tongue tip s {tip:.2f}: {Tg['L']} x {th} x {Tg['w']}, bump {bh:.1f} (preload {bh - g:.1f}): {k_ * (bh - g):.2f} N; "
         f"bottomed {k_ * bh:.2f} N, root strain {1.5 * th * bh / Lc ** 2 * 100:.2f} %")
 
-shell = ok(smooth + rails, "shell (smooth, with the rails)", 1)
+# =============================== guard rails + corner steps ===============================
+G = GUARD
+xg, tg1 = CASE_W / 2 + G["clr"], FRONT + G["h"]
+TG = np.linspace(FRONT + 0.03, tg1, 7)                         # just above the channel's floor (FRONT + CH_EPS) .. the top
+
+
+def wall_in(s, t0):
+    """the +x side wall's inner face at body (s, t0): the first crossing beyond the guard's face (the channel's side
+    where it cut the wall, else the cavity's own corner)"""
+    xs = []
+    for p in Mb.slice(s).to_polygons():
+        p = np.asarray(p); q = np.roll(p, -1, axis=0)
+        k = (p[:, 1] - t0) * (q[:, 1] - t0) < 0
+        x = p[k, 0] + (t0 - p[k, 1]) * (q[k, 0] - p[k, 0]) / (q[k, 1] - p[k, 1])
+        xs += x[x > xg + 0.05].tolist()
+    check(len(xs) > 0, f"guard: no side wall at s {s:.2f}, t {t0:.2f}")
+    return min(xs)
+
+
+g_secs = []
+s_g1 = s_top - 0.25                                            # the guards' top: 0.05 above the case, off the channel's top corner
+for s_ in np.r_[np.arange(G["s0"] - 1.13, s_g1, 1.0), s_g1]:            # (sections off the step's edges)
+    wx = [max(wall_in(float(s_), t_) + G["embed"], xg + G["lead"] + 0.1) for t_ in TG]
+    P2 = [(xg, FRONT - 0.3), (xg, tg1 - G["lead"]), (xg + G["lead"], tg1)] + [(x_, t_) for x_, t_ in zip(wx[::-1], TG[::-1])] + [(wx[0], FRONT - 0.3)]
+    g_secs.append([[x_, t_, float(s_)] for x_, t_ in P2])
+guard = None
+for a_, b_ in zip(g_secs, g_secs[1:]):
+    h_ = m3.Manifold.hull_points(a_ + b_)
+    guard = h_ if guard is None else guard + h_
+tn = math.tan(math.radians(G["slope"])); kn = math.hypot(1.0, tn)
+guard = guard.trim_by_plane([0.0, -1.0 / kn, tn / kn], (tn * G["s0"] - FRONT) / kn)   # keep t - FRONT <= (s - s0) tan
+fl0, fl1 = G["flare"]
+flare = m3.Manifold.extrude(m3.CrossSection([ccw([(G["s0"] - 2, xg - 1), (G["s0"] - 2, xg + fl0 * (1 + 2 / fl1)), (G["s0"] + fl1, xg),
+                                                  (G["s0"] + fl1, xg - 1)])]), 8.0).transform([[0, 1, 0, 0], [0, 0, 1, FRONT - 1], [1, 0, 0, 0]])
+guard = ok(guard - flare, "guard rail", 1)                    # (body frame; flare: (s, x) profile along t)
+s_st = CASE_S0 - STEP["clr"]
+h_, L_ = STEP["h"], STEP["ramp"]
+step = m3.Manifold.extrude(m3.CrossSection([ccw([(FRONT - 0.5, s_st - (h_ + 0.5) * L_ / h_), (FRONT + h_, s_st), (FRONT - 0.5, s_st)])]),
+                           xg + 1.0 - STEP["x0"]).transform([[0, 0, 1, STEP["x0"]], [1, 0, 0, 0], [0, 1, 0, 0]])
+side_g = ok(guard + step, "guard + step", 1)
+guards = ok((side_g + side_g.mirror([1, 0, 0])).transform(B2W) ^ env, "guards", 2)
+log(f"guard rails: inner face |x| {xg:.2f} (case + {G['clr']}), {G['h']} over the floor (lead-in {G['lead']}), filling the front "
+    f"corners to the side wall + {G['embed']}, s {G['s0']}..{s_g1:.2f} (under-slope {G['slope']} deg to the face; the lowest "
+    f"{fl1} flared out {fl0}); corner steps |x| {STEP['x0']}..{xg:.2f}, {h_} over the floor, flat top s {s_st:.2f} "
+    f"({STEP['clr']} under the case), ramp {L_} below")
+shell = ok(smooth + rails + guards, "shell (smooth, with the rails and guards)", 1)
 
 # =============================== lid ===============================
-s_post = CASE_S0 - POST["gap"]
-yA, yB = [t * C + s_post * S for t in POST["t"]]
-posts = None
-for sx in (-1, 1):
-    x0, x1 = sorted((sx * POST["x"][0], sx * POST["x"][1]))
-    p = m3.Manifold.cube([x1 - x0, yB - yA, 40.0]).translate([x0, yA, -0.5])
-    p = p.trim_by_plane((-nb).tolist(), -s_post)                              # keep s <= s_post (its top square to s)
-    posts = p if posts is None else posts + p
-pw, pd, ph = POST["peg"]; cl = POST["clr"]
-pegs = sockets = None
-KEY = 1.0                                                    # the peg's outer back corner chamfered this much (45 deg), the
-                                                             # socket alike: a pin seats one way only (reversed, its sloped top
-                                                             # would reach 0.45 into the board)
-
-
-def key_profile(w, d, c, grow=0.0):
-    """w x d rectangle, centred, its +x +y corner chamfered c; grown by `grow` (mitred)"""
-    P = [(-w / 2, -d / 2), (w / 2, -d / 2), (w / 2, d / 2 - c), (w / 2 - c, d / 2), (-w / 2, d / 2)]
-    cs = m3.CrossSection([P])
-    return cs.offset(grow, m3.JoinType.Miter) if grow else cs
-
-
-wrong_fit = []
-for sx in (-1, 1):
-    xm, ym = sx * sum(POST["x"]) / 2, (yA + yB) / 2
-    mir = (lambda M: M.mirror([1, 0, 0])) if sx < 0 else (lambda M: M)                # the chamfer on the outer side
-    pg0 = mir(m3.Manifold.extrude(key_profile(pw, pd, KEY), ph + 0.25))
-    so0 = mir(m3.Manifold.extrude(key_profile(pw, pd, KEY, cl), ph + 0.7))
-    pg = pg0.translate([xm, ym, -ph])                                                    # into the post 0.25
-    so = so0.translate([xm, ym, -(ph + 0.2)])
-    pegs = pg if pegs is None else pegs + pg
-    sockets = so if sockets is None else sockets + so
-    # the three wrong quarter turns: the best place in the socket (a grid over its play) still meets the lid
-    hole = m3.Manifold.cube([pw + 4, pd + 4, ph]).translate([-(pw + 4) / 2, -(pd + 4) / 2, 0]) - so0
-    for rot in (90, 180, 270):
-        q = pg0.rotate([0, 0, rot]).trim_by_plane([0, 0, -1], -ph)
-        best = min((q.translate([dx, dy, 0]) ^ hole).volume()
-                   for dx in np.linspace(-0.4, 0.4, 17) for dy in np.linspace(-0.4, 0.4, 17))
-        wrong_fit.append(best)
-check(min(wrong_fit) > 0.02, f"a pin seats turned: {min(wrong_fit):.3f} mm3 overlap at best")
-pins = ok((posts.trim_by_plane([0, 0, 1], 0.0) + pegs), "lid pins", 2)      # the posts from the lid's top + their pegs
-lid = ok(lid_env - holes_lid - sockets, "lid", 1)
-check(-(ph + 0.2) > -sm.LID_T * K + 1.0 - 1e-9, "lid socket too deep")
+lid = ok(lid_env - holes_lid, "lid", 1)
 
 # =============================== lean checks ===============================
 board = bbox(-CASE_W / 2, CASE_W / 2, GLASS_T0, PCB_BACK, CASE_S0, CASE_S1)
@@ -442,15 +463,13 @@ check(fv > 0.999, "the board channel cut into the floor")
 log(f"seated rods vs shell: {(rods ^ shell).volume():.4f} mm3 overlap")
 check((rods ^ shell).volume() < 1e-3, "rods meet the shell")
 check((rods ^ board).volume() < 1e-6, "rods meet the board (flush with the floor, the glass on 0.1 film behind)")
-log(f"lid posts vs shell: {(posts ^ shell).volume():.4f} mm3; vs the seated board: {(posts ^ board).volume():.4f} mm3; "
-    f"top s {s_post:.2f} (case bottom {CASE_S0:.2f})")
-check((posts ^ shell).volume() < 1e-3 and (posts ^ board).volume() < 1e-3, "lid posts collide")
-log(f"lid pins: separate, {POST['x'][1] - POST['x'][0]:.1f} x {yB - yA:.2f} posts with a {pw} x {pd} x {ph} peg (corner keyed {KEY}; turned it meets the lid by >= {min(wrong_fit):.2f} mm3) in a socket "
-    f"+{cl} a side, {ph + 0.2:.1f} deep in the {sm.LID_T * K:.2f} lid (it prints inner face down; the pins lie on their side)")
 grown = None
 for x, y in spots:
     g_ = m3.Manifold.cylinder(hole_h, hole_r + MAG_COVER[1], hole_r + MAG_COVER[1], 64).translate([x, y, 0])
     grown = g_ if grown is None else grown + g_
+v_g = (guards ^ grown).volume()
+log(f"guards vs the magnet holes + {MAG_COVER[1]}: {v_g:.3f} mm3")
+check(v_g < 1e-3, "a guard comes within MAG_COVER of a magnet hole")
 v_ = (channel ^ grown).volume()
 log(f"channel vs bosses: {(channel ^ bosses).volume():.3f} mm3 removed from them; vs the magnet holes + {MAG_COVER[1]}: {v_:.3f} mm3")
 check(v_ < 1e-3, "the board channel comes within MAG_COVER of a magnet hole")
@@ -497,7 +516,8 @@ def down_faces(M):
 cen, ar = down_faces(shell)
 cb = cen @ np.array(W2B)[:, :3].T
 new = ((np.abs(cb[:, 0]) <= xc + 0.5) & (cb[:, 1] < t_ch1 + 0.5) & (cb[:, 2] > 0.3)) | ((np.abs(cb[:, 0]) > x_in - 0.5) &
-       (cb[:, 1] > T0 - 1) & (cb[:, 1] < T1 + 0.5) & (cb[:, 2] > s_c - 1) & (cb[:, 2] < s_b + 1))
+       (cb[:, 1] > T0 - 1) & (cb[:, 1] < T1 + 0.5) & (cb[:, 2] > s_c - 1) & (cb[:, 2] < s_b + 1)) | ((np.abs(cb[:, 0]) > STEP["x0"] - 0.5) &
+       (cb[:, 1] < tg1 + 0.5) & (cb[:, 2] > G["s0"] - 1.5) & (cb[:, 2] < s_top + 1))
 for lo_, hi_ in ((-1, 3), (3, 12), (12, 60), (60, 75), (75, 90)):
     k = new & (cb[:, 2] >= lo_) & (cb[:, 2] < hi_)
     if k.any():
@@ -507,9 +527,9 @@ log(f"overhangs > 45 deg near the channel / rails: {ar[new].sum():.2f} mm2 in {n
 
 save(smooth, OUT / "shell-smooth.stl")
 save(rails, OUT / "keeper-rails.stl")
+save(guards, OUT / "guards.stl")
 save(shell, OUT / "shell-smooth-keeper.stl")
 save(lid, OUT / "lid.stl")
-save(pins, OUT / "lid-pins.stl")
 save(usb, OUT / "usb-cutter.stl")
 (OUT / "report.txt").write_text("\n".join(R_LINES) + "\n")
 
@@ -532,10 +552,8 @@ def board_ts(ax):
     ax.add_patch(Rectangle((PCB_BACK - 1.6, CASE_S0), 1.6, CASE_L, fc="#c7c35a", alpha=0.9))
 
 
-for ax, x, ttl in ((axs[0], 0.0, "x 0"), (axs[1], 11.25, "x 11.25 (the PCB's edge strip: rail, tongues, lid post at 9)")):
+for ax, x, ttl in ((axs[0], 0.0, "x 0"), (axs[1], 11.25, "x 11.25 (the PCB's edge strip: rail, tongues, corner step)")):
     sec_x(ax, Sb, x); sec_x(ax, Lb, x, "#b07a2a")
-    if x == 11.25:
-        sec_x(ax, Lb, 9.0, "#e0b05a")
     board_ts(ax)
     if x == 0.0:
         a_ = np.linspace(0, np.pi, 30)

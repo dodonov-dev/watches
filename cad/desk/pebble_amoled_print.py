@@ -8,7 +8,9 @@
                 a separate stencil (smooth.make_stencils). The face curls back towards the rim under the logo, so the floor
                 is a plane tilted to follow it (skin >= SKIN_MIN everywhere, as even as a plane allows); the stencil is
                 STENCIL_T thick and stands up to ~0.5 proud of the floor inside: it goes in AFTER the board, from below
-Plus the lid and its two pins (out-amoled/). Lean checks: one closed piece each, the logo's skin, the stencil's room.
+Plus the lid (out-amoled/). Lean checks: one closed piece each, the logo's skin, the stencil's room. The guard rails and
+corner steps (out-amoled/guards.stl) go in with the rails; in the light version the pocket's 45 deg flare trims the steps'
+inner ends.
     ~/.venvs/cad/bin/python cad/desk/pebble_amoled_print.py [RELIEF.stl]      -> to-print/pebble-amoled-*.stl, out-amoled/print-report.txt
 """
 import math, pathlib, sys
@@ -81,9 +83,10 @@ def rrect(w, h, r, n=12):
 check(SRC.exists(), f"no relief shell {SRC} (run concept/pebble-amoled/relief_small.py first)")
 relief = ok(load(SRC), "relief shell", 1)
 rails = ok(load(OUT / "keeper-rails.stl"), "rails", 2)
+guards = ok(load(OUT / "guards.stl"), "guards", 2)
 usb = ok(load(OUT / "usb-cutter.stl"), "usb cutter", 1)
-shell = ok((relief + rails) - usb, "shell", 1)
-log(f"shell: {SRC.name} + keeper C rails - USB-C slot: {shell.volume() / 1000:.2f} cm3")
+shell = ok((relief + rails + guards) - usb, "shell", 1)
+log(f"shell: {SRC.name} + keeper C rails + guard rails / corner steps - USB-C slot: {shell.volume() / 1000:.2f} cm3")
 env = load(OUT / "shell-smooth.stl")                          # its outer skin = the relief's over the logo (masked)
 
 # ---- translucent: the letters through the wall ----
@@ -188,20 +191,17 @@ st, info = sm.make_stencils(LOGO_W, [None], t=STENCIL_T)
 export_stl(st, str(TP / "pebble-amoled-stencil.stl"))
 log(f"wrote to-print/pebble-amoled-stencil.stl  {info['size'][0]:.2f} x {info['size'][1]:.2f} x {STENCIL_T} (letters mirrored, "
     f"bed face to the skin; strips {info['s0']:.2f})")
-# the stencil seated (its block in the pocket) vs the lid pins, the USB plug's room and the seated board
+# the stencil seated (its block in the pocket) vs the light shell (guards / steps), the USB plug's room and the seated board
 seat = m3.Manifold.hull_points([[u, fa + v * vb[0] + w_ * nb[0], LOGO_SC + v * vb[1] + w_ * nb[1]]
                                 for w_, grow in ((0.0, 0.0), (STENCIL_T, STENCIL_T * k45))
                                 for u, v in rrect(pw - 0.2 + 2 * grow, ph - 0.4, sm.STENCIL_R - 0.1)]).transform(B2W)
-pins = load(OUT / "lid-pins.stl")
 board = m3.Manifold.cube([24.5, 5.75 + 0.0, 57.7]).translate([-12.25, FRONT + 0.1, CASE_S0]).transform(B2W)
 plug = m3.Manifold.cube([12.0, 6.5, 10.0]).translate([-6.0, FRONT + 0.1 + 5.75 - 1.6 - 1.0 - 0.0, CASE_S0 - 10.0]).transform(B2W)
-for nm, M in (("lid pins", pins), ("seated board", board), ("USB plug room (12 x 6.5, from 1 in front of the PCB)", plug)):
+for nm, M in (("light shell (corner steps, guards)", light), ("seated board", board), ("USB plug room (12 x 6.5, from 1 in front of the PCB)", plug)):
     v = (seat ^ M).volume()
     log(f"seated stencil vs {nm}: {v:.4f} mm3")
     check(v < 1e-3, f"the stencil meets the {nm}")
 
-# ---- lid + pins ----
-for nm in ("lid", "lid-pins"):
-    M = load(OUT / f"{nm}.stl")
-    save(M, f"pebble-amoled-{nm}.stl")
+# ---- lid ----
+save(load(OUT / "lid.stl"), "pebble-amoled-lid.stl")
 (OUT / "print-report.txt").write_text("\n".join(LINES) + "\n")

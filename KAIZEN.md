@@ -1383,3 +1383,8 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
 - Small pebble's board has ±0.3 sideways play in the channel (Astra): up to 0.15 of a rod's edge can sit outside the active area; a top-only locator (narrower channel near the seated top) could centre it.
 - Plate _29 takes the roly-poly's per-object settings and slot enforcer from _25's 3mf: no script writes that enforcer as an STL (mkplate8 copies it from round 7's plate).
 - Plate _29: ~210 AMS changes, ~6 h of flush; the three logo bands sit at different heights. Separate plates, or flushing into infill, would save most of it.
+
+## 2026-12-04 small pebble after the first print
+- Corner steps + tilt-in replace the lid pins on the small pebble; if they hold, the big pebble / roly-poly could drop their lower stops the same way.
+- `pebble_amoled.py` guards: lofted hull sections and the step / channel-top planes coincide easily (non-manifold STL); sections are offset (s0 - 1.13) and the guards end 0.25 under the channel top to dodge it. A loft that skips coincident planes would be sturdier.
+- `pebble_amoled_plates.py` keeps an unused `load()` (it was for the pins).
