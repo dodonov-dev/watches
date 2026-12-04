@@ -29,7 +29,7 @@ for (const line of fs.readFileSync(process.argv[2], 'utf8').split('\n')) {
     const [r, Ro] = w.slice(1, 3).map(fromHex), H = +w[3], o = newLidRows(H);
     lidRowsBuild(o, law, H, pose[0], pose[1], r, Ro);
     const tr = [F(Math.tan(pose[0])), F(Math.tan(pose[1])), F(Math.sin(pose[1])), F(Math.cos(pose[1]))];
-    out.push(['Rw', ...tr.map(hex), hex(o.tg), hex(o.sB0), hex(o.sFr), ...Array.from(o.sF, hex), ...Array.from(o.sB, hex), ...Array.from(o.q, hex)].join(' '));
+    out.push(['Rw', ...tr.map(hex), hex(o.tg), hex(o.sB0), hex(o.sFr), ...Array.from(o.sF, hex), ...Array.from(o.sB, hex), ...Array.from(o.q, hex), ...Array.from(o.dY, hex)].join(' '));
     // the front line at the water's own reach (lidReachL): no row above it
     out.push('Rl ' + hex(lidRowSample(lidReachL(F(r), F(Ro) > F(r) ? F(Ro) : F(r), tr[2], tr[3]), tr[0], tr[1], tr[2], tr[3], F(r), F(Ro))[0]));
     if (w[4] === 'g') out.push(['Rg', ...Array.from(o.glR, hex)].join(' '));   // the rows' light (asked for: H x (LID_GLR_N + 1))

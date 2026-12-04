@@ -115,12 +115,13 @@ static void printReach(const float *tr, float r, float Ro) {   // "Rl": the fron
 static float glR[RMAX * LID_GLR_N1];
 static void printGlR(int H) { printf("Rg"); for (int i = 0; i < H * LID_GLR_N1; i++) { ph(glR[i]); } printf("\n"); }
 static void printRows(const LidLaw &law, const float *tr, float r, float Ro, int H, bool g) {
-  static float sF[RMAX], sB[RMAX], q[RMAX]; LidRowsK k;
-  lidRowsSamples(sF, sB, q, glR, H, k, law, tr[0], tr[1], tr[2], tr[3], r, Ro);
+  static float sF[RMAX], sB[RMAX], q[RMAX], dY[RMAX]; LidRowsK k;
+  lidRowsSamples(sF, sB, q, glR, H, k, law, tr[0], tr[1], tr[2], tr[3], r, Ro, nullptr, dY);
   printf("Rw"); for (int i = 0; i < 4; i++) ph(tr[i]); ph(k.tg); ph(k.sB0); ph(k.sFr);
   for (int i = 0; i < H; i++) { ph(sF[i]); }
   for (int i = 0; i < H; i++) { ph(sB[i]); }
   for (int i = 0; i < H; i++) { ph(q[i]); }
+  for (int i = 0; i < H; i++) { ph(dY[i]); }
   printf("\n");
   printReach(tr, r, Ro);
   if (g) printGlR(H);
@@ -163,12 +164,13 @@ int main(int argc, char **argv) {
       float tr[4];
       if (fedMode) { if (!readRows(fedR, tr)) { fprintf(stderr, "fed: sim rows missing\n"); return 3; } }
       else {   // lidRowsBuild itself, and its trig printed
-        static float sF[RMAX], sB[RMAX], q[RMAX]; LidRowsK k; lidRowsBuild(sF, sB, q, glR, H, k, L, tauW, deltaW, r, Ro);
+        static float sF[RMAX], sB[RMAX], q[RMAX], dY[RMAX]; LidRowsK k; lidRowsBuild(sF, sB, q, glR, H, k, L, tauW, deltaW, r, Ro, nullptr, dY);
         tr[0] = tanf(tauW); tr[1] = tanf(deltaW); tr[2] = sinf(deltaW); tr[3] = cosf(deltaW);
         printf("Rw"); for (int i = 0; i < 4; i++) ph(tr[i]); ph(k.tg); ph(k.sB0); ph(k.sFr);
         for (int i = 0; i < H; i++) { ph(sF[i]); }
   for (int i = 0; i < H; i++) { ph(sB[i]); }
   for (int i = 0; i < H; i++) { ph(q[i]); }
+  for (int i = 0; i < H; i++) { ph(dY[i]); }
   printf("\n");
         printReach(tr, r, Ro);
         if (g) printGlR(H);
@@ -465,7 +467,7 @@ def check_rows(X, nl, iStand, fails):
             same = s_[:4] == n[:4]; trigEq += same
             for k, (x, y) in enumerate(zip(s_[4:], n[4:])):
                 nv += 1; eq += x == y
-                u, v = fl(x), fl(y); isQ = k >= 3 + 2 * H
+                u, v = fl(x), fl(y); isQ = 3 + 2 * H <= k < 3 + 3 * H   # (then dY, px)
                 if not (math.isfinite(u) and math.isfinite(v)) or (isQ and not (0 <= u <= 1 and 0 <= v <= 1)): bad += 1
                 d = abs(u - v)
                 if isQ: worstQ = max(worstQ, d)

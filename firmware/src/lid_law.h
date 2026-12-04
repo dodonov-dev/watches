@@ -185,6 +185,16 @@ static inline float lidWet(const LidLaw &o, float q, float u) {
   return fizzMn(1, o.inv1t > 0 ? (1 - fizzAtt(o.k8, l)) * o.inv1t : l);
 }
 
+// A negative surfaceTone's deeper lid (model C; sim lidWetDeep): the rear mark's transmission T_m' = T_m0 exp(-tau qx lam)
+// past the legacy path's T_m0 = 1 - lidWet(q0) (1 - t), as lidWet's share (1 - T_m') / (1 - t) (may pass 1: the mark
+// darker than through the body). q0 = q lidDens0, qx = q lidDens0 (M - 1), omt = 1 - the law's t.
+static inline float lidWetDeep(const LidLaw &o, float q0, float qx, float u, float omt) {
+  const float w0 = lidWet(o, q0, u);
+  if (!(o.inv1t > 0) || !(qx > 0)) return w0;
+  const float T0 = 1 - w0 * omt, Tm = T0 * fizzAtt(o.k8 * qx, lidAt(o.lam, u));
+  return (1 - Tm) * o.inv1t;
+}
+
 // The foam's and the lid's rows' code below keeps the sim's roundings everywhere it is inlined (the fizz's sincos was
 // in render.cpp's fp-contract=off region; it moved here with that option).
 #pragma GCC push_options
@@ -276,11 +286,15 @@ static inline float lidUnderAt(float b, float r, float tanT, float p, float C, f
   const float sU = (sF + m * ts) + (ts * (ts - h2)) / (ah + LID_SQRT(fizzMx(0, ah * ah + ts * (h2 - ts))));
   return fizzMx(0, sF - sU);
 }
+// The sideways tilt's extra lead of the back line on a row at offset b (sim lidRowDY): the rolled level surface rises
+// tan phi Y at bore offset Y; the front line's drawn skew is tanA b, so tan phi = tanA b / Y_F and the back line leads it by
+// tanA dY, dY = b (Y_B - Y_F) / Y_F (0 past the bore, and for the ellipse: Y_B = Y_F). Fy / By the points' Y / r.
+static inline float lidRowDY(float b, float r, float Fy, float By) { return b <= r && Fy > 1e-4f ? (b * (By - Fy)) / Fy : 0.0f; }
 static inline void lidRowsSamples(float *sF, float *sB, float *q, float *glR, int H, LidRowsK &k, const LidLaw &law, float tanT,
-                                  float tanD, float p, float C, float r, float Ro, float *uS = nullptr) {
+                                  float tanD, float p, float C, float r, float Ro, float *uS = nullptr, float *dY = nullptr) {
   k.tg = tanT + tanD;
   if (!(r > 0) || !(C > 0)) {
-    for (int i = 0; i < H; i++) { sF[i] = sB[i] = q[i] = 0; if (uS) uS[i] = 0; }
+    for (int i = 0; i < H; i++) { sF[i] = sB[i] = q[i] = 0; if (uS) uS[i] = 0; if (dY) dY[i] = 0; }
     for (int i = 0; i < H * LID_GLR_N1; i++) glR[i] = 0;
     k.sB0 = k.sFr = 0; return;
   }
@@ -292,6 +306,7 @@ static inline void lidRowsSamples(float *sF, float *sB, float *q, float *glR, in
     const float b = fabsf(ry - yc); float FB[4];
     lidRowAt(b, r, R, tanT, tanD, p, C, G, pG, bL, sF[ry], sB[ry], q[ry], FB);
     if (uS) uS[ry] = lidUnderAt(b, r, tanT, p, C, W, FB[0] * r, FB[1] * r, sF[ry], aU, ahU);
+    if (dY) { const float d = lidRowDY(b, r, FB[0], FB[2]); dY[ry] = ry < yc ? -d : d; }
     if (b <= r) lidRowLight(law, FB, (sB[ry] - sF[ry]) / r, glR + ry * LID_GLR_N1);
     else for (int j = 0; j < LID_GLR_N1; j++) glR[ry * LID_GLR_N1 + j] = 0;   // no lid there
   }
@@ -313,8 +328,8 @@ static inline void lidRowLightSample(const LidLaw &law, float b, float tanT, flo
 // tau / delta: the law's pose key (rad). Float transcendentals (the sim's double ones rounded: an ulp apart at most;
 // check_lid_law.py feeds the sim's to lidRowsSamples). When the law's key or the geometry changes (flash, noinline).
 static void __attribute__((noinline)) lidRowsBuild(float *sF, float *sB, float *q, float *glR, int H, LidRowsK &k, const LidLaw &law,
-                                                   float tau, float delta, float r, float Ro, float *uS = nullptr) {
-  lidRowsSamples(sF, sB, q, glR, H, k, law, tanf(tau), tanf(delta), sinf(delta), cosf(delta), r, Ro, uS);
+                                                   float tau, float delta, float r, float Ro, float *uS = nullptr, float *dY = nullptr) {
+  lidRowsSamples(sF, sB, q, glR, H, k, law, tanf(tau), tanf(delta), sinf(delta), cosf(delta), r, Ro, uS, dY);
 }
 
 // Foam under the lid (model.md "Foam"; sim lidFoamPf): the drawn disc's protrusion over the level line at its centre's

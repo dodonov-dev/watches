@@ -50,6 +50,27 @@ others kept. The lid must read as two thin contact lines over see-through liquid
   only); foam stays at the front arc because bubbles arrive along the front glass.
 - General form L = x0 + c(ρ) − z·T; today's rule is T = 0.
 
+## Pinned ring (user, 2026-12-04; supersedes "Lid size vs tilt" and the level plane in Geometry)
+User: "if disc elevation is low and we tilt forward, it still stays low ... even if it's 0 and we tilt the screen
+towards us, the surface should grow"; viewElevation is the starting point.
+- Physics: the contact ring of a bore this size does not level. Bond number Bo = (R / l_c)^2 = 0.14 / 0.31 / 0.69 for
+  R 1 / 1.5 / 2.25 mm (water, l_c 2.71 mm; the board's capLength 5.4 mm: less). Linearised Young-Laplace in a tube
+  tilted by tau, constant contact angle: the ring leans beta = 1 - I1(x) / (x I1'(x)) ~ Bo / 4 of tau toward level,
+  x = R / l_c: 3 / 7 / 14 %. Held (pinned), the wall angle must vary by (x I1' / I1 - 1) tan tau: 1.1 / 2.5 / 5.5 deg at
+  tau 30, inside contactHyst (9-12 deg). So the ring stays square to the tube (LID_SURF_TILT = 0).
+- Seen from the eye at elevation e (world, fixed) the ring is viewed from delta = e - tau above its plane: T = tan delta
+  (was tan tau + tan(e - tau), a level plane: 0 for every tau at e = 0). Tipped forward the lid grows (e = 0 too);
+  tipped back it closes to edge-on at tau = e. The old presentation fades (back: the "capillary-held meniscus edge-on",
+  forward gain 1.2) are this geometry, removed; lidK = 1.
+- delta in [2, 75] deg (lidDeltaOf): 2 = edge-on, a ~1 px line (at 1 deg the 0.35-0.7 px sliver was all float / double
+  rounding: 14 frames of lone 17/255 sim/firmware pixels); 75 the grazing bound.
+- The law, the rows, the fizz (P = r (1 / cos delta - 1)), the foam and the fizz light take the surface tilt 0 and delta;
+  the stand's tau keys the law (lidKey) and gives delta. lidEnd: the square ring meets the end glass over 1 px.
+- viewElevation 0 is no longer off: a vertical watch always draws the lid (upright at 0: the line).
+- The light follows the lid's size (2026-11-29 rule): min(1, T / tan 10 deg), 0.2 edge-on.
+- Look: at upright the lid is as before (tan e). On a stand tipped back by tau the lid is tan(e - tau) instead of
+  tan tau + tan(e - tau): the board (tau ~10, e 24) 0.43 -> 0.26; e ~33 keeps the stand's lid.
+
 ## Lid size vs tilt (user, 2026-11-22)
 The eye is unknown: assume viewElevation e, scale with the signed stand tilt τ (forward < 0), internal constants:
 T = (tan τ + tan δ) · f_back · g_fwd; f_back = 1 − smoothstep(lo, lo + 30°, τ), lo = min(e − 5°, 45° − 30°) (far back

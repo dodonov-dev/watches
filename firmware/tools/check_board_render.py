@@ -52,7 +52,7 @@ int main() {
   while (fgets(line, sizeof line, stdin)) {
     line[strcspn(line, "\r\n")] = 0;
     if (line[0] == 'P') { char *eq = strchr(line + 2, '='); if (!eq) return 4; *eq = 0; if (!setParam(design, line + 2, eq + 1)) fprintf(stderr, "unknown param %s\n", line + 2); }
-    else if (line[0] == 'S') { int i; float f, l; sscanf(line + 2, "%d %f %f", &i, &f, &l); st[i] = TubeState(); st[i].trace = traceBuf(i); st[i].traceWet = traceWetBuf(i); st[i].fillTarget = f; st[i].light = l; }
+    else if (line[0] == 'S') { int i; float f, l; float a = 0, bt = 0; sscanf(line + 2, "%d %f %f %f %f", &i, &f, &l, &a, &bt); st[i] = TubeState(); st[i].trace = traceBuf(i); st[i].traceWet = traceWetBuf(i); st[i].fillTarget = f; st[i].light = l; st[i].angle = a; st[i].backTilt = bt; }
     else if (line[0] == 'R') {
       for (int i = 0; i < TUBE_COUNT; i++) boardParams(design, p[i], TUBE_PX_SCALE(i), PX_SCALE_FIZZ);   // each tube at its own px scale
       gen++;
@@ -89,6 +89,8 @@ def main():
     ap.add_argument('--tiles', action='store_true', help='firmware side through the tiled band loop (-DTILE_RENDER=1)')
     ap.add_argument('--push-lens', action='store_true', help='the lens row map handed to the push (LCD: lensRows), applied when composing')
     ap.add_argument('--out', type=Path, help='write device / ref / diff PNGs of failing presets here')
+    ap.add_argument('--angle', type=float, default=0, help='every tube\'s edge skew, deg (TubeState.angle: the sideways tilt)')
+    ap.add_argument('--back-tilt', type=float, default=0, help='every tube\'s stand tilt, rad (TubeState.backTilt: the desk view\'s lid)')
     ap.add_argument('presets', nargs='*')
     a = ap.parse_args()
     if a.board not in ('lcd316', 'amoled191'): sys.exit(f'check_board_render: unknown board {a.board}')
@@ -120,13 +122,14 @@ def main():
             params = json.load(open(path))
             if not isinstance(params, dict) or 'tubeHeight' not in params: continue
             params = {**params, 'fizz': False}
-            job = {'params': params, **{t: STATE[t] for t in names}, 'lightKeys': 'live'}   # the firmware's palette key rule (perf-cheap A')
+            pose = {'angle': a.angle, 'backTilt': a.back_tilt}
+            job = {'params': params, **{t: {**STATE[t], **pose} for t in names}, 'lightKeys': 'live'}   # the firmware's palette key rule (perf-cheap A')
             sprites = job_sprites(params.get('digitFont', 0), tmp)   # the sheet at every cell height: render-ref takes its canvas's
             if sprites: job['sprites'] = sprites
             jf = tmp / f'job{len(jobs)}.json'; jf.write_text(json.dumps(job))
             jobs.append((path, jf))
             script += [f'P {k}={fmt(v)}' for k, v in params.items() if k != 'v']
-            script += [f'S {i} {STATE[t]["fillTarget"]} {STATE[t]["light"]}' for i, t in enumerate(names)] + ['R']
+            script += [f'S {i} {STATE[t]["fillTarget"]} {STATE[t]["light"]} {a.angle} {a.back_tilt}' for i, t in enumerate(names)] + ['R']
         out = subprocess.run([str(tmp / 'h')], input=('\n'.join(script) + '\n').encode(), stdout=subprocess.PIPE, check=True).stdout
         W = rows * 820 // 320 if lcd else 536; H = rows if lcd else 240; n = W * H
         assert len(out) == len(jobs) * n * 2, f'harness wrote {len(out)} bytes for {len(jobs)} presets of {W}x{H}'

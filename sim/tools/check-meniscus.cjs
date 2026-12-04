@@ -401,55 +401,55 @@ assert.ok(sloshCases === 864, `slosh cases: ${sloshCases}`);
 // Desk view (docs/tilted-fizz-deskview.md): a vertical watch with viewElevation draws the time edge's surface as the lid
 // between its front contact line (the body ends there) and its back one, whose centre-row apex is the time edge's
 // centre. Geometry per row (docs/lid-fill/model.md "The lid through the thick glass"): the lines seen through the thick
-// glass, front + lid height = back, the height k (sB - sF) (lidLaw.ts rows at the law's pose key, k = T / tg, T the drawn
-// slope), the two lines meeting at the bore's edge rows; off (viewElevation 0) byte-identical to the side view; the marks
+// glass, front + lid height = back, the height sB - sF (lidLaw.ts rows at the law's pose key, the ring square to the tube:
+// T = tan δ), the two lines meeting at the bore's edge rows; off (not vertical) byte-identical to the side view; the marks
 // behind it see liquid only where the path has liquid (most at the front line, none at the back line).
 const lidBase = { vertical: true, freeLiquid: false };
 // The rows the last frame of tube 0 drew, rebuilt here from its pose key with the check's own bore and outer radius
 // (and held against the renderer's): [rows, tg]; lidH(T, rows, ry) the unbudgeted lid height of a row at slope T.
 const lidRowsNow = (Rb, H, tag) => {
   const { rows, key } = R.lidTestRows(0), o = newLidRows(H), law = newLidLaw();
-  lidLawBuild(law, key[0], key[1], key[2], key[3], (H - 1) / 2 > Rb ? Math.fround(((H - 1) / 2) / Rb) : 1);   // the rows' light takes the law's zc / cth
-  lidRowsBuild(o, law, H, key[0], key[1], Rb, (H - 1) / 2);
+  // key[0] is the stand's tilt (it keys δ); the law and the rows take the ring's own tilt, R.LID_SURF_TILT
+  lidLawBuild(law, R.LID_SURF_TILT, key[1], key[2], key[3], (H - 1) / 2 > Rb ? Math.fround(((H - 1) / 2) / Rb) : 1);   // the rows' light takes the law's zc / cth
+  lidRowsBuild(o, law, H, R.LID_SURF_TILT, key[1], Rb, (H - 1) / 2);
   for (let ry = 0; ry < H; ry++) assert.ok(o.sF[ry] === rows.sF[ry] && o.sB[ry] === rows.sB[ry] && o.q[ry] === rows.q[ry], `the renderer's lid rows (${tag}, row ${ry})`);
   for (let i = 0; i < H * 17; i++) assert.ok(o.glR[i] === rows.glR[i], `the renderer's lid rows' light (${tag}, entry ${i})`);
   o.law = law;
   return o;
 };
-// the drawn height of a row: the presentation's fade / gain k (render lidFade: back x fwd, not the slope over the keyed
-// one; Astra review 6) times the keyed rows' sB - sF
-const lidHk = (k, o, ry) => k * Math.max(0, o.sB[ry] - o.sF[ry]);
-const lidFadeC = (e, tau) => { const t = Math.max(-45 * DEG, Math.min(45 * DEG, tau)), lo = Math.min(e - 5, 15) * DEG;
-  return (1 - lidSS((t - lo) / (30 * DEG))) * (1 + 0.2 * lidSS(-t / (30 * DEG))); };
-// T = (tan τ + tan δ) · (1 − smoothstep(lo, lo + 30°, τ)) · (1 + 0.2 smoothstep(0°, 30°, −τ)), τ in ±45°, δ = min(e − τ, 75°),
-// lo = min(e − 5°, 15°) (render lidSlope)
-const lidSS = (x) => { const t = Math.max(0, Math.min(1, x)); return t * t * (3 - 2 * t); }, DEG = Math.PI / 180;
-const lidT = (e, tau) => { const t = Math.max(-45 * DEG, Math.min(45 * DEG, tau)), d = Math.min(e * DEG - t, 75 * DEG), lo = Math.min(e - 5, 15) * DEG;
-  return Math.max(1e-6, (Math.tan(t) + Math.tan(d)) * (1 - lidSS((t - lo) / (30 * DEG))) * (1 + 0.2 * lidSS(-t / (30 * DEG)))); };
-// Astra review 5 items 1 + 3: T bounded through grazing incidence (δ ≤ 75°) and continuous in τ; the back fade complete
-// by τ's clamp (45°) at every elevation; e ≤ 20 unchanged (the user's look)
-for (const e of [10, 20, 30, 45, 60, 80]) {
+// the drawn height of a row: the keyed rows' sB - sF (no presentation fade)
+const lidHk = (o, ry) => Math.max(0, o.sB[ry] - o.sF[ry]);
+// T = tan δ, δ = clamp(e − τ, LID_DMIN, 75°), τ in ±45° (render lidSlope: the pinned ring, square to the tube)
+const DEG = Math.PI / 180;
+const LID_DMIN = 2;   // render LID_DELTA_MIN, degrees
+const lidT = (e, tau) => { const t = Math.max(-45 * DEG, Math.min(45 * DEG, tau)); return Math.tan(Math.max(LID_DMIN * DEG, Math.min(e * DEG - t, 75 * DEG))); };
+// T bounded through grazing incidence (δ ≤ 75°) and continuous in τ; edge-on (δ LID_DMIN) once tipped back to e; tipped
+// forward it grows, from e = 0 too
+for (const e of [0, 10, 20, 30, 45, 60, 80]) {
   const p = { ...base, vertical: true, viewElevation: e };
   let prev = null, worst = 0, peak = 0;
   for (let q = -900; q <= 900; q++) {
     const T = R.lidSlope(p, q * 0.05 * DEG);
-    assert.ok(Number.isFinite(T) && T > 0 && T <= 1.2 * (1 + Math.tan(75 * DEG)) + 1e-4, `lid slope bounded (e ${e}, tau ${q * 0.05}: ${T})`);
+    assert.ok(Number.isFinite(T) && T > 0 && T <= Math.tan(75 * DEG) + 1e-4, `lid slope bounded (e ${e}, tau ${q * 0.05}: ${T})`);
     assert.ok(Math.abs(T - lidT(e, q * 0.05 * DEG)) < 1e-4 * Math.max(1, T), `lid slope law (e ${e}, tau ${q * 0.05}: ${T} vs ${lidT(e, q * 0.05 * DEG)})`);
-    if (prev !== null) worst = Math.max(worst, Math.abs(T - prev));   // steepest smooth step 1.2 (sec² 45° + sec² 75°) 0.05° ≈ 0.017; the singularity jumped 6872
+    if (prev !== null) worst = Math.max(worst, Math.abs(T - prev));   // steepest step sec² 75° 0.05° ≈ 0.013
     prev = T; peak = Math.max(peak, T);
   }
   assert.ok(worst < 0.03, `lid slope jumps in a 0.05 deg step (e ${e}: ${worst})`);
-  assert.equal(R.lidSlope(p, 45 * DEG), Math.fround(1e-6), `lid faded out by tau's clamp (e ${e})`);
-  assert.equal(R.lidSlope(p, 60 * DEG), Math.fround(1e-6), `lid faded out past tau's clamp (e ${e})`);
+  const edge = Math.fround(Math.tan(Math.fround(LID_DMIN * Math.fround(Math.fround(Math.PI) / 180))));
+  if (e <= 45) assert.equal(R.lidSlope(p, e * DEG), edge, `lid edge-on at tau = e (e ${e})`);
+  if (e <= 44) assert.equal(R.lidSlope(p, 60 * DEG), edge, `lid edge-on past tau's clamp (e ${e})`);
+  if (e <= 55) assert.ok(R.lidSlope(p, -20 * DEG) > R.lidSlope(p, 0) + 0.1, `lid grows tipped forward (e ${e})`);   // (past 55 the 75 deg graze bound)
+  assert.ok(R.lidSlope({ ...p, vertical: false }, -20 * DEG) === 0, `no lid off vertical (e ${e})`);
 }
-const lidOff = render('lid-off-ref', lidBase), lidZero = render('lid-off-0', { ...lidBase, viewElevation: 0 }, { backTilt: 0.3 });
-assert.equal(delta(lidOff, lidZero), 0, 'viewElevation 0 must be the side view exactly');
+const lidOff = render('lid-off-ref', { ...lidBase, vertical: false }), lidNoV = render('lid-off-0', { ...lidBase, vertical: false, viewElevation: 30 }, { backTilt: 0.3 });
+assert.equal(delta(lidOff, lidNoV), 0, 'off vertical the lid must be the side view exactly');
 let lidScenes = 0;
-for (const e of [10, 20, 30, 60]) for (const backTilt of [-0.6, -0.3, 0, 0.26, 0.6, 0.785, 1.2]) for (const acrossTilt of [0, 0.6, -0.6]) for (const fillTarget of [0.03, 0.5, 0.97]) {
+for (const e of [0, 10, 20, 30, 60]) for (const backTilt of [-0.6, -0.3, 0, 0.26, 0.6, 0.785, 1.2]) for (const acrossTilt of [0, 0.6, -0.6]) for (const fillTarget of [0.03, 0.5, 0.97]) {
   const changes = { ...lidBase, viewElevation: e }, state = { backTilt, acrossTilt, fillTarget };
   const tag = JSON.stringify({ e, ...state }), p = { ...base, ...changes }, H = R.tubeLayout(p).H, Rb = (H - 1) / 2 - p.glassWall;
   // the side view of the same state: its time-edge profile at the centre row is the edge centre xe
-  render('lid-geom-side', { ...changes, viewElevation: 0 }, state); jobs.pop();
+  render('lid-geom-side', { ...changes, vertical: false }, state); jobs.pop();
   const side = R.markBounds[0].band.xm[0][30];
   const f = render(`lid-${e}-${backTilt}-${acrossTilt}-${fillTarget}`, changes, state);
   if (!(e === 20 || e === 60) || acrossTilt < 0) jobs.pop();   // parity on a subset (the native side builds every job)
@@ -457,23 +457,23 @@ for (const e of [10, 20, 30, 60]) for (const backTilt of [-0.6, -0.3, 0, 0.26, 0
   assert.ok(b.lid, `lid flag (${tag})`);
   // the full lid where the column has room for it (mid fill: far from the home end and the end glass); budgeted (never
   // taller) at the ends of the fill range
-  const full = fillTarget === 0.5 && lidHk(lidFadeC(e, backTilt), rw, 30) < side - 1;   // (a tall lid at e 60 tipped forward meets the home end: budgeted)
+  const full = fillTarget === 0.5 && lidHk(rw, 30) < side - 1;   // (a tall lid at e 60 tipped forward meets the home end: budgeted)
   if (acrossTilt === 0) {
     assert.ok(Math.abs(b.xm[0][30] + b.w[0][30] - side) < 1e-3, `back apex at the time edge (${tag}: ${b.xm[0][30] + b.w[0][30]} vs ${side})`);
-    if (full) assert.ok(Math.abs(b.w[0][30] - lidHk(lidFadeC(e, backTilt), rw, 30)) < 1e-3, `lid height k (sB - sF) at the centre (${tag}: ${b.w[0][30]} vs ${lidHk(lidFadeC(e, backTilt), rw, 30)})`);
+    if (full) assert.ok(Math.abs(b.w[0][30] - lidHk(rw, 30)) < 1e-3, `lid height sB - sF at the centre (${tag}: ${b.w[0][30]} vs ${lidHk(rw, 30)})`);
   }
   for (let ry = 0; ry < H; ry++) {
     const dy = ry - 30, w = b.w[0][ry];
     assert.ok(Number.isFinite(b.xm[0][ry]) && w >= 0, `finite lid (${tag}, row ${ry})`);
     if (Math.abs(dy) >= Rb) assert.equal(w, 0, `lid closed past the bore (${tag}, row ${ry})`);
-    else if (w > 0 && full) assert.ok(Math.abs(w - lidHk(lidFadeC(e, backTilt), rw, ry)) < 1e-3, `lid height per row k (sB - sF) (${tag}, row ${ry}: ${w} vs ${lidHk(lidFadeC(e, backTilt), rw, ry)})`);
-    else if (w > 0) assert.ok(w <= lidHk(lidFadeC(e, backTilt), rw, ry) + 1e-3, `lid no taller than its rows (${tag}, row ${ry})`);
+    else if (w > 0 && full) assert.ok(Math.abs(w - lidHk(rw, ry)) < 1e-3, `lid height per row sB - sF (${tag}, row ${ry}: ${w} vs ${lidHk(rw, ry)})`);
+    else if (w > 0) assert.ok(w <= lidHk(rw, ry) + 1e-3, `lid no taller than its rows (${tag}, row ${ry})`);
   }
   // past the bore the body's edge is the front line carried outward: on a full lid with the column straight across
-  // (acrossTilt 0), the first row past the bore continues the last lid row's front line by k (sF - sF) of the rows
+  // (acrossTilt 0), the first row past the bore continues the last lid row's front line by sF - sF of the rows
   if (full && acrossTilt === 0) for (const [i, j] of [[Math.ceil(30 + Rb), Math.ceil(30 + Rb) - 1], [Math.floor(30 - Rb), Math.floor(30 - Rb) + 1]]) {
     if (i < 0 || i >= H) continue;
-    const want = T / rw.tg * (rw.sF[i] - rw.sF[j]), got = b.xm[0][i] - b.xm[0][j];
+    const want = rw.sF[i] - rw.sF[j], got = b.xm[0][i] - b.xm[0][j];
     assert.ok(Math.abs(got - want) < 0.75, `the front line carried past the bore (${tag}, rows ${j} -> ${i}: ${got.toFixed(3)} vs ${want.toFixed(3)})`);
   }
   // nothing drawn past the back line (or the body's soft edge, edgeSoft / 2, where the lid is closed) + 1 px but the bare tube
@@ -502,13 +502,13 @@ for (const fillT of [0, 0.5]) for (const e of [20, 30]) {
   // ticks 30 px wide from one wall (the hours ladder's pitch is ~45 px: no overlaps, each pixel a mark at most once)
   const scene = { ...markScene, ...lidBase, viewElevation: e, surfaceFill: fillT, surfaceRim: 0, surfaceBlick: 0, tickMinorWidthH: 30, tickMajorWidthH: 30, tickPosH: 0 };
   const tag = `e ${e}, surfaceFill ${fillT}`, sfx = fillT ? `-fill${fillT}` : '';
-  const f = render(`lid-marks-${e}${sfx}`, scene, { backTilt: 0.26 }), b = R.markBounds[0].band, xm = b.xm[0][30], w = b.w[0][30], hw = b.hw;
+  const f = render(`lid-marks-${e}${sfx}`, scene, { backTilt: 0 }), b = R.markBounds[0].band, xm = b.xm[0][30], w = b.w[0][30], hw = b.hw;
   // (through the surface a column shows the rear wall moved along the tube: destination x the source x - round(off / 16),
   // the ticks' mapping (render tickLidSpan); the dry frame has no lid, so its mark is read at the source column)
   const offF = Int16Array.from(R.lidOffTest()), srcX = (x) => x - ((offF[x] + 8) >> 4);
-  const g = render(`lid-marks-noticks-${e}${sfx}`, { ...scene, ticksH: false }, { backTilt: 0.26 });
+  const g = render(`lid-marks-noticks-${e}${sfx}`, { ...scene, ticksH: false }, { backTilt: 0 });
   // dry past the body: a band below visible opacity (strokeA < 1/255: no lid layers; surfaceBand 0 has no lid at all)
-  const d = render('lid-marks-dry', { ...scene, surfaceBand: 0.002 }, { backTilt: 0.26 }); jobs.pop();
+  const d = render('lid-marks-dry', { ...scene, surfaceBand: 0.002 }, { backTilt: 0 }); jobs.pop();
   const at = (fr, x) => fr[30 * 536 + x];
   // the lid's depth, independently of the renderer: 1 + LID_DENS x stroke opacity x surfaceFill
   const densT = 1 + LID_DENS_T * Math.min(1, 1.6 * { ...base, ...scene }.surfaceBand) * Math.max(0, Math.min(1, fillT));
@@ -538,7 +538,7 @@ for (const fillT of [0, 0.5]) for (const e of [20, 30]) {
   if (fillT > 0) console.log(`Desk-view lid marks (${tag}): lidDens ${b.lidDens}, ${n} mark px under the lid, ${deep} where the depth moves the mark by > 40/255`);
   if (fillT > 0) assert.ok(deep >= 1, `test scene must show the lid's depth (${tag}: ${deep} px where it moves the mark by more than twice the tolerance)`);
   if (fillT > 0) continue;
-  const r = render(`lid-marks-rim-${e}`, { ...scene, surfaceRim: 1 }, { backTilt: 0.26 }), rn = render(`lid-marks-rim-noticks-${e}`, { ...scene, surfaceRim: 1, ticksH: false }, { backTilt: 0.26 });
+  const r = render(`lid-marks-rim-${e}`, { ...scene, surfaceRim: 1 }, { backTilt: 0 }), rn = render(`lid-marks-rim-noticks-${e}`, { ...scene, surfaceRim: 1, ticksH: false }, { backTilt: 0 });
   const fl = Math.floor(xm);   // the pixel the front line crosses
   assert.ok(delta([at(r, fl)], [at(rn, fl)]) < delta([at(rn, fl)], [black]), `front rim kept over a black mark (e ${e})`);
 }
@@ -566,12 +566,12 @@ for (const fillT of [0, 0.5]) for (const e of [20, 30]) {
   for (const tw of [2, 3]) for (const e of [19, 25, 30, 40, 50]) {
     const scW = { ...sc, viewElevation: e, tickMinorWidthH: tw, tickMajorWidthH: tw };
     // dry: the front line far below the tick
-    const dry = runsOf(render('lid-tickw-dry', scW, { backTilt: 0.26, fillPos: -120 }), render('lid-tickw-dry-n', { ...scW, ticksH: false }, { backTilt: 0.26, fillPos: -120 }));
+    const dry = runsOf(render('lid-tickw-dry', scW, { backTilt: 0, fillPos: -120 }), render('lid-tickw-dry-n', { ...scW, ticksH: false }, { backTilt: 0, fillPos: -120 }));
     jobs.pop(); jobs.pop();
     assert.ok(dry.length === 1 && dry[0] === tw, `tick sweep: the dry tick is one ${tw} px run (e ${e}: ${dry})`);
     let worst = 0, worstAt = '', most = 0, mostAt = '', under = 0;
     for (let q = -20; q <= 160; q++) {   // the front line (268 + fillPos - the lid's height) from ~0.4 lid heights over the tick to 25 px past it
-      const st = { backTilt: 0.26, fillPos: q * 0.5 };
+      const st = { backTilt: 0, fillPos: q * 0.5 };
       const f = render('lid-tickw', scW, st), off = R.lidOffTest(); let onTick = false;
       for (let x = XC - 22; x <= XC + 22; x++) if (off[x] !== 0) onTick = true;
       const g = render('lid-tickw-n', { ...scW, ticksH: false }, st);
@@ -586,7 +586,7 @@ for (const fillT of [0, 0.5]) for (const e of [20, 30]) {
     assert.ok(under >= 20, `tick sweep: the lid's offsets reach the tick (e ${e}, w ${tw}: ${under} frames)`);
     assert.ok(worst <= 1.5 * tw, `tick sweep: a ${tw} px tick drawn as a ${worst} px run under the lid's front line (e ${e}, ${worstAt})`);
     assert.ok(most <= TICK_RUNS_MAX_T, `tick sweep: ${most} runs drawn, more than ${TICK_RUNS_MAX_T} (e ${e}, w ${tw}, ${mostAt})`);
-    if (tw === 3) render(`lid-tickw-${e}`, scW, { backTilt: 0.26, fillPos: 0.6 * { 19: 17.5, 25: 23.1, 30: 27.9, 40: 38.2, 50: 50.4 }[e] + 12 });   // native parity: the tick ~12 px below the front line
+    if (tw === 3) render(`lid-tickw-${e}`, scW, { backTilt: 0, fillPos: 0.6 * { 19: 17.5, 25: 23.1, 30: 27.9, 40: 38.2, 50: 50.4 }[e] + 12 });   // native parity: the tick ~12 px below the front line
   }
   assert.ok(twoRuns >= 10, `tick sweep: the fold must show the tick twice somewhere (${twoRuns} frames with two runs)`);
   assert.ok(!R.tickRunOverflow || R.tickRunOverflow() === over0, `tick sweep: a tick had more runs than TICK_RUNS_MAX (${R.tickRunOverflow && R.tickRunOverflow() - over0})`);
@@ -601,7 +601,7 @@ for (const fillT of [0, 0.5]) for (const e of [20, 30]) {
 const LID_WARP_W26_T = 26;
 for (const e of [20, 30]) {
   const scene = { ...markScene, ...lidBase, viewElevation: e, surfaceFill: 0, surfaceRim: 0, surfaceBlick: 0, tickMinorWidthH: 30, tickMajorWidthH: 30, tickPosH: 0 };
-  render(`lid-share-${e}`, scene, { backTilt: 0.26 }); jobs.pop();
+  render(`lid-share-${e}`, scene, { backTilt: 0 }); jobs.pop();
   const b = R.markBounds[0], w = b.band.w[0], H = R.tubeLayout({ ...base, ...scene }).H, share = R.wetShareTest();
   assert.ok(b.band && b.band.lid, `lid share scene draws its lid (e ${e})`);
   const nL = new Int32Array(536), cov = new Float32Array(536);
@@ -624,7 +624,7 @@ for (const e of [20, 30]) {
   assert.ok(moved >= 8, `the lid changes the share of the columns it covers (e ${e}: ${moved} columns)`);
   // the offsets: rebuilt from the renderer's key (its law's dS), the fade k, the bore r = Rb
   const Rb = (H - 1) / 2 - { ...base, ...scene }.glassWall, law = lidRowsNow(Rb, H, `share ${e}`).law, F = Math.fround;
-  const k = lidFadeC(e, 0.26), off = R.lidOffTest(), xmC = b.hi[30], wC = w[30];
+  const k = 1, off = R.lidOffTest(), xmC = b.hi[30], wC = w[30];
   const at = (tab, u) => { const v = F(Math.max(0, Math.min(1, u)) * 32), i = Math.min(31, Math.trunc(v)), f = F(v - i); return F(tab[i] + F(F(tab[i + 1] - tab[i]) * f)); };
   let offN = 0, offMax = 0, offWorst = 0;
   for (let x = 0; x < 536; x++) {
@@ -663,14 +663,14 @@ for (const e of [20, 30]) {
   // (a re-key of tau, 1/1024 rad, reshapes the keyed rows: at e 0.05 deg the lid is a few tenths of a px there; the same
   // bound as the e 20 sweep below)
   assert.ok(sw <= 17, `tau sweep at e 0.05 deg (-31..-29 deg, 0.002 deg steps): a frame step of ${sw}/255 at ${swAt}`);
-  // e down to 0+ in 0.001 deg steps (0.3 .. 0.001 deg) at two tilts: the lid shrinks continuously to its e -> 0 shape
-  // (viewElevation 0 itself is the side view, off by design)
+  // e down to 0 in 0.001 deg steps (0.3 .. 0 deg) at two tilts: the lid shrinks continuously to its e = 0 shape (on: the
+  // pinned ring, grown tipped forward, edge-on at 13)
   let ew = 0, ewAt = '', wEnd = [];
-  for (const tau of [-30, 13]) { let pe = null; for (let i = 300; i >= 1; i--) { const e = i * 0.001, f = render('astra6-e', { ...sc, viewElevation: e }, { ...st, backTilt: tau * DEG }); jobs.pop();
+  for (const tau of [-30, 13]) { let pe = null; for (let i = 300; i >= 0; i--) { const e = i * 0.001, f = render('astra6-e', { ...sc, viewElevation: e }, { ...st, backTilt: tau * DEG }); jobs.pop();
     if (pe) { const d = delta(pe, f); if (d > ew) { ew = d; ewAt = `tau ${tau}, e ${e.toFixed(3)}`; } } pe = f; }
     wEnd.push(Math.max(...R.markBounds[0].band.w[0]).toFixed(3)); }
-  assert.ok(ew <= 17, `e -> 0+ (0.3 .. 0.001 deg in 0.001 deg at tau -30 / 13): a frame step of ${ew}/255 at ${ewAt}`);
-  console.log(`Astra review 6 scenario (e 0.05 deg, tau -29.964 -> -29.963): ${n6} px changed, up to ${d6.toFixed(2)}/255 (was 548 px, 65.8/255); tau sweep -31..-29 deg in 0.002 deg: <= ${sw.toFixed(2)}/255 a step (at ${swAt}); e 0.3 .. 0.001 deg in 0.001 deg at tau -30 / 13: <= ${ew.toFixed(2)}/255 a step (at ${ewAt}), the tallest lid row at e 0.001: ${wEnd.join(' / ')} px.`);
+  assert.ok(ew <= 17, `e -> 0 (0.3 .. 0 deg in 0.001 deg at tau -30 / 13): a frame step of ${ew}/255 at ${ewAt}`);
+  console.log(`Astra review 6 scenario (e 0.05 deg, tau -29.964 -> -29.963): ${n6} px changed, up to ${d6.toFixed(2)}/255 (was 548 px, 65.8/255); tau sweep -31..-29 deg in 0.002 deg: <= ${sw.toFixed(2)}/255 a step (at ${swAt}); e 0.3 .. 0 deg in 0.001 deg at tau -30 / 13: <= ${ew.toFixed(2)}/255 a step (at ${ewAt}), the tallest lid row at e 0: ${wEnd.join(' / ')} px.`);
 }
 // Astra review 7 (two mediums): the along-tube offsets of rear marks under the lid move continuously. (1) Near a grazing
 // refracted ray the law's dS fades out (was: 0 -> the clamp, column 255 0 -> 19.3 px for 0.01 deg at e 20, tau -43.6);
@@ -711,11 +711,12 @@ for (const e of [20, 30]) {
     let m = 0; for (let x = 0; x < 536; x++) m = Math.max(m, delta([f1[ry * 536 + x]], [f0[ry * 536 + x]]));
     lit[ry < yc ? 0 : 1] = Math.max(lit[ry < yc ? 0 : 1], m);
   }
-  // the light follows the lid's size (lidFade): tipped back to 30 deg (fade 0.5) the light is about half (both to the native parity)
+  // the light follows the lid's size (min(1, T / tan 10°)): at e 22 the stand's 13 deg leaves δ 9° (0.9), tipped back to 30 deg
+  // the lid is edge-on (δ 2°: 0.2), the light about a fifth to a third (both to the native parity)
   const g1 = render('lid-sides-blick-30', { ...sc, surfaceBlick: 1 }, { backTilt: 30 * DEG }), g0 = render('lid-sides-none-30', { ...sc, surfaceBlick: 0 }, { backTilt: 30 * DEG });
   let m13 = 0, m30 = 0; for (let i = 0; i < f1.length; i++) { m13 = Math.max(m13, delta([f1[i]], [f0[i]])); m30 = Math.max(m30, delta([g1[i]], [g0[i]])); }
-  assert.ok(m30 < 0.75 * m13 && m30 > 0.2 * m13, `the light fades with the lid's size (tau 13: ${m13.toFixed(1)}, tau 30: ${m30.toFixed(1)})`);
-  console.log(`Desk-view lid light by its size: the largest light ${m13.toFixed(1)}/255 at tau 13, ${m30.toFixed(1)}/255 at tau 30 (lidFade 0.5)`);
+  assert.ok(m30 < 0.4 * m13 && m30 > 0.03 * m13, `the light fades with the lid's size (tau 13: ${m13.toFixed(1)}, tau 30: ${m30.toFixed(1)})`);
+  console.log(`Desk-view lid light by its size: the largest light ${m13.toFixed(1)}/255 at tau 13, ${m30.toFixed(1)}/255 at tau 30 (edge-on: 0.2 of the light)`);
   assert.ok(lit[0] >= 30 && lit[1] >= 30, `the lid lit toward both walls (${lit.map((v) => v.toFixed(1)).join(' / ')}/255)`);
   console.log(`Desk-view lid sides: the light toward the walls ${lit.map((v) => v.toFixed(1)).join(' / ')}/255 (surfaceBlick 1 vs 0)`);
 }
@@ -780,7 +781,7 @@ for (const backTilt of [0, 0.26, 0.6]) for (const e of [20, 60]) {
 }
 for (const cap of [-4, 4]) for (const fillVel of [0, 10, -10]) {
   const state = { backTilt: 0.26, cap, fillVel };
-  render('lid-cap-side', { ...lidBase, viewElevation: 0 }, state); jobs.pop();
+  render('lid-cap-side', { ...lidBase, vertical: false }, state); jobs.pop();
   const side = R.markBounds[0].band ? R.markBounds[0].band.xm[0][30] : NaN;
   const { b } = lidCheck(`cap${cap}-${fillVel}`, {}, state);
   if (cap > 0 || fillVel !== 0) jobs.pop();
@@ -792,7 +793,7 @@ for (const cap of [-4, 4]) for (const fillVel of [0, 10, -10]) {
   const e = 20, Rb = (R.tubeLayout({ ...base, ...lidBase }).H - 1) / 2 - base.glassWall, rows = [];
   for (const deg of [-30, -10, 0, 13, e + 10, e + 20, e + 35]) {
     render(`lid-tau-${deg}`, { ...lidBase, viewElevation: e }, { backTilt: deg * DEG });
-    const H = R.tubeLayout({ ...base, ...lidBase }).H, w = R.markBounds[0].band.w[0][30], T = lidT(e, deg * DEG), wT = lidHk(lidFadeC(e, deg * DEG), lidRowsNow(Rb, H, `tau ${deg}`), 30);
+    const H = R.tubeLayout({ ...base, ...lidBase }).H, w = R.markBounds[0].band.w[0][30], T = lidT(e, deg * DEG), wT = lidHk(lidRowsNow(Rb, H, `tau ${deg}`), 30);
     assert.ok(Math.abs(w - wT) < 1e-3, `lid height at tau ${deg} deg: ${w} vs ${wT}`);
     rows.push(`${deg}° T ${T.toFixed(4)} (${w.toFixed(2)} px)`);
   }
@@ -802,7 +803,7 @@ for (const cap of [-4, 4]) for (const fillVel of [0, 10, -10]) {
   let prev = null, prevW = null, prevXm = null, worstW = 0, worstD = 0, worstAt = 0, worstPx = null;
   for (let q = -900; q <= 900; q++) {   // 0.05 deg steps: the height follows T(tau) exactly, each frame within a rounding step of the last
     const tau = q * 0.05 * DEG, f = render('lid-sweep', { ...lidBase, viewElevation: e }, { backTilt: tau }); jobs.pop();
-    const H = R.tubeLayout({ ...base, ...lidBase }).H, w = R.markBounds[0].band.w[0][30], wT = lidHk(lidFadeC(e, tau), lidRowsNow(Rb, H, `sweep ${q}`), 30);   // a lid under 1/255 opacity draws nothing (render lid())
+    const H = R.tubeLayout({ ...base, ...lidBase }).H, w = R.markBounds[0].band.w[0][30], wT = lidHk(lidRowsNow(Rb, H, `sweep ${q}`), 30);   // a lid under 1/255 opacity draws nothing (render lid())
     const wX = Math.min(1, 1.6 * { ...base, ...lidBase }.surfaceBand) * Math.min(1, wT) < 1 / 255 ? 0 : wT;
     assert.ok(Math.abs(w - wX) < 1e-3, `lid height off T(tau) at ${(tau / DEG).toFixed(2)} deg: ${w} vs ${wX}`);
     const xmNow = Float32Array.from(R.markBounds[0].band.xm[0]);
@@ -814,7 +815,7 @@ for (const cap of [-4, 4]) for (const fillVel of [0, 10, -10]) {
     prev = f; prevW = w; prevXm = xmNow;
   }
   assert.ok(worstD <= 17, `lid frame jumps while tau sweeps: ${worstD}/255 (past the front line's sweep) in a 0.05 deg step moving the lid <= 0.2 px, at ${worstAt.toFixed(2)} deg, px ${worstPx}`);
-  console.log(`Desk-view lid tilt (e ${e}): ${rows.join(', ')}; sweep -45..45 deg in 0.05 deg: height = k (sB - sF) throughout, worst step ${worstW.toFixed(3)} px, frame step <= ${worstD.toFixed(2)}/255 where the lid moves <= 0.2 px (at ${worstAt.toFixed(2)} deg, px ${worstPx}).`);
+  console.log(`Desk-view lid tilt (e ${e}): ${rows.join(', ')}; sweep -45..45 deg in 0.05 deg: height = sB - sF throughout, worst step ${worstW.toFixed(3)} px, frame step <= ${worstD.toFixed(2)}/255 where the lid moves <= 0.2 px (at ${worstAt.toFixed(2)} deg, px ${worstPx}).`);
 }
 console.log(`Desk-view lid budget: ${lidBudget} scenes (short slugs, empty / full / closed, remaining, +-cap still and moving) passed.`);
 // parity scenes: the user's look ingredients (light back, see-through wash, blick, bitmap rear digits, residue, a receding

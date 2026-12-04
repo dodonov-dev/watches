@@ -16,7 +16,8 @@ front line, a popping one), renders again and dumps them (FIZZ lines); render-re
 maths; the masks round a round bubble's x to 1/4 px, a known approximation: its build is printed as information). Control: the native side built with -DFIZZ_MENISCUS_OFF (the foam's squash and its
 light through the surface off) must differ beyond the tolerance where the lid is steep enough to squash (e >= 15 deg).
 Floating foam (fizzFloat, --foam-float, default 0 220; docs/fizz-meniscus/brief-impl2.md): fizzFloat 0's native dump
-(analytic and masks) equals --foam-ref's (d438da4, built from git archive with the same harness) byte for byte; each
+(analytic and masks) equals --foam-ref's (a revision built from git archive with the same harness; default none: the
+pinned-ring lid law changed every lid after d438da4, and the fixture's viewElevation 10 -> 25 keeps its lid) byte for byte; each
 value's replay vs native within the tolerance; control: fizzFloat > 0 differs from 0 beyond it. The arrival sweep
 (--sweep, default 440: one bubble of the largest class on the hours lid, x_target - dx r for dx 1.2 .. 0, act 0 -> 1;
 -DFOAM_SWEEP) replays within the tolerance frame by frame; --save / --sweep-save write the canvases.
@@ -270,7 +271,7 @@ def main():
     ap.add_argument('--sweep', type=float, nargs='*', default=[440], help='fizzFloat values of the arrival sweep (one bubble of the largest class, x_target - dx r for dx 1.2 .. 0: act 0 -> 1), replay vs native each frame')
     ap.add_argument('--sweep-save', default=None, help='a directory: the sweep\'s frames (native, sim) as PNGs')
     ap.add_argument('--foam-set', action='append', default=[], metavar='NAME=VALUE', help='a param over the fixture for the foam scene and the sweeps (repeatable; no --foam-ref comparison then)')
-    ap.add_argument('--foam-ref', default='d438da4', help='a revision whose native foam scene fizzFloat 0 must equal byte for byte (its firmware/ and spec/ built alike; \'\': none)')
+    ap.add_argument('--foam-ref', default='', help='a revision whose native foam scene fizzFloat 0 must equal byte for byte (its firmware/ and spec/ built alike; \'\': none)')
     ap.add_argument('fixture', nargs='?', default=str(ROOT / 'firmware/tools/testdata/tilted-fizz-board-look-lid.json'))
     a = ap.parse_args()
     foamSet = {k: json.loads(v) for k, v in (x.split('=', 1) for x in a.foam_set)}
