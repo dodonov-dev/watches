@@ -1541,7 +1541,7 @@ struct FizzBody { float y, z; uint8_t contact, rsv[3]; };
 static_assert(sizeof(FizzBody) == 12, "FizzBody: 12 B a slot");
 // Desk view (docs/tilted-fizz-deskview.md "Fizz"): the time edge's endpoint rule under the lid, derived from the frame's
 // T, tau, delta (fizzLidOf; drawTube publishes them with fizzSurf / strokeR). on: the lid is drawn (T > 0, vertical,
-// viewElevation > 0, not mirrored); R the un-eroded bore radius; pf (signed; lid_law.h lidFoamPf: the bubble seen through
+// not mirrored); R the un-eroded bore radius; pf (signed; lid_law.h lidFoamPf: the bubble seen through
 // the flat surface, the round disc halfway between its image's centre and top), the rim's protrusion P = r pf over the
 // level line at the bubble centre's depth (delta <= LID_DELTA_MAX); tanT = tan tau, the level plane's slope (the drift's
 // sigma_z = -tanT). Off: the band rule.
@@ -5513,52 +5513,32 @@ inline float Tube::wallXL(int ry, float xs, float tanA, const CapShape &c) const
   const float yc = (H - 1) / 2.0f;
   return xs + fmn(1, xs / 8) * (tanA * (ry - yc) - c.k * wallCap(ry, c));
 }
-// Desk view (sim lidSlope, docs/tilted-fizz-deskview.md): the lid's slope T = tan tau + tan(e - tau), tau = the stand's
-// back tilt (TubeState.backTilt), e = viewElevation; 0 = off (landscape, or viewElevation 0).
-// lidAngles: tau clamped to poseBackTilt's range (t) and delta = e - t, the view's elevation above the screen normal,
-// at most LID_DELTA_MAX: tipped forward past e - 75 deg the eye would graze the glass (tan delta -> inf at 90 deg: T and
-// the fizz's 1 / cos delta blow up); bounded there, continuous in tau, used by T and the fizz alike (fizzLidOf).
+// Desk view (sim lidSlope, docs/tilted-fizz-deskview.md "Pinned ring"): the contact ring stays square to the tube (Bond
+// number 0.1-0.7, its lean inside the contact-angle hysteresis), so the lid's slope is T = tan delta, delta = e - tau the
+// eye above the ring's plane, tau = the stand's back tilt (TubeState.backTilt), e = viewElevation: tipped forward the lid
+// grows (from e = 0 too), tipped back it closes to edge-on at tau = e; 0 = off (landscape). The law, the rows, the fizz
+// and the foam take the surface plane's tilt in the tube, LID_SURF_TILT (the ring's: 0), and delta.
+#define LID_SURF_TILT 0.0f
+// The lid's light follows its size (sim LID_LIGHT_T): min(1, T / LID_LIGHT_T), full from a 10 deg view onto the ring.
+#define LID_LIGHT_T 0.17632698f
+// lidAngles: tau clamped to poseBackTilt's range (t, the law's pose key) and delta = lidDeltaOf(t).
+#define LID_DELTA_MIN 2.0f
 #define LID_DELTA_MAX 75.0f
-// delta for a tilt t: the eye's elevation e (not keyed: a positive e stays positive) less t, at most LID_DELTA_MAX (sim
-// lidDeltaOf): the law and the rows take it for the keyed t (Astra review 6: keyed independently, t and delta could cancel
-// to a zero slope at a small positive e).
+// delta for a tilt t: e - t in [LID_DELTA_MIN, LID_DELTA_MAX] (sim lidDeltaOf): tipped back past e the lid is held
+// edge-on (delta 2 deg: a ~1 px line; thinner is all rounding, and no division by a zero slope); tipped forward past e - 75 deg the eye would graze the
+// glass (tan delta -> inf at 90 deg). Continuous in t; the law and the rows take it for the keyed t.
 static inline float lidDeltaOf(const Params &p, float t) {
   const float rad = (float)M_PI / 180, e = fmn(80, p.viewElevation) * rad;
-  return fmn(e - t, LID_DELTA_MAX * rad);
+  return fmx(LID_DELTA_MIN * rad, fmn(e - t, LID_DELTA_MAX * rad));
 }
 static inline void lidAngles(const Params &p, float tau, float &t, float &d) {
   const float rad = (float)M_PI / 180, hi = BACK_TILT_MAX_DEG * rad;
   t = fmn(hi, fmx(-hi, tau)); d = lidDeltaOf(p, t);   // poseBackTilt's range (signed: < 0 forward)
 }
-// The viewing angle is unknown: the lid assumes the eye at viewElevation e and scales with the stand's tilt tau (sim
-// lidSlope): far back the eye sits below the screen normal and looks along the tube's end, the capillary-held end
-// meniscus edge-on, so the lid fades out, 1 - smoothstep(lo, lo + LID_BACK_FADE_W, tau), lo = min(e + LID_BACK_FADE0,
-// BACK_TILT_MAX_DEG - LID_BACK_FADE_W): the fade ends by tau's clamp (e > 20: it would stop part-way, a lid left face up);
-// e <= 20 (the user's look): lo = e + LID_BACK_FADE0 as before, bit for bit (the branch is picked in degrees);
-// tipped forward (the user tilts it to look in) it grows, 1 + LID_FWD_GAIN smoothstep(0, LID_FWD_FULL, -tau).
-#define LID_BACK_FADE0 -5.0f
-#define LID_BACK_FADE_W 30.0f
-#define LID_FWD_GAIN 0.2f
-#define LID_FWD_FULL 30.0f
-static inline float lidSmooth(float x) { const float t = clampf(x, 0, 1); return t * t * (3 - 2 * t); }
-// The presentation's fade and gain (back x fwd, in [0, 1.2]; sim lidFade): the drawn lid is the keyed pose's rows times
-// this (lidK), never divided by a keyed slope.
-static inline void lidFadeTerms(const Params &p, float tau, float &t, float &d, float &back, float &fwd) {
-  const float rad = (float)M_PI / 180, e = fmn(80, p.viewElevation) * rad;
-  lidAngles(p, tau, t, d);
-  const float loMax = BACK_TILT_MAX_DEG - LID_BACK_FADE_W, lo = fmn(80, p.viewElevation) + LID_BACK_FADE0 <= loMax ? e + LID_BACK_FADE0 * rad : loMax * rad;
-  back = 1 - lidSmooth((t - lo) * (1 / (LID_BACK_FADE_W * rad)));
-  fwd = 1 + LID_FWD_GAIN * lidSmooth(-t * (1 / (LID_FWD_FULL * rad)));
-}
 static inline float lidSlope(const Params &p, float tau) {
-  if (!p.vertical || !(p.viewElevation > 0)) return 0;
-  float t, d, back, fwd; lidFadeTerms(p, tau, t, d, back, fwd);
-  const float geo = tanf(t) + tanf(d);
-  return fmx(1e-6f, geo * back * fwd);   // on stays on (a faded lid is a flat line, not the side view's band: no jump)
-}
-static inline float lidFade(const Params &p, float tau) {
-  float t, d, back, fwd; lidFadeTerms(p, tau, t, d, back, fwd);
-  return back * fwd;
+  if (!p.vertical) return 0;
+  float t, d; lidAngles(p, tau, t, d);
+  return tanf(d);
 }
 
 
@@ -5942,35 +5922,37 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
   // apex at xe. The lid (back line - front line) is budgeted: the back line never behind the home profile and the lid
   // only what is left between them, so home <= front <= back on every row, a zero-width row too (a short slug under a
   // tall lid: its edge rows sit home = front = back), and shrinking to nothing as the time edge closes against the end glass (fizzExposed: xe
-  // >= L - 0.5), over 2 R tan tau of fill: the fill over which the level plane meets the glass (at least 1 px).
+  // >= L - 0.5), over 1 px of fill: the square ring meets the glass all at once.
   const float lidT = mir || !(hasLiquid && p.surfaceBand > 0) ? 0.0f : lidSlope(p, st.backTilt), lidR = rc.boreR, lidYc = (H - 1) / 2.0f;   // only where the band is drawn
-  float lidTau = 0, lidDelta = 0, lidEnd = 1;
-  if (lidT > 0) { lidAngles(p, st.backTilt, lidTau, lidDelta); lidEnd = clampf((L - 0.5f - xe) / fmx(1, 2 * lidR * fabsf(tanf(lidTau))), 0, 1); }
+  float lidStand = 0, lidDelta = 0, lidEnd = 1;   // the stand keys the law; the surface's own tilt is LID_SURF_TILT
+  const float lidTau = LID_SURF_TILT;
+  if (lidT > 0) { lidAngles(p, st.backTilt, lidStand, lidDelta); lidEnd = clampf(L - 0.5f - xe, 0, 1); }   // the square ring meets the end glass all at once
   fizzLidT = lidT; fizzLidTau = lidT > 0 ? lidTau : 0; fizzLidDelta = lidT > 0 ? lidDelta : 0;   // the stepper's lid inputs (with strokeR)
   { LidFoam lf; lid = fizzLidOf(fizzLidT, fizzLidTau, fizzLidDelta, boreR(p), lf);
     if (look) { look->lfSq = lf.a < 1 ? lf.a : 1.0f; look->lfRefl = lf.R; look->lfHz = lf.hz; look->lfWb = lf.wb; fizzFloatFrame(*look, p, lf, lid); } }
   // The liquid under the lid (lid_law.h; docs/lid-fill/model.md): its law when the pose's step or the look changed, and its
   // rows through the thick glass (lidRowsBuild: front / back line and the chord share q per row) when the pose's step or
-  // the geometry changed. The drawn lid takes the rows' shape at the drawn slope, k = lidT / tg, about the ring xw - k sB0
-  // (the back line's centre apex where it was). Sim the lid block of step 1.
+  // the geometry changed. The drawn lid is the rows (k = 1, 0 off) about the ring xw - k sB0 (the back line's centre apex
+  // where it was). Sim the lid block of step 1.
   float *const lidQ = lidT > 0 ? lidLaw->q : nullptr;
   float lidK = 0;
+  const float lidLight = lidT > 0 ? fmn(1, lidT * (1 / LID_LIGHT_T)) : 0.0f;   // the light with the lid's size
   // the key light's colour: white through the panel dimmer (sim blickC / lidGlossN; the fizz's pinpoint, the lid's light)
   const uint16_t lightC = q({255 * p.brightness, 255 * p.brightness, 255 * p.brightness});
   if (lidT > 0) {
     // built for the pose's step (lidKey: held against the IMU's noise), the contact angle and the transparency
     LidLawState &ls = *lidLaw;
-    const float kT = lidKey(lidTau, ls.key[0]), kD = lidDeltaOf(p, kT);   // delta from the unkeyed e (review 6)
+    const float kT = lidKey(lidStand, ls.key[0]), kD = lidDeltaOf(p, kT);   // delta from the unkeyed e (review 6)
     // the law (its dS takes the back glass's thickness, Ro / r) and the rows with their light (glR: from the law's zc /
     // cth too), both when anything of the key changed (sim)
     if (!(ls.key[0] == kT && ls.key[1] == kD && ls.key[2] == p.contactAngle && ls.key[3] == p.liquidTransparency && ls.keyG[0] == lidR &&
           ls.keyG[1] == lidYc && ls.keyG[2] == (float)H)) {
-      lidLawBuild(ls.law, kT, kD, p.contactAngle, p.liquidTransparency, lidYc > lidR ? lidYc / lidR : 1.0f);
-      lidRowsBuild(ls.sF, ls.sB, ls.q, ls.glR, H, ls.rk, ls.law, kT, kD, lidR, lidYc, ls.uS, ls.dY);
+      lidLawBuild(ls.law, lidTau, kD, p.contactAngle, p.liquidTransparency, lidYc > lidR ? lidYc / lidR : 1.0f);
+      lidRowsBuild(ls.sF, ls.sB, ls.q, ls.glR, H, ls.rk, ls.law, lidTau, kD, lidR, lidYc, ls.uS, ls.dY);
     }
     ls.key[0] = kT; ls.key[1] = kD; ls.key[2] = p.contactAngle; ls.key[3] = p.liquidTransparency;
     ls.keyG[0] = lidR; ls.keyG[1] = lidYc; ls.keyG[2] = (float)H;
-    lidK = lidFade(p, st.backTilt);   // the presentation's bounded fade / gain: the rows are the keyed pose's px
+    lidK = 1;   // the rows are the keyed pose's px (no presentation fade: the ring's geometry closes and grows the lid)
     // the back contact band's width (by the meniscus rise) and the light's colour (sim lidRimPx / lidGlossN)
     ls.rimW = lidRimW(ls.law, lidR); ls.gloss = lightC;
   }
@@ -6113,7 +6095,7 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
     if (a < 1 / 255.0f) return false;
     // the key light's rows and, toward the walls, the side meniscus on both sides, half the blick at the walls (sim lid())
     const float bS = fabsf(ry - lidYc) / lidR, bS2 = bS * bS;
-    blickK = fmx(blickRow(ry), p.surfaceBlick * 0.5f * fmn(1, bS2 * bS2)) * fmn(1, lk) * (1 - pullR) * fmn(1, lidK);   // (the lid's size: sim)
+    blickK = fmx(blickRow(ry), p.surfaceBlick * 0.5f * fmn(1, bS2 * bS2)) * fmn(1, lk) * (1 - pullR) * lidLight;   // (the lid's size: sim)
     const float backK = palCache->bandBackK[ry];
     rimK = p.surfaceRim * fmn(1, w / 2) * (1 - pullR) * ((1 - backK) * (0.5f + 0.5f * pal.rowK[ry]) * fmn(1, lk) + backK);
     return true;
@@ -6731,7 +6713,7 @@ __attribute__((optimize("fp-contract=off"))) void Tube::drawTube(int y0, const T
       {   // the meniscus seen from below under the front line, on every row it reaches (sim lidUnder)
         const float hU = lidK * lidLaw->uS[ry];
         if (hU > 0) {
-          float kU = ((strokeA * LID_UNDER) * (fmn(1, lightK) * (1 - pullR))) * fmn(1, lidK);
+          float kU = ((strokeA * LID_UNDER) * (fmn(1, lightK) * (1 - pullR))) * lidLight;
           if (look->rimGapAny && look->rimGap[ry] > 0) kU = kU * (1 - look->rimGap[ry]);   // the floating foam's gap (fizzRimGap)
           if (kU >= 1 / 255.0f) {
             const uint16_t gloss = lidLaw->gloss, cU = sp ? shade565(gloss, rc.shadeF[ry]) : gloss;
