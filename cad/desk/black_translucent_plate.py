@@ -87,7 +87,10 @@ print(f"roly-poly: _25's body = body.stl moved (max {dmax:.1e}); its settings {R
 SUP = {"enable_support": "1", "support_type": "tree(manual)", "support_on_build_plate_only": "1", "enable_overhang_speed": "0,0",
        "tree_support_branch_angle": "10", "support_object_xy_distance": "0.7"}                 # make_plate.SUP
 SEAM = {"seam_position": "aligned", "override_filament_scarf_seam_setting": "1", "seam_slope_type": "external"}   # seam_shell.py's
-SMALL = {**SUP, **SEAM}                                                                        # + the painted seam (seam_small.py)
+# the small pebble's tree: its trunk thickens 15 deg downward (default 5) with 2 walls: 10 -> 19.6 across at the base, same
+# contact at the slot ends (6.6 x 2.1 at most); the 10-wide trunk fell over at z ~10 on plate _39 (2026-12-05)
+TRUNK = {"tree_support_branch_diameter_angle": "15", "tree_support_wall_count": "2"}
+SMALL = {**SUP, **SEAM, **TRUNK}                                                                        # + the painted seam (seam_small.py)
 objs = [
     ["rolypoly-r8 keeper 3 black + translucent logo",
      [["rolypoly-r8-black-body.stl", 1, "body (black)"], ["rolypoly-r8-translucent-logo.stl", 2, "logo (translucent)"]],

@@ -23,6 +23,11 @@ SUP = {"enable_support": "1", "support_type": "tree(manual)", "support_on_build_
                                                             # make_plate.SUP + seam_shell.SEAM (painted routes: seam_small.py); branches as the big pebble's (template 2):
                                                             # thicker ones (8) came 7.2 across at the 6.1 slot ends (user: too big)
 
+# the small pebble's tree: its trunk thickens 15 deg downward (default 5) with 2 walls: 10 -> 19.6 across at the base, same
+# contact at the slot ends (6.6 x 2.1 at most); the 10-wide trunk fell over at z ~10 on plate _39 (2026-12-05)
+TRUNK = {"tree_support_branch_diameter_angle": "15", "tree_support_wall_count": "2"}
+SUP = {**SUP, **TRUNK}
+
 
 def load(p):
     t = trimesh.load(str(p))
