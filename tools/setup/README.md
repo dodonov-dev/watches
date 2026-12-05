@@ -30,6 +30,16 @@ the installed version's API. The user installed Blender 4.0.2; the CPU render sm
 check subsequently passed. The first optical model is documented in
 [`../optics/README.md`](../optics/README.md).
 
+## Blender 4.0.2 on hosts whose distro Blender is not 4.0.x (Ubuntu 26.04: apt has 5.0.1)
+
+```bash
+sudo bash tools/setup/blender-official-sudo.sh
+```
+
+Downloads the official `blender-4.0.2-linux-x64.tar.xz` (SHA256 pinned, mirror fallback) to
+`/opt/blender-4.0.2`, links `/usr/bin/blender` to it (refuses if a package owns that path), then runs
+the same `blender-sudo.sh --check` render check as the invoking user. Safe to rerun.
+
 ## Install everything
 
 From this checkout:
