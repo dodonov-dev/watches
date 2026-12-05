@@ -1362,3 +1362,11 @@ Facts / lessons moved to the firmware-e2e skill; dead ends to docs/lcd316-perf-p
   fading to zero at the rim and toward the arc, filled dark by hand. Fill candidates: acrylic, UV resin, dark wax, other. Unknown:
   pigment haze in the layer steps (the front prints facing up); try a coupon of the front belt in the cup's print orientation,
   half as printed, half sealed / sanded. Fallback: AMS lines 0.6-0.8 wide (inlay look, a change on every layer they cross).
+- Bone relief variants (`concept/rolypoly_cup_bone.py`): the cup's loft is up to 0.036 off `SH8.xyz` (the grid is projected onto the STL skin).
+  The smooth cup's back overhangs up to 55 deg on the plate at CUP_TILT -35 (over the 45 limit; it prints on supports / brim): not looked into.
+  pyvista's `add_light` / `remove_all_lights` act on every subplot unless `only_active=True` (other sheets with per-view lights may be wrong).
+  Rocking past ~36 deg sideways reaches the relief (grooves across the travel): raise ROLL if it notches.
+  Astra review (codex, 2026-12-04; 2 high, 3 medium, fixed, not re-reviewed): checks now read the cut mesh's own facets. The STL's facets
+  turn up to ~3 deg off the surface's normal (0.1 rad deflection), so a normal-angle rule needs that margin (FACET).
+  The keeper cup's own wall at a magnet pocket is 0.968 in the relief zone (MEAT_MIN 0.8 holds; the carve keeps 1.0 where it cuts).
+  Not done: slicer preview of the chosen variant (groove tips under the 0.42 line may vanish); the variant in roly_keeper.py.

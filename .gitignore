@@ -11,3 +11,5 @@ firmware/sdkconfig.*
 firmware/dependencies.lock
 firmware/managed_components/
 firmware/.dummy/
+# concept variant meshes (rolypoly_cup_bone.py)
+cad/desk/concept/out-bone-cup/
